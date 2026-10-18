@@ -209,7 +209,15 @@ export const RepickTargetWordsDialog: React.FC<RepickTargetWordsDialogProps> = (
             </>
           )}
 
-          {step === 'picking' && <AiWorking title="正在挑选词汇" />}
+          {step === 'picking' && (
+            <AiWorking
+              title="正在挑选词汇"
+              onStop={() => {
+                request.current++;
+                setStep('form');
+              }}
+            />
+          )}
 
           {step === 'result' && (
             <ul className="divide-y rounded-lg border">
@@ -231,19 +239,10 @@ export const RepickTargetWordsDialog: React.FC<RepickTargetWordsDialogProps> = (
           )}
         </div>
 
-        {/* 底栏（D83）：等 AI 时只有「停止」；分步时左边取消，右边上一步（修改条件）/ 主操作 */}
+        {/* 底栏（D83 / D84）：等 AI 时不显示（停止在等待的内容里）；分步时左边取消，右边上一步（修改条件）/ 主操作 */}
+        {step !== 'picking' && (
         <DialogFooter className="border-t px-6 py-4">
-          {step === 'picking' ? (
-            <Button
-              variant="outline"
-              onClick={() => {
-                request.current++;
-                setStep('form');
-              }}
-            >
-              停止
-            </Button>
-          ) : (
+          {(
             <>
               <Button variant="ghost" className="sm:mr-auto" onClick={() => onOpenChange(false)} disabled={saving}>
                 取消
@@ -268,6 +267,7 @@ export const RepickTargetWordsDialog: React.FC<RepickTargetWordsDialogProps> = (
             </>
           )}
         </DialogFooter>
+        )}
       </DialogContent>
     </Dialog>
   );

@@ -50,14 +50,13 @@ const RecognizingCard: React.FC<{ job: Job; onStop: () => void }> = ({ job, onSt
           {meta && <div className="text-xs text-muted-foreground">{meta}</div>}
         </div>
         <span className="text-2xl font-semibold tabular-nums">{percent}%</span>
-      </div>
-      <Progress value={percent} className="h-1.5" aria-label="识别字幕进度" />
-      {heard.last && <p className="line-clamp-2 text-sm text-muted-foreground italic">“{heard.last}”</p>}
-      <div className="flex justify-end">
+        {/* 停止跟着进度放在标题行，不单独占一行（D84） */}
         <Button variant="outline" size="sm" onClick={onStop}>
           停止
         </Button>
       </div>
+      <Progress value={percent} className="h-1.5" aria-label="识别字幕进度" />
+      {heard.last && <p className="line-clamp-2 text-sm text-muted-foreground italic">“{heard.last}”</p>}
     </div>
   );
 };

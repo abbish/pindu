@@ -699,7 +699,14 @@ export const CreatePassagePage: React.FC<CreatePassagePageProps> = ({ initial, o
 
       {suggesting ? (
         <Card className="px-6">
-          <AiWorking title="正在选词" />
+          <AiWorking
+            title="正在选词"
+            onStop={() => {
+              suggestRun.current += 1;
+              setSuggesting(false);
+              if (!briefWords) setStep(0);
+            }}
+          />
         </Card>
       ) : (
         <>
@@ -1255,20 +1262,6 @@ export const CreatePassagePage: React.FC<CreatePassagePageProps> = ({ initial, o
 
       {error && <InlineError title={error.title}>{error.message}</InlineError>}
 
-      {suggesting && (
-        <div className="flex items-center gap-2 border-t pt-4">
-          <Button
-            variant="outline"
-            onClick={() => {
-              suggestRun.current += 1;
-              setSuggesting(false);
-              if (!briefWords) setStep(0);
-            }}
-          >
-            停止
-          </Button>
-        </div>
-      )}
       {!planning && !suggesting && !finished && (
         <div className="flex items-center gap-2 border-t pt-4">
           {statuses === null && (

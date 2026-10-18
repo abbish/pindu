@@ -487,11 +487,18 @@ export const AddWordsDialog: React.FC<AddWordsDialogProps> = ({
     );
   };
 
+  /** 停止生成 / 提取：回到填写来源 */
+  const stopFetching = () => {
+    runRef.current += 1;
+    stopMaterial();
+    setPhase('source');
+  };
+
   const body = () => {
     if (phase === 'fetching') {
-      // 读素材要一两分钟：显示读到哪、已用时间（停止在底部操作栏）
-      if (materialJobId) return <JobPanel job={materialJob} title={`正在读取「${materialName}」`} />;
-      return <AiWorking title={source === 'ai' ? '正在生成单词' : '正在提取单词'} />;
+      // 读素材要一两分钟：显示读到哪、已用时间；停止跟着等待的内容（D84）
+      if (materialJobId) return <JobPanel job={materialJob} title={`正在读取「${materialName}」`} actions={{ stop: stopFetching }} />;
+      return <AiWorking title={source === 'ai' ? '正在生成单词' : '正在提取单词'} onStop={stopFetching} />;
     }
 
     switch (phase) {
@@ -648,28 +655,13 @@ export const AddWordsDialog: React.FC<AddWordsDialogProps> = ({
       case 'fetching':
         return (
           <>
-            {busy ? (
-              <Button
-                variant="outline"
-                onClick={() => {
-                  runRef.current += 1;
-                  stopMaterial();
-                  setPhase('source');
-                }}
-              >
-                停止
-              </Button>
-            ) : (
-              <>
-                <Button variant="outline" onClick={requestClose}>
-                  取消
-                </Button>
-                <Button onClick={fetchWords} disabled={!canFetch}>
-                  {source === 'ai' ? <Sparkles /> : <FileText />}
-                  {source === 'ai' ? '生成单词' : '提取单词'}
-                </Button>
-              </>
-            )}
+            <Button variant="outline" onClick={requestClose}>
+              取消
+            </Button>
+            <Button onClick={fetchWords} disabled={!canFetch}>
+              {source === 'ai' ? <Sparkles /> : <FileText />}
+              {source === 'ai' ? '生成单词' : '提取单词'}
+            </Button>
           </>
         );
       case 'select':
@@ -737,7 +729,8 @@ export const AddWordsDialog: React.FC<AddWordsDialogProps> = ({
             )}
           </div>
 
-          <DialogFooter className="items-center gap-2 border-t bg-muted/30 px-6 py-3">{footer()}</DialogFooter>
+          {/* 等结果时没有底栏（停止在等待的内容里，D84） */}
+          {!busy && <DialogFooter className="items-center gap-2 border-t bg-muted/30 px-6 py-3">{footer()}</DialogFooter>}
         </DialogContent>
       </Dialog>
 
