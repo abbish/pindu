@@ -2695,7 +2695,13 @@ pub fn clip_guide_task(profile: &PromptProfile) -> AgentTask {
 }
 
 /// 讲解请求：片段标题、逐句台词（英文 + 中文）、正在学的词汇
-pub fn clip_guide_message(title: &str, lines: &[(String, String)], targets: &[String]) -> String {
+/// `source`：片段出自的视频名（切分时记下的，可能只是文件名）；让讲解知道是什么片子，不去猜（D84 回归：曾把电影说成蜜蜂动画）
+pub fn clip_guide_message(
+    title: &str,
+    source: &str,
+    lines: &[(String, String)],
+    targets: &[String],
+) -> String {
     let lines = lines
         .iter()
         .enumerate()
@@ -2712,6 +2718,7 @@ pub fn clip_guide_message(title: &str, lines: &[(String, String)], targets: &[St
         MessageTemplate::ClipGuide,
         &[
             ("title", title.trim()),
+            ("source", source.trim()),
             ("lines", &lines),
             ("targets", &targets.join(", ")),
         ],
@@ -3988,6 +3995,19 @@ mod plan_name_tests {
     use super::plan_name_from_reply;
 
     /// 今天的学习总结点评（D80）：没有单词时不出单词那段，做题与朗读照写，模板没有残留
+    /// 片段讲解带上出自哪个视频（让 AI 知道是什么片子，不去猜）；没有视频名时整行不出现
+    #[test]
+    fn clip_guide_message_carries_the_source_video() {
+        let lines = vec![("Run!".to_string(), "跑！".to_string())];
+        let with =
+            super::clip_guide_message("Funny Snack Nicknames", "F9 The Fast Saga", &lines, &[]);
+        assert!(with.contains("出自视频：F9 The Fast Saga"));
+        assert!(with.contains("1. Run!（跑！）"));
+        let without = super::clip_guide_message("Funny Snack Nicknames", "", &lines, &[]);
+        assert!(!without.contains("出自视频"));
+        assert!(!without.contains("{{"));
+    }
+
     #[test]
     fn day_tutor_message_lists_sets_and_reads() {
         let text = super::day_tutor_message(

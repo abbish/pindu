@@ -58,7 +58,12 @@ impl ClipGuideService {
             .iter()
             .map(|t| t.word.clone())
             .collect();
-        let message = tasks::clip_guide_message(&passage.title, &lines, &targets);
+        let message = tasks::clip_guide_message(
+            &passage.title,
+            passage.source_label.as_deref().unwrap_or(""),
+            &lines,
+            &targets,
+        );
         let content =
             tasks::clip_guide(paths, &model, &profile, &message, &self.logger, on_delta).await?;
         let guide = ClipGuide {
