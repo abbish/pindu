@@ -1,7 +1,11 @@
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { BaseService } from './baseService';
-import type { ApiResult, Word } from '../types';
+import type { ApiResult, StudyPlanAIResult, Word } from '../types';
 import type {
+  CreatePlanFromMaterialsRequest,
+  PlanMaterialCandidates,
+  PlanWordSources,
+  WordBookPractice,
   ClipGuide,
   ClipGuideDelta,
   AnalyzeSentenceRequest,
@@ -186,6 +190,11 @@ class PassageService extends BaseService {
   }
 
   /** 开放题评分失败后重试 */
+  /** 一次作答（含逐题结果，今天的学习总结用） */
+  async getAttempt(attemptId: number): Promise<ApiResult<PassageAttempt>> {
+    return this.executeWithLoading(() => this.client.invoke<PassageAttempt>('get_passage_attempt', { attemptId }));
+  }
+
   async regradeOpen(attemptId: number): Promise<ApiResult<PassageAttempt>> {
     return this.executeWithLoading(() => this.client.invoke<PassageAttempt>('regrade_passage_open', { attemptId }));
   }
@@ -245,6 +254,41 @@ class PassageService extends BaseService {
   /** 可加进计划的短文（按相关度排序，含题组） */
   async getPlanPassageCandidates(request: PlanPassageCandidatesRequest): Promise<ApiResult<PlanPassageCandidate[]>> {
     return this.executeWithLoading(() => this.client.invoke<PlanPassageCandidate[]>('get_plan_passage_candidates', { request }));
+  }
+
+  /** 新建 / 调整计划时可选的全部素材：词汇本（带词汇理解题组）+ 短文与场景片段（D69） */
+  async getPlanMaterialCandidates(request: PlanPassageCandidatesRequest): Promise<ApiResult<PlanMaterialCandidates>> {
+    return this.executeWithLoading(() => this.client.invoke<PlanMaterialCandidates>('get_plan_material_candidates', { request }));
+  }
+
+  /** 词汇本的题组（D69） */
+  async getWordBookPractice(bookId: number): Promise<ApiResult<WordBookPractice>> {
+    return this.executeWithLoading(() => this.client.invoke<WordBookPractice>('get_word_book_practice', { bookId }));
+  }
+
+  /** 给词汇本出题前准备练习载体，返回它的短文编号（之后照常用 startQuestionSetGeneration） */
+  async prepareWordBookPractice(bookId: number): Promise<ApiResult<number>> {
+    return this.executeWithLoading(() => this.client.invoke<number>('prepare_word_book_practice', { bookId }));
+  }
+
+  /** 预览：所选素材里的词按顺序排出的单词日程（不用 AI） */
+  async previewPlanMaterials(
+    sources: PlanWordSources,
+    opts: { dailyNewWords?: number; planDays?: number; practiceMode?: 'sprint' | 'standard' | 'thorough'; startDate?: string }
+  ): Promise<ApiResult<StudyPlanAIResult>> {
+    return this.executeWithLoading(() =>
+      this.client.invoke<StudyPlanAIResult>('preview_plan_materials', { request: { sources, dailyNewWords: opts.dailyNewWords ?? 0, planDays: opts.planDays, practiceMode: opts.practiceMode, startDate: opts.startDate } })
+    );
+  }
+
+  /** 从素材新建计划，返回计划编号 */
+  async createPlanFromMaterials(request: CreatePlanFromMaterialsRequest): Promise<ApiResult<number>> {
+    return this.executeWithLoading(() => this.client.invoke<number>('create_plan_from_materials', { request }));
+  }
+
+  /** 重新给计划里在等题的练习出题（出题失败后重试，D71）；返回开始出题的个数 */
+  async startPlanQuestionSets(planId: number): Promise<ApiResult<number>> {
+    return this.executeWithLoading(() => this.client.invoke<number>('start_plan_question_sets', { planId }));
   }
 
   /** 只朗读的短文任务：读完了 */

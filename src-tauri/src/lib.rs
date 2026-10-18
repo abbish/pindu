@@ -201,6 +201,18 @@ pub fn run() {
                 {
                     Ok(pool) => {
                         // 自适应复习：把今天到期的复习放进今天的日程，并清理过期未练的复习（失败不影响启动）
+                        if let Err(e) = services::srs::finish_expired_periods(
+                            &std::sync::Arc::new(pool.clone()),
+                            std::sync::Arc::new(logger.clone()),
+                        )
+                        .await
+                        {
+                            logger.warn(
+                                "SRS",
+                                "启动时结束到期的标准计划失败",
+                                Some(&e.to_string()),
+                            );
+                        }
                         if let Err(e) = services::srs::sync_all_today(&pool).await {
                             logger.warn("SRS", "启动时同步今日复习失败", Some(&e.to_string()));
                         }
@@ -295,6 +307,15 @@ pub fn run() {
                 update_word_book,
                 delete_word_book,
                 restore_word_book,
+                get_word_book_practice,
+                set_plan_words_known,
+                set_plan_period,
+                add_plan_word_sources,
+                get_plan_material_candidates,
+                preview_plan_materials,
+                create_plan_from_materials,
+                start_plan_question_sets,
+                prepare_word_book_practice,
                 get_words_by_book,
                 add_word_to_book,
                 update_word,
@@ -306,7 +327,6 @@ pub fn run() {
                 generate_study_plan_schedule,
                 start_study_plan_ordering,
                 preview_study_plan,
-                replan_study_plan_pace,
                 add_word_books_to_plan,
                 create_study_plan_with_schedule,
                 get_study_statistics,
@@ -388,7 +408,7 @@ pub fn run() {
                 reset_user_data,
                 reset_selected_tables,
                 delete_database_and_restart,
-                // 单词练习相关命令
+                // 单词拼读相关命令
                 start_practice_session,
                 submit_step_result,
                 save_practice_progress,
@@ -428,6 +448,7 @@ pub fn run() {
                 start_passage_attempt,
                 submit_passage_attempt,
                 regrade_passage_open,
+                get_passage_attempt,
                 get_passage_statistics,
                 get_plan_passages,
                 set_plan_passages,

@@ -14,10 +14,16 @@ export interface RouteParams {
   /** tab：打开时选中的页签（从短文练习回来时为 passages） */
   'plan-detail': { planId: number; tab?: 'passages' };
   wordbooks: undefined;
-  'wordbook-detail': { id: number };
+  /** tab：打开时的页签（出词汇理解题的任务点开到「词汇理解」） */
+  'wordbook-detail': { id: number; tab?: 'words' | 'vocab' | 'passages' | 'plans' };
   /** returnTo：退出练习回到哪里（默认计划详情） */
   'word-practice': { planId: number; scheduleId: number; sessionId?: string; returnTo?: PassagePracticeReturn };
-  'practice-result': PracticeResult;
+  /** returnTo：做完今天的练习后回到哪里（默认计划详情） */
+  'practice-result': PracticeResult & { returnTo?: PassagePracticeReturn; planName?: string };
+  /** 今天的学习总结（D80）：计划今天的最后一项做完后进入 */
+  'today-summary': { planId: number; date?: string; returnTo?: PassagePracticeReturn; planName?: string };
+  /** 听写（线下）：词汇本的词逐个读三遍，最后看答案核对 */
+  'word-dictation': { bookId: number };
   passages: undefined;
   /** 新建短文：可预填来源词汇本 / 计划与必用词 */
   'create-passage': { bookIds?: number[]; planIds?: number[]; wordIds?: number[] } | undefined;
@@ -56,7 +62,7 @@ export type PageKey = keyof RouteParams;
 /** 短文练习结束后回到的页面 */
 export type PassagePracticeReturn = 'plan-detail' | 'home' | 'calendar';
 /** 短文详情的页签 */
-export type PassageDetailTab = 'video' | 'text' | 'words' | 'sets' | 'listening';
+export type PassageDetailTab = 'video' | 'text' | 'words' | 'sets' | 'listening' | 'vocab';
 
 /** 后台任务页的页签 */
 export type JobsTab = 'active' | 'done' | 'failed';
@@ -77,10 +83,10 @@ export type NavigateFn = <K extends PageKey>(page: K, params?: RouteParams[K]) =
 export type Route = { [K in PageKey]: { page: K; params?: RouteParams[K] } }[PageKey];
 
 /**
- * 专注模式页面：不进 AppShell（侧边栏 + 顶栏），页面自绘整窗框架（如单词练习）。
+ * 专注模式页面：不进 AppShell（侧边栏 + 顶栏），页面自绘整窗框架（如单词拼读）。
  * 其余页面都由 AppShell 包裹，页面只渲染内容区。
  */
-export const FOCUS_PAGES: ReadonlySet<PageKey> = new Set<PageKey>(['word-practice', 'passage-practice', 'video-editor']);
+export const FOCUS_PAGES: ReadonlySet<PageKey> = new Set<PageKey>(['word-practice', 'practice-result', 'today-summary', 'word-dictation', 'passage-practice', 'video-editor']);
 
 /** 页面所属的一级导航（侧边栏高亮） */
 export const TOP_LEVEL_OF: Record<PageKey, TopLevelPage> = {
@@ -92,6 +98,8 @@ export const TOP_LEVEL_OF: Record<PageKey, TopLevelPage> = {
   'wordbook-detail': 'wordbooks',
   'word-practice': 'plans',
   'practice-result': 'plans',
+  'today-summary': 'plans',
+  'word-dictation': 'wordbooks',
   passages: 'passages',
   'create-passage': 'passages',
   'import-passage': 'passages',
@@ -114,8 +122,10 @@ export const PAGE_TITLE: Record<PageKey, string> = {
   'plan-detail': '计划详情',
   wordbooks: '词汇本',
   'wordbook-detail': '词汇本详情',
-  'word-practice': '单词练习',
+  'word-practice': '单词拼读',
   'practice-result': '练习结果',
+  'today-summary': '今天的学习',
+  'word-dictation': '听写',
   passages: '短文库',
   'create-passage': '新建短文',
   'import-passage': '导入短文',

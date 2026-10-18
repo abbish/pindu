@@ -74,6 +74,16 @@ export interface WordTutorRequest {
   sentence?: SentenceRef | null;
   /** 围绕整篇短文 / 场景片段答疑（此时 wordId 为 0） */
   passageId?: Id | null;
+  /** 围绕一次完成的练习点评与答疑（此时 wordId 为 0） */
+  attemptId?: Id | null;
+  /** 围绕计划某一天的全部练习点评与答疑（今天的学习总结，D80） */
+  planDay?: PlanDayRef | null;
+}
+
+/** 计划的某一天（本地日期 YYYY-MM-DD） */
+export interface PlanDayRef {
+  planId: Id;
+  date: string;
 }
 
 /// 单词讲解（agent 实时生成的 Markdown，不落库）

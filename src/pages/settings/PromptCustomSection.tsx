@@ -25,6 +25,7 @@ const CUSTOM_TASKS: Option[] = [
   { value: 'passage', label: '短文：生成短文' },
   { value: 'passage_target_words', label: '短文：挑选词汇' },
   { value: 'passage_questions', label: '短文：生成题组' },
+  { value: 'vocab_questions', label: '短文：出词汇理解题' },
   { value: 'passage_grade', label: '短文：开放题评分' },
   { value: 'passage_translate', label: '短文：导入材料翻译' },
   { value: 'material_read', label: '读取 PDF / 图片材料' },

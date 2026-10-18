@@ -7,13 +7,25 @@ pub struct PlanArgs {
     pub plan_id: i64,
 }
 
+/// One practice task (same as picking materials on the New Plan page). A passage / scene clip can appear several
+/// times with different practices (e.g. reading first, then vocab); "read" (read aloud, no questions) cannot be
+/// combined with question practices for the same passage. A word book can be practised with vocab questions:
+/// give word_book_id instead of passage_id. A practice without questions yet is fine: leave set_id out and the
+/// questions are generated in the background after the plan is created (shown under「准备学习计划」).
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct PlanPassage {
+    /// The passage or scene clip; leave out for a word book task
+    #[serde(default)]
     pub passage_id: i64,
-    /// Question set to practise (from get_passage); empty = just read it
+    /// A word book's vocab practice (its vocab sets are listed by list_word_books)
+    #[serde(default)]
+    pub word_book_id: Option<i64>,
+    /// Question set to practise (from get_passage / list_word_books); leave out to use new questions generated
+    /// after the plan is created
     #[serde(default)]
     pub set_id: Option<i64>,
-    /// reading (default) or listening — must match the question set's mode
+    /// reading (default), listening, vocab (vocabulary in context), or read (just read aloud, no questions).
+    /// Must match the question set's mode when set_id is given; word books only have vocab
     #[serde(default)]
     pub mode: Option<String>,
 }
@@ -24,21 +36,36 @@ pub struct CreatePlanArgs {
     pub name: String,
     #[serde(default)]
     pub description: Option<String>,
-    /// Word books to learn (normal ones, not drafts)
+    /// Word books whose words are learned in word practice (normal ones, not drafts)
     #[serde(default)]
     pub book_ids: Vec<i64>,
-    /// New words per day, 1–50 (default 10)
+    /// Passages / scene clips whose vocabulary is also learned in word practice (in this order, after the books).
+    /// Words already in a word book keep their progress there; the others are added automatically
     #[serde(default)]
-    pub daily_new_words: Option<i32>,
+    pub word_passage_ids: Vec<i64>,
+    /// Practice method (界面：标准 / 突击 / 长期记忆): "standard" (default: learn within the date range the learner
+    /// chooses, easy words go faster, early reviews are quick recognition), "sprint" (everything in one day, no reviews
+    /// afterwards — cramming before a test), "thorough" (memory curve: every word gets all steps, reviews are spelling,
+    /// the last 11 days are review)
+    #[serde(default)]
+    pub practice_mode: Option<String>,
+    /// First day (YYYY-MM-DD, default today, not in the past). Sprint plans are just this one day
+    #[serde(default)]
+    pub start_date: Option<String>,
+    /// standard: last day of the date range (YYYY-MM-DD, within a year). The last ~20% of days are review only and
+    /// the plan ends on this day. New words per day and how practices are spread are worked out from the range
+    #[serde(default)]
+    pub end_date: Option<String>,
+    /// Instead of end_date: how many days. standard 1–365 (default 14); thorough must be 21, 30, 60 or 90 (default 30);
+    /// sprint is always 1
+    #[serde(default)]
+    pub plan_days: Option<i64>,
     /// easy (default: order from easy to hard, arranged in the background) or book (keep the word book order)
     #[serde(default)]
     pub order: Option<String>,
-    /// Passages to practise in the plan, in order (optional)
+    /// Practice tasks in order (reading / listening / vocab questions, or read aloud); optional
     #[serde(default)]
     pub passages: Vec<PlanPassage>,
-    /// One passage every N days (default 2)
-    #[serde(default)]
-    pub passage_interval_days: Option<i64>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -48,9 +75,14 @@ pub struct UpdatePlanArgs {
     pub name: Option<String>,
     #[serde(default)]
     pub description: Option<String>,
-    /// Change new words per day (only words not practised yet are rescheduled)
+    /// Change how many days the plan takes (same ranges as create_plan; counted from the start date). Words not
+    /// practised yet and unfinished practices are spread over the days left
     #[serde(default)]
-    pub daily_new_words: Option<i32>,
+    pub plan_days: Option<i64>,
+    /// Switch the practice method between "standard" and "thorough" (give plan_days for the new method too;
+    /// sprint plans cannot switch)
+    #[serde(default)]
+    pub practice_mode: Option<String>,
     /// Add these word books to the plan
     #[serde(default)]
     pub add_book_ids: Vec<i64>,
@@ -61,11 +93,22 @@ pub struct PlanPassagesArgs {
     pub plan_id: i64,
     /// words / passages / both
     pub practice_content: String,
-    /// The complete passage list in order (finished ones are kept as they are)
+    /// The complete passage task list in order (finished tasks must be kept)
     #[serde(default)]
     pub passages: Vec<PlanPassage>,
+    /// Only for old plans without plan days: one task every N days. Plans with plan days spread the unfinished
+    /// tasks over the days left automatically
     #[serde(default)]
     pub passage_interval_days: Option<i64>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct PlanWordsMasteredArgs {
+    pub plan_id: i64,
+    /// Word ids (from get_plan words)
+    pub word_ids: Vec<i64>,
+    /// true: mark as 我已掌握; false: undo
+    pub mastered: bool,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -75,18 +118,89 @@ pub struct PlanWordsArgs {
     pub word_ids: Vec<i64>,
 }
 
-fn plan_inputs(passages: &[PlanPassage]) -> Vec<crate::types::passage::PlanPassageInput> {
-    passages
-        .iter()
-        .map(|p| crate::types::passage::PlanPassageInput {
+/// 计划任务的输入：词汇本的任务换成它的练习载体（D69），词汇本只有词汇理解；
+/// 没给题组的做题练习排成「等待出题」，建好后自动出题（D71）；mode read 是只朗读
+async fn plan_inputs(
+    app: &tauri::AppHandle,
+    passages: &[PlanPassage],
+) -> Result<Vec<crate::types::passage::PlanPassageInput>, AppError> {
+    let mut out = Vec::with_capacity(passages.len());
+    for p in passages {
+        let mode = p.mode.as_deref().unwrap_or("reading");
+        if let Some(book_id) = p.word_book_id {
+            let practice = crate::handlers::get_word_book_practice(app.clone(), book_id).await?;
+            let carrier = match practice.passage_id {
+                Some(id) => id,
+                None => crate::handlers::prepare_word_book_practice(app.clone(), book_id).await?,
+            };
+            out.push(crate::types::passage::PlanPassageInput {
+                passage_id: carrier,
+                set_id: p.set_id,
+                mode: "vocab".to_string(),
+                pending: p.set_id.is_none(),
+            });
+            continue;
+        }
+        let (mode, set_id, pending) = match mode {
+            "read" => ("reading", None, false),
+            "listening" => ("listening", p.set_id, p.set_id.is_none()),
+            "vocab" => ("vocab", p.set_id, p.set_id.is_none()),
+            _ => ("reading", p.set_id, p.set_id.is_none()),
+        };
+        out.push(crate::types::passage::PlanPassageInput {
             passage_id: p.passage_id,
-            set_id: p.set_id,
-            mode: match p.mode.as_deref() {
-                Some("listening") => "listening".to_string(),
-                _ => "reading".to_string(),
-            },
-        })
-        .collect()
+            set_id,
+            mode: mode.to_string(),
+            pending,
+        });
+    }
+    Ok(out)
+}
+
+/// 练习方法的界面名
+fn mode_text(mode: &str) -> &str {
+    match mode {
+        "sprint" => "突击",
+        "standard" => "标准",
+        _ => "长期记忆",
+    }
+}
+
+/// 计划天数（D78）：突击一天；给了结束日按开始日到结束日算；否则用 plan_days 或方法的默认
+fn days_of(
+    mode: Option<&str>,
+    start: Option<&str>,
+    end: Option<&str>,
+    plan_days: Option<i64>,
+) -> Result<i64, AppError> {
+    if mode == Some("sprint") {
+        return Ok(1);
+    }
+    if let Some(end) = end.filter(|e| !e.trim().is_empty()) {
+        let start = crate::services::plan_materials::start_date_of(start)?;
+        let (Some(s), Some(e)) = (
+            crate::time::parse_date(&start),
+            crate::time::parse_date(end.trim()),
+        ) else {
+            return Err(AppError::ValidationError("结束日期格式不正确".to_string()));
+        };
+        if e < s {
+            return Err(AppError::ValidationError(
+                "结束日期不能早于开始日期".to_string(),
+            ));
+        }
+        return Ok((e - s).num_days() + 1);
+    }
+    Ok(plan_days.unwrap_or_else(|| default_days(mode)))
+}
+
+/// 没给计划天数时按练习方法的默认（与新建计划页一致）
+fn default_days(mode: Option<&str>) -> i64 {
+    match mode {
+        Some("sprint") => 1,
+        Some("thorough") => 30,
+        _ => 14,
+    }
 }
 
 fn status_text(status: &str) -> &str {
@@ -123,9 +237,26 @@ pub struct StatsArgs {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct PreviewPlanArgs {
-    pub book_ids: Vec<i64>,
     #[serde(default)]
-    pub daily_new_words: Option<i32>,
+    pub book_ids: Vec<i64>,
+    /// Passages / scene clips whose vocabulary is also learned (same as create_plan)
+    #[serde(default)]
+    pub word_passage_ids: Vec<i64>,
+    /// Same as create_plan
+    #[serde(default)]
+    pub plan_days: Option<i64>,
+    /// Same as create_plan
+    #[serde(default)]
+    pub practice_mode: Option<String>,
+    /// Same as create_plan
+    #[serde(default)]
+    pub start_date: Option<String>,
+    /// Same as create_plan
+    #[serde(default)]
+    pub end_date: Option<String>,
+    /// How many practice tasks (passages field of create_plan) — to tell how they are spread
+    #[serde(default)]
+    pub tasks: usize,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -180,7 +311,7 @@ fn analyzing_books(app: &tauri::AppHandle, book_ids: &[i64]) -> Vec<String> {
 #[tool_router(router = plans_router, vis = "pub(super)")]
 impl PinduTools {
     #[tool(
-        description = "List study plans (id, name, status, progress, words, new words per day). Ended plans included.",
+        description = "List study plans (id, name, status, progress, words, practice method, plan days, new words per day, end date). Ended plans included.",
         annotations(read_only_hint = true)
     )]
     async fn list_plans(&self) -> Result<CallToolResult, ErrorData> {
@@ -191,7 +322,8 @@ impl PinduTools {
                     .map(|p| {
                         json!({ "id": p.id, "name": p.name, "status": status_text(&p.unified_status),
                                 "progress": format!("{:.0}%", p.progress_percentage), "words": p.total_words,
-                                "dailyNewWords": p.daily_new_words, "content": p.practice_content })
+                                "dailyNewWords": p.daily_new_words, "content": p.practice_content,
+                                "method": mode_text(&p.practice_mode), "planDays": p.study_period_days, "end": p.end_date })
                     })
                     .collect();
                 done(
@@ -205,7 +337,7 @@ impl PinduTools {
     }
 
     #[tool(
-        description = "One study plan in detail: status, progress, the next days' schedule (new / review words), its words with learning progress, word books and passages.",
+        description = "One study plan in detail: status, progress, practice method and plan days, the next days' schedule (new / review words), its words (mastered / skipped with 我已掌握), word books and practice tasks.",
         annotations(read_only_hint = true)
     )]
     async fn get_plan(
@@ -240,7 +372,7 @@ impl PinduTools {
         let word_list: Vec<Value> = words
             .iter()
             .take(200)
-            .map(|w| json!({ "id": w.id, "word": w.word, "meaning": w.meaning, "date": w.scheduled_date }))
+            .map(|w| json!({ "id": w.id, "word": w.word, "meaning": w.meaning, "date": w.scheduled_date, "mastered": w.memory_box >= 4, "skipped": w.known }))
             .collect();
         let passages =
             match crate::handlers::get_plan_passages(self.app.clone(), args.plan_id).await {
@@ -249,12 +381,14 @@ impl PinduTools {
             };
         let passage_list: Vec<Value> = passages
             .iter()
-            .map(|p| json!({ "passageId": p.passage_id, "title": p.title, "date": p.scheduled_date, "done": p.completed_at.is_some() }))
+            .map(|p| json!({ "passageId": p.passage_id, "title": p.title, "setId": p.set_id, "mode": p.mode, "date": p.scheduled_date, "done": p.completed_at.is_some(), "waitingForQuestions": p.awaiting_set }))
             .collect();
         done(
             json!({ "id": plan.id, "name": plan.name, "description": plan.description,
                     "status": status_text(&plan.unified_status), "progress": format!("{:.0}%", plan.progress_percentage),
                     "dailyNewWords": plan.daily_new_words, "content": plan.practice_content,
+                    "method": mode_text(&plan.practice_mode), "planDays": plan.study_period_days, "start": plan.start_date, "end": plan.end_date,
+                    "skippedWords": words.iter().filter(|w| w.known).count(),
                     "upcoming": upcoming, "words": word_list, "totalWords": words.len(), "passages": passage_list }),
             format!("看了学习计划《{}》", plan.name),
             None,
@@ -295,7 +429,7 @@ impl PinduTools {
     }
 
     #[tool(
-        description = "Create a study plan from word books (and optionally passages), same as the New Plan page. With order \"easy\" the words are arranged from easy to hard in the background; the plan can be used right away.",
+        description = "Create a study plan, same as the New Plan page: decide what to practise and which materials, then the practice method and how many days. Word practice (单词拼读) learns the words of word books (book_ids) and/or the vocabulary of passages and scene clips (word_passage_ids); reading / listening / vocab practices and read-aloud go in `passages` (materials without questions get them generated after creation). New words per day and how practices are spread come from plan_days. The words are arranged from easy to hard in the background (order \"book\" keeps the book order); the plan can be used right away.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     async fn create_plan(
@@ -304,20 +438,17 @@ impl PinduTools {
     ) -> Result<CallToolResult, ErrorData> {
         let name = args.name.trim().to_string();
         let description = args.description.clone().unwrap_or_default();
-        let start = crate::time::format_date(crate::time::local_today());
-        let passages = plan_inputs(&args.passages);
-        let interval = args.passage_interval_days;
-        let content = match (args.book_ids.is_empty(), passages.is_empty()) {
-            (false, false) => "both",
-            (true, false) => "passages",
-            (false, true) => "words",
-            (true, true) => {
-                return failed(
-                    "没能新建计划",
-                    AppError::ValidationError("至少选一个词汇本或一篇短文".to_string()),
-                )
-            }
+        let passages = match plan_inputs(&self.app, &args.passages).await {
+            Ok(p) => p,
+            Err(e) => return failed("没能新建计划", e),
         };
+        let with_words = !args.book_ids.is_empty() || !args.word_passage_ids.is_empty();
+        if !with_words && passages.is_empty() {
+            return failed(
+                "没能新建计划",
+                AppError::ValidationError("至少要有单词拼读的素材或一项短文练习".to_string()),
+            );
+        }
         // 词要等后台分析完才进词汇本：还在分析的词汇本现在建计划会漏掉这些词
         let analyzing = analyzing_books(&self.app, &args.book_ids);
         if !analyzing.is_empty() {
@@ -329,54 +460,44 @@ impl PinduTools {
                 )),
             );
         }
-        let (end_date, plan_data) = if args.book_ids.is_empty() {
-            let days = (passages.len() as i64 - 1).max(0) * interval.unwrap_or(2);
-            let end = crate::time::local_today() + chrono::Duration::days(days);
-            (crate::time::format_date(end), String::new())
-        } else {
-            let request = crate::types::study::StudyPlanScheduleRequest {
-                name: name.clone(),
-                description: description.clone(),
-                daily_new_words: args.daily_new_words.unwrap_or(10),
-                intensity_level: String::new(),
-                study_period_days: 0,
-                review_frequency: 0,
-                start_date: start.clone(),
-                wordbook_ids: args.book_ids.clone(),
-                model_id: None,
-                use_ai: Some(false),
-            };
-            match crate::handlers::generate_study_plan_schedule(self.app.clone(), request).await {
-                Ok(schedule) => (
-                    schedule.plan_metadata.end_date.clone(),
-                    serde_json::to_string(&schedule).unwrap_or_default(),
-                ),
-                Err(e) => return failed("没能新建计划", e),
-            }
-        };
-        let request = crate::types::study::CreateStudyPlanWithScheduleRequest {
+        // 与新建计划页同一条路径（D69）：单词拼读的词来自词汇本与短文 / 片段的词汇
+        let request = crate::services::plan_materials::CreatePlanFromMaterialsRequest {
             name: name.clone(),
             description,
-            intensity_level: String::new(),
-            study_period_days: 0,
-            review_frequency: 0,
-            start_date: start,
-            end_date,
-            ai_plan_data: plan_data,
-            wordbook_ids: args.book_ids.clone(),
-            status: Some("normal".to_string()),
-            practice_content: Some(content.to_string()),
+            word_sources: crate::services::plan_materials::PlanWordSources {
+                book_ids: args.book_ids.clone(),
+                passage_ids: args.word_passage_ids.clone(),
+            },
+            daily_new_words: 0,
             passages,
-            passage_interval_days: interval,
+            passage_interval_days: None,
+            practice_mode: Some(
+                args.practice_mode
+                    .clone()
+                    .unwrap_or_else(|| "standard".to_string()),
+            ),
+            sprint_days: None,
+            // 「练习方法 + 日期范围」（D72 / D78）：每天新词数与练习怎么分都由天数算出
+            plan_days: Some(
+                match days_of(
+                    args.practice_mode.as_deref(),
+                    args.start_date.as_deref(),
+                    args.end_date.as_deref(),
+                    args.plan_days,
+                ) {
+                    Ok(d) => d,
+                    Err(e) => return failed("没能新建计划", e),
+                },
+            ),
+            start_date: args.start_date.clone(),
         };
         let plan_id =
-            match crate::handlers::create_study_plan_with_schedule(self.app.clone(), request).await
-            {
+            match crate::handlers::create_plan_from_materials(self.app.clone(), request).await {
                 Ok(id) => id,
                 Err(e) => return failed("没能新建计划", e),
             };
         let mut job = None;
-        if !args.book_ids.is_empty() && args.order.as_deref() != Some("book") {
+        if with_words && args.order.as_deref() != Some("book") {
             match crate::handlers::start_study_plan_ordering(self.app.clone(), plan_id).await {
                 Ok(id) => {
                     crate::mcp::job_notice::track(&id, false);
@@ -398,7 +519,7 @@ impl PinduTools {
     }
 
     #[tool(
-        description = "Change a study plan: name / description, new words per day (reschedules words not practised yet), or add word books. Only the fields you give are changed.",
+        description = "Change a study plan: name / description, how many days it takes (respreads words not practised yet and unfinished practices), switch the practice method standard ↔ thorough, or add word books. Only the fields you give are changed.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     async fn update_plan(
@@ -429,13 +550,26 @@ impl PinduTools {
             }
             changes.push("名称和说明");
         }
-        if let Some(daily) = args.daily_new_words {
-            if let Err(e) =
-                crate::handlers::replan_study_plan_pace(self.app.clone(), args.plan_id, daily).await
+        if args.plan_days.is_some() || args.practice_mode.is_some() {
+            let days = args
+                .plan_days
+                .or(plan.study_period_days.filter(|d| *d > 0).map(i64::from))
+                .unwrap_or_else(|| default_days(args.practice_mode.as_deref()));
+            if let Err(e) = crate::handlers::set_plan_period(
+                self.app.clone(),
+                args.plan_id,
+                days,
+                args.practice_mode.clone(),
+            )
+            .await
             {
-                return partly_failed(&changes, "没能改每天新词数", e);
+                return partly_failed(&changes, "没能改计划天数", e);
             }
-            changes.push("每天新词数");
+            changes.push(if args.practice_mode.is_some() {
+                "练习方法与天数"
+            } else {
+                "计划天数"
+            });
         }
         if !args.add_book_ids.is_empty() {
             let analyzing = analyzing_books(&self.app, &args.add_book_ids);
@@ -468,7 +602,7 @@ impl PinduTools {
     }
 
     #[tool(
-        description = "Set what a plan practises (words / passages / both) and its passages in order, one every N days. Finished passage tasks are kept.",
+        description = "Set what a plan practises (words / passages / both) and its practice tasks in order (same task format as create_plan; tasks without questions get them generated). Unfinished tasks are spread over the plan's days left; finished tasks are kept.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     async fn set_plan_passages(
@@ -478,8 +612,11 @@ impl PinduTools {
         let request = crate::types::passage::SetPlanPassagesRequest {
             plan_id: args.plan_id,
             practice_content: args.practice_content.clone(),
-            passages: plan_inputs(&args.passages),
-            interval_days: args.passage_interval_days.unwrap_or(2),
+            passages: match plan_inputs(&self.app, &args.passages).await {
+                Ok(p) => p,
+                Err(e) => return failed("没能调整计划的短文", e),
+            },
+            interval_days: args.passage_interval_days,
         };
         match crate::handlers::set_plan_passages(self.app.clone(), request).await {
             Ok(()) => done(
@@ -598,6 +735,39 @@ impl PinduTools {
                 None,
             ),
             Err(e) => failed("没能从计划里移除这些词", e),
+        }
+    }
+
+    #[tool(
+        description = "Mark words of a plan as 我已掌握 (skipped: counted as mastered, no more practice or reviews), or undo it (mastered = false: they are scheduled again). Use when the learner says they already know some words.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    async fn set_words_mastered(
+        &self,
+        Parameters(args): Parameters<PlanWordsMasteredArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        match crate::handlers::set_plan_words_known(
+            self.app.clone(),
+            args.plan_id,
+            args.word_ids.clone(),
+            args.mastered,
+            None,
+        )
+        .await
+        {
+            Ok(_) => done(
+                json!({ "words": args.word_ids.len(), "mastered": args.mastered }),
+                if args.mastered {
+                    format!("把 {} 个词标成了「我已掌握」", args.word_ids.len())
+                } else {
+                    format!(
+                        "取消了 {} 个词的「我已掌握」，会重新安排练习",
+                        args.word_ids.len()
+                    )
+                },
+                None,
+            ),
+            Err(e) => failed("没能修改这些词", e),
         }
     }
 
@@ -760,25 +930,57 @@ impl PinduTools {
     }
 
     #[tool(
-        description = "Preview a plan before creating it: how many days the new words take, when it ends, about how many minutes a day.",
+        description = "Preview a plan before creating it with the same practice method and plan days: how many words (from word books and/or passages' vocabulary, counted once each), about how many new words per day, when it ends, and how the practice tasks would be spread.",
         annotations(read_only_hint = true)
     )]
     async fn preview_plan(
         &self,
         Parameters(args): Parameters<PreviewPlanArgs>,
     ) -> Result<CallToolResult, ErrorData> {
-        match crate::handlers::preview_study_plan(
-            self.app.clone(),
-            args.book_ids.clone(),
-            args.daily_new_words.unwrap_or(10),
-        )
-        .await
-        {
+        let request = crate::services::plan_materials::PlanMaterialsPreviewRequest {
+            sources: crate::services::plan_materials::PlanWordSources {
+                book_ids: args.book_ids.clone(),
+                passage_ids: args.word_passage_ids.clone(),
+            },
+            daily_new_words: 0,
+            sprint_days: None,
+            start_date: args.start_date.clone(),
+            plan_days: Some(
+                match days_of(
+                    args.practice_mode.as_deref(),
+                    args.start_date.as_deref(),
+                    args.end_date.as_deref(),
+                    args.plan_days,
+                ) {
+                    Ok(d) => d,
+                    Err(e) => return failed("没能预览计划", e),
+                },
+            ),
+            practice_mode: Some(
+                args.practice_mode
+                    .clone()
+                    .unwrap_or_else(|| "standard".to_string()),
+            ),
+        };
+        let days = request.plan_days.unwrap_or(14);
+        let (interval, per_day) = crate::services::plan_passages::spread(args.tasks, days);
+        let tasks_text = (args.tasks > 0).then(|| {
+            if per_day > 1 {
+                format!("每天 {per_day} 项")
+            } else if interval == 1 {
+                "每天一项".to_string()
+            } else {
+                format!("每 {interval} 天一项")
+            }
+        });
+        match crate::handlers::preview_plan_materials(self.app.clone(), request).await {
             Ok(r) => {
                 let m = &r.plan_metadata;
                 done(
                     json!({ "words": m.total_words, "days": m.study_period_days, "start": m.start_date, "end": m.end_date,
-                            "newWordDays": r.daily_plans.iter().filter(|d| !d.words.is_empty()).count() }),
+                            "newWordDays": r.daily_plans.iter().filter(|d| !d.words.is_empty()).count(),
+                            "newWordsPerDay": r.daily_plans.first().map(|d| d.words.len()),
+                            "practices": tasks_text }),
                     format!(
                         "预览了计划：{} 个词，共 {} 天",
                         m.total_words, m.study_period_days

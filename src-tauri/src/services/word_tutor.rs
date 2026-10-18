@@ -57,6 +57,12 @@ impl WordTutorService {
         if let Some(sentence) = &request.sentence {
             return self.ask_sentence(request, sentence, paths, on_delta).await;
         }
+        if let Some(day) = request.plan_day.clone() {
+            return self.ask_plan_day(request, &day, paths, on_delta).await;
+        }
+        if let Some(attempt_id) = request.attempt_id {
+            return self.ask_attempt(request, attempt_id, paths, on_delta).await;
+        }
         if let Some(passage_id) = request.passage_id {
             return self.ask_passage(request, passage_id, paths, on_delta).await;
         }
@@ -230,6 +236,188 @@ impl WordTutorService {
         self.answer(request, &model, &message, paths, on_delta)
             .await
     }
+
+    /// 围绕计划某一天的全部练习点评与答疑（今天的学习总结，D80）：那天完成的单词拼读（每个词的检查点）、
+    /// 每套题的逐题作答、朗读，一起交给老师
+    async fn ask_plan_day(
+        &self,
+        request: &WordTutorRequest,
+        day: &crate::types::wordbook::PlanDayRef,
+        paths: &AgentPaths,
+        on_delta: impl FnMut(&str),
+    ) -> AppResult<TutorReply> {
+        use crate::repositories::passage_repository::PassageRepository;
+        let plan = crate::services::study_plan::StudyPlanService::new(
+            self.pool.clone(),
+            self.logger.clone(),
+        )
+        .get_study_plan(day.plan_id)
+        .await?;
+        let on_day = |instant: Option<&str>| {
+            instant
+                .and_then(crate::time::local_date_of)
+                .map(crate::time::format_date)
+                .as_deref()
+                == Some(day.date.as_str())
+        };
+        // 单词拼读：那天完成的练习，同一个词以最后一次为准
+        let practice = crate::services::practice::PracticeService::from_pool_and_logger(
+            self.pool.clone(),
+            self.logger.clone(),
+        );
+        let mut sessions: Vec<_> = practice
+            .get_plan_practice_sessions(day.plan_id)
+            .await?
+            .into_iter()
+            .filter(|s| s.completed && on_day(s.end_time.as_deref()))
+            .collect();
+        sessions.sort_by(|a, b| a.end_time.cmp(&b.end_time));
+        let mut words: Vec<crate::types::study::WordPracticeState> = Vec::new();
+        for s in sessions {
+            for w in practice
+                .get_practice_session_by_id(&s.session_id)
+                .await?
+                .word_states
+            {
+                words.retain(|x| x.word_id != w.word_id);
+                words.push(w);
+            }
+        }
+        // 做题与朗读：那天完成的任务
+        let repository = PassageRepository::new(self.pool.clone());
+        let tasks = crate::services::plan_passages::PlanPassageService::new(
+            self.pool.clone(),
+            self.logger.clone(),
+        )
+        .get_plan_passages(day.plan_id)
+        .await?;
+        let mut sets = Vec::new();
+        let mut reads = Vec::new();
+        let (mut correct, mut total) = (0, 0);
+        for t in tasks.iter().filter(|t| on_day(t.completed_at.as_deref())) {
+            let kind = match (t.set_id, t.mode.as_str()) {
+                (None, _) => "朗读",
+                (_, "listening") => "听力理解",
+                (_, "vocab") => "词汇理解",
+                _ => "阅读理解",
+            };
+            let Some(set_id) = t.set_id else {
+                reads.push(format!("{kind}《{}》：读完了", t.title));
+                continue;
+            };
+            // 做完了、但作答记录已经删了：只说做完了
+            let Some(brief) = &t.attempt else {
+                reads.push(format!("{kind}《{}》：做完了（作答记录已删除）", t.title));
+                continue;
+            };
+            let (Some(attempt), Some(set), Some(passage)) = (
+                repository.find_attempt(brief.id).await?,
+                repository.find_set(set_id).await?,
+                repository.find(t.passage_id).await?,
+            ) else {
+                continue;
+            };
+            correct += attempt.objective_correct;
+            total += attempt.objective_total;
+            sets.push((
+                format!(
+                    "{kind}《{}》：答对 {}/{}",
+                    t.title, attempt.objective_correct, attempt.objective_total
+                ),
+                tasks::attempt_review_text(&passage, &set, &attempt),
+            ));
+        }
+        if words.is_empty() && sets.is_empty() && reads.is_empty() {
+            return Err(AppError::ValidationError(
+                "这一天还没有做完的练习，做完再请老师点评".to_string(),
+            ));
+        }
+        let passed = words
+            .iter()
+            .filter(|w| w.passed && w.review_correct != Some(false))
+            .count();
+        let summary = [
+            (!words.is_empty()).then(|| format!("单词拼读通过 {passed}/{}", words.len())),
+            (total > 0).then(|| format!("做题答对 {correct}/{total}")),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("，");
+        let method = match plan.practice_mode.as_str() {
+            "sprint" => "突击（一天学完）",
+            "standard" => "标准",
+            _ => "长期记忆",
+        };
+        let message = tasks::day_tutor_message(
+            &plan.name,
+            method,
+            &summary,
+            &words,
+            &sets,
+            &reads,
+            &request.history,
+            &request.question,
+        );
+        let model = crate::services::agent_settings::AgentSettingsService::new(
+            self.pool.clone(),
+            self.logger.clone(),
+        )
+        .model_for(
+            crate::services::agent_settings::AgentTaskKind::Tutor,
+            request.model_id,
+        )
+        .await?;
+        self.answer(request, &model, &message, paths, on_delta)
+            .await
+    }
+
+    /// 围绕一次完成的练习点评与答疑：带上短文原文、成绩和逐题作答（题目、正确答案、学生的答案、讲解、开放题评语）
+    async fn ask_attempt(
+        &self,
+        request: &WordTutorRequest,
+        attempt_id: crate::types::common::Id,
+        paths: &AgentPaths,
+        on_delta: impl FnMut(&str),
+    ) -> AppResult<TutorReply> {
+        use crate::repositories::passage_repository::PassageRepository;
+        let repository = PassageRepository::new(self.pool.clone());
+        let attempt = repository
+            .find_attempt(attempt_id)
+            .await?
+            .ok_or_else(|| AppError::NotFound("练习记录不存在，可能已被删除".to_string()))?;
+        if attempt.status != "completed" {
+            return Err(AppError::ValidationError(
+                "这次练习还没提交，交卷后再请老师点评".to_string(),
+            ));
+        }
+        let set = repository
+            .find_set(attempt.set_id)
+            .await?
+            .ok_or_else(|| AppError::NotFound("题组不存在，可能已被删除".to_string()))?;
+        let passage = repository
+            .find(attempt.passage_id)
+            .await?
+            .ok_or_else(|| AppError::NotFound("短文不存在，可能已被删除".to_string()))?;
+        let message = tasks::attempt_tutor_message(
+            &passage,
+            &set,
+            &attempt,
+            &request.history,
+            &request.question,
+        );
+        let model = crate::services::agent_settings::AgentSettingsService::new(
+            self.pool.clone(),
+            self.logger.clone(),
+        )
+        .model_for(
+            crate::services::agent_settings::AgentTaskKind::Tutor,
+            request.model_id,
+        )
+        .await?;
+        self.answer(request, &model, &message, paths, on_delta)
+            .await
+    }
 }
 
 #[cfg(test)]
@@ -248,6 +436,8 @@ mod tests {
             card_word: None,
             sentence: None,
             passage_id: None,
+            attempt_id: None,
+            plan_day: None,
         }
     }
 

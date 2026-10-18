@@ -11,6 +11,7 @@ use std::sync::Arc;
 /// 负责日历相关的数据访问逻辑,封装所有数据库操作
 pub struct CalendarRepository {
     pool: Arc<SqlitePool>,
+    logger: Arc<crate::logger::Logger>,
 }
 
 impl CalendarRepository {
@@ -19,12 +20,19 @@ impl CalendarRepository {
     }
 
     /// 创建新的仓储实例
-    pub fn new(pool: Arc<SqlitePool>, _logger: Arc<crate::logger::Logger>) -> Self {
-        Self { pool }
+    pub fn new(pool: Arc<SqlitePool>, logger: Arc<crate::logger::Logger>) -> Self {
+        Self { pool, logger }
     }
 
     /// 把各进行中计划今天到期的复习放进今天的日程（自适应复习，见 services::srs）
     pub async fn sync_today_reviews(&self) -> AppResult<()> {
+        // 周期到了自动完成没做成不影响看日程（下次再试）
+        if let Err(e) =
+            crate::services::srs::finish_expired_periods(&self.pool, self.logger.clone()).await
+        {
+            self.logger
+                .warn("SRS", "没能检查到期的计划", Some(&e.to_string()));
+        }
         crate::services::srs::sync_all_today(&self.pool).await
     }
 

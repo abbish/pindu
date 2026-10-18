@@ -1,124 +1,155 @@
-import React, { useEffect, useState } from 'react';
-import { Loader2 } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Loader2, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
-import { Textarea } from '@/components/ui/textarea';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { useToast } from '@/components/Toast/ToastContainer';
-import { WordBookSelector, type WordBookOption } from '@/components/WordBookSelector';
 import { PageHeader } from '@/components/PageHeader/PageHeader';
-import { wordBookService } from '@/services/wordbookService';
-import { studyService } from '@/services/studyService';
-import { passageService } from '@/services/passageService';
-import { useAsyncData } from '@/hooks/useAsyncData';
-import { addLocalDays, localToday } from '@/utils/datetime';
-import { useMaterialSettings } from '@/hooks/useMaterialSettings';
-import { CONSOLIDATION_DAYS, DAILY_NEW_WORDS_OPTIONS, DEFAULT_DAILY_NEW_WORDS, estimatePlan } from '@/utils/planParams';
-import type { PracticeContent, StudyPlanAIResult } from '@/types';
-import type { PlanPassageCandidate } from '@/types/passage';
-import {
-  DEFAULT_PASSAGE_INTERVAL,
-  PASSAGE_INTERVAL_OPTIONS,
-  PlanPassagePicker,
-  intervalLabel,
-  toPassageInputs,
-  type PlanPassageDraft,
-} from '@/components/PlanPassagePicker';
-import type { NavigateFn } from '@/navigation';
 import { PageError } from '@/components/PageError';
 import { InlineError } from '@/components/InlineError';
+import { jobErrorText } from '@/components/Jobs';
+import { MaterialList, PracticeCards } from '@/components/PlanMaterials';
+import { PlanPassagePicker, draftKey, spreadTasks, taskDayNotes, toPassageInputs, type PlanPassageDraft } from '@/components/PlanPassagePicker';
+import { studyService } from '@/services/studyService';
+import { passageService } from '@/services/passageService';
+import { useOnJobFinished } from '@/hooks/useJobs';
+import { useMaterialSettings } from '@/hooks/useMaterialSettings';
+import { useToday } from '@/hooks/useToday';
+import { CONSOLIDATION_DAYS, STANDARD_DAYS_MAX, STANDARD_DAYS_MIN, estimatePlan, standardReviewTail } from '@/utils/planParams';
+import { DEFAULT_DAYS, PRACTICE_METHODS, THOROUGH_DAYS, daysBetween } from '@/utils/planMethod';
+import { addLocalDays, formatDate } from '@/utils/datetime';
+import type { Job } from '@/types/job';
+import type { PracticeMode, StudyPlanAIResult } from '@/types';
+import type { PlanMaterialCandidates } from '@/types/passage';
+import type { NavigateFn } from '@/navigation';
+import { autoPlanName, draftOf, materialsFrom, relevant, taskPractices, wordSourcesOf, type DraftOverride, type Material, type Practice } from './create-plan/materials';
 
 export interface CreatePlanPageProps {
   /** Navigation handler */
   onNavigate?: NavigateFn;
 }
 
-/** 创建过程：idle 填写中 → saving 保存中（从易到难的顺序在保存后由后台任务排） */
-type Phase = 'idle' | 'saving';
-
-/** 没填名称时按所选词汇本（只练短文时按短文）生成 */
-const autoName = (books: WordBookOption[], passages: PlanPassageDraft[]) => {
-  if (books.length > 0) return books.length === 1 ? `${books[0].name} 学习计划` : `${books[0].name} 等 ${books.length} 本学习计划`;
-  if (passages.length > 0) return passages.length === 1 ? `「${passages[0].title}」阅读计划` : `${passages[0].title} 等 ${passages.length} 篇阅读计划`;
-  return '';
-};
-
-/** 学习顺序：从易到难（AI 按拼读规律排）/ 按词汇本里的顺序 */
+/** 学习顺序：从易到难（AI 按拼读规律排）/ 按素材里的顺序 */
 type OrderMode = 'easy' | 'book';
 
+/**
+ * 新建学习计划（D69）：先选练什么（单词拼读 / 阅读理解 / 听力理解 / 词汇理解 / 朗读跟读），再选素材（词汇本、短文、场景片段平等，多选）；
+ * 做题与朗读按素材排成练习（一篇可排几项，缺题的就地出题）；单词拼读的词来自所选素材里的词。
+ */
 export const CreatePlanPage: React.FC<CreatePlanPageProps> = ({ onNavigate }) => {
   const toast = useToast();
-  const [passages, setPassages] = useState<PlanPassageDraft[]>([]);
-  const [passageInterval, setPassageInterval] = useState(DEFAULT_PASSAGE_INTERVAL);
-  const [candidates, setCandidates] = useState<PlanPassageCandidate[] | null>(null);
-  const [selectedBooks, setSelectedBooks] = useState<number[]>([]);
-  const [dailyNewWords, setDailyNewWords] = useState(DEFAULT_DAILY_NEW_WORDS);
-  const [order, setOrder] = useState<OrderMode>('easy');
-  // 每天新词数、短文间隔、AI 排序的默认值来自「设置 → 素材与计划」
+  const [practices, setPractices] = useState<Practice[]>([]);
+  const [candidates, setCandidates] = useState<PlanMaterialCandidates | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  /** 所选素材（选择顺序） */
+  const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
+  /** 安排：用户调过的顺序与每个素材选的题（换练什么时重置为默认） */
+  const [order, setOrder] = useState<string[]>([]);
+  const [setOverrides, setSetOverrides] = useState<Record<string, DraftOverride>>({});
+  /** 练习方法（D70 / D72）：决定整个计划怎么排；新计划默认标准 */
+  const [chosenMode, setPracticeMode] = useState<PracticeMode>('standard');
+  /** 日期（D78）：标准选一个日期范围；突击就是一天（选哪天）；长期记忆选开始日 + 固定周期。每天新词数、练习怎么排都由它算出 */
+  const today = useToday();
+  const [startDate, setStartDate] = useState(today);
+  const [endDate, setEndDate] = useState(addLocalDays(today, DEFAULT_DAYS.standard - 1));
+  const [cycleDays, setCycleDays] = useState(DEFAULT_DAYS.thorough);
   const materialSettings = useMaterialSettings();
-  useEffect(() => {
-    if (!materialSettings) return;
-    setDailyNewWords(materialSettings.planDailyNewWords);
-    setPassageInterval(materialSettings.planPassageIntervalDays);
-    setOrder(materialSettings.planAiOrder ? 'easy' : 'book');
-  }, [materialSettings]);
-  const [name, setName] = useState('');
-  const [description, setDescription] = useState('');
-  const [phase, setPhase] = useState<Phase>('idle');
+  /** 单词的学习顺序用「设置 → 素材与计划」的默认（建好后可在计划设置里重排） */
+  const orderMode: OrderMode = materialSettings?.planAiOrder === false ? 'book' : 'easy';
+  const chooseMode = (mode: PracticeMode) => setPracticeMode(mode);
+  /** 改开始日：标准的结束日跟着保持原来的天数 */
+  const changeStart = (value: string) => {
+    if (!value) return;
+    const keep = daysBetween(startDate, endDate);
+    setStartDate(value);
+    if (keep > 0) setEndDate(addLocalDays(value, keep - 1));
+  };
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [preview, setPreview] = useState<StudyPlanAIResult | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
-  /** 进行中的 AI 排序任务（离开页面或停止时取消） */
 
-  const { data: rawBooks, loading: loadingBooks, error: loadError, refresh: reloadBooks } = useAsyncData(async () => {
-    const result = await wordBookService.getAllWordBooks();
-    // 空词汇本不能用于计划
-    if (result.success) return result.data.filter((b) => b.status === 'normal' && b.total_words > 0);
-    throw new Error(result.error);
-  });
-  const wordBooks: WordBookOption[] = (rawBooks ?? []).map((b) => ({
-    id: b.id,
-    name: b.title,
-    description: b.description,
-    wordCount: b.total_words,
-    icon: b.icon,
-    color: b.icon_color,
-  }));
-  // 练什么由选择推出
-  const withWords = selectedBooks.length > 0;
-  const withPassages = passages.length > 0;
-  const content: PracticeContent = withWords && withPassages ? 'both' : withPassages ? 'passages' : 'words';
-  const chosenBooks = wordBooks.filter((b) => selectedBooks.includes(b.id));
-  const suggestedName = autoName(chosenBooks, passages);
-  const planName = name.trim() || suggestedName;
-  const busy = phase === 'saving';
-
-  // 可加入的短文：按与所选词汇本的相关度排序
-  const candidateBookIds = selectedBooks;
-  const candidateKey = candidateBookIds.join(',');
-  useEffect(() => {
-    let stale = false;
-    passageService.getPlanPassageCandidates({ bookIds: candidateKey ? candidateKey.split(',').map(Number) : [] }).then((result) => {
-      if (stale) return;
-      if (result.success) setCandidates(result.data);
-      else {
-        setCandidates([]);
-        toast.showError('无法加载短文库', result.error);
-      }
+  // 候选素材：相关度按所选词汇本算；列表顺序以第一次加载为准，之后只更新内容（免得勾选时列表跳动）
+  const selectedBookIds = selectedKeys.filter((k) => k.startsWith('b')).map((k) => Number(k.slice(1)));
+  const bookKey = selectedBookIds.join(',');
+  const loadCandidates = useCallback(async () => {
+    const result = await passageService.getPlanMaterialCandidates({ bookIds: bookKey ? bookKey.split(',').map(Number) : [] });
+    if (!result.success) {
+      setLoadError(result.error);
+      return;
+    }
+    setLoadError(null);
+    setCandidates((prev) => {
+      if (!prev) return result.data;
+      const rank = new Map(prev.passages.map((p, i) => [p.passage.id, i]));
+      const passages = [...result.data.passages].sort((a, b) => (rank.get(a.passage.id) ?? 1e9) - (rank.get(b.passage.id) ?? 1e9));
+      return { ...result.data, passages };
     });
-    return () => {
-      stale = true;
-    };
-  }, [candidateKey, toast]);
-
-  // 即时预览：词汇本或每天新词数变化后 200ms 请求一次（去重后的真实词数与天数）
+  }, [bookKey]);
   useEffect(() => {
-    if (!withWords || selectedBooks.length === 0) {
+    void loadCandidates();
+  }, [loadCandidates]);
+
+  const materials = useMemo(() => (candidates ? materialsFrom(candidates) : []), [candidates]);
+  const byKey = useMemo(() => new Map(materials.map((m) => [m.key, m])), [materials]);
+  const selected = selectedKeys.map((k) => byKey.get(k)).filter((m): m is Material => Boolean(m));
+  const withWords = practices.includes('words');
+  /** 练习方法只管单词拼读：不练单词时按标准（选日期范围）排做题与朗读 */
+  const practiceMode: PracticeMode = withWords ? chosenMode : 'standard';
+  const sprint = practiceMode === 'sprint';
+  const planDays = practiceMode === 'sprint' ? 1 : practiceMode === 'thorough' ? cycleDays : daysBetween(startDate, endDate);
+  /** 开始日不早于今天、最多一年后；天数 1–365 */
+  const latestStart = addLocalDays(today, 365);
+  const datesValid = startDate >= today && startDate <= latestStart && planDays >= STANDARD_DAYS_MIN && planDays <= STANDARD_DAYS_MAX;
+  const tasksOn = taskPractices(practices).length > 0;
+
+  // 安排：调过顺序的在前（按调过的顺序），其余按选择顺序
+  const drafts: PlanPassageDraft[] = useMemo(() => {
+    const keys = [...order.filter((k) => selectedKeys.includes(k)), ...selectedKeys.filter((k) => !order.includes(k))];
+    return keys
+      .map((k) => {
+        const m = byKey.get(k);
+        return m ? draftOf(m, practices, setOverrides[k]) : null;
+      })
+      .filter((d): d is PlanPassageDraft => d !== null);
+  }, [order, selectedKeys, byKey, practices, setOverrides]);
+  const passageInputs = toPassageInputs(drafts);
+  const unscheduled = drafts.filter((d) => toPassageInputs([d]).length === 0).length;
+  const pendingCount = passageInputs.filter((t) => t.pending).length;
+  const wordSources = wordSourcesOf(selected, practices);
+  const hasWordSources = wordSources.bookIds.length + wordSources.passageIds.length > 0;
+
+  // 别处出好了这些素材的题（任务链接到短文或词汇本）：刷新候选，这一项回到默认安排（会排上新出的题）
+  const jobOf = (j: Job, d: PlanPassageDraft) => {
+    const params = j.link?.params as { passageId?: number; id?: number } | undefined;
+    return j.kind === 'question_set' && (d.wordBookId ? j.link?.page === 'wordbook-detail' && params?.id === d.wordBookId : params?.passageId === d.passageId);
+  };
+  useOnJobFinished((job) => {
+    if (job.kind !== 'question_set') return;
+    const d = drafts.find((x) => jobOf(job, x));
+    if (!d) return;
+    if (job.status === 'succeeded') {
+      // 出好题：这一项回到默认安排（会排上新出的题）
+      setSetOverrides((o) => {
+        const next = { ...o };
+        delete next[draftKey(d)];
+        return next;
+      });
+      void loadCandidates();
+    } else if (job.status === 'failed') {
+      toast.showError(`「${d.title}」没能出题`, jobErrorText(job));
+    }
+  });
+
+  // 单词拼读的即时预览：素材或每天新词数变化后 200ms 请求一次
+  const sourcesKey = JSON.stringify(wordSources);
+  useEffect(() => {
+    if (!withWords || !hasWordSources) {
       setPreview(null);
       setPreviewError(null);
       setPreviewLoading(false);
@@ -127,7 +158,7 @@ export const CreatePlanPage: React.FC<CreatePlanPageProps> = ({ onNavigate }) =>
     let stale = false;
     setPreviewLoading(true);
     const timer = window.setTimeout(async () => {
-      const result = await studyService.previewStudyPlan(selectedBooks, dailyNewWords);
+      const result = await passageService.previewPlanMaterials(JSON.parse(sourcesKey), { planDays, practiceMode, startDate });
       if (stale) return;
       setPreviewLoading(false);
       if (result.success) {
@@ -142,105 +173,120 @@ export const CreatePlanPage: React.FC<CreatePlanPageProps> = ({ onNavigate }) =>
       stale = true;
       window.clearTimeout(timer);
     };
-  }, [withWords, selectedBooks, dailyNewWords]);
+  }, [withWords, hasWordSources, sourcesKey, planDays, practiceMode, startDate]);
 
-  const passageFields = () =>
-    withPassages ? { passages: toPassageInputs(passages), passageIntervalDays: passageInterval } : {};
+  const togglePractice = (p: Practice) => {
+    const next = practices.includes(p) ? practices.filter((x) => x !== p) : [...practices, p];
+    setPractices(next);
+    // 已选的素材里和新的练什么不再相关的去掉；每个素材选的题回到默认
+    setSelectedKeys((keys) => keys.filter((k) => {
+      const m = byKey.get(k);
+      return m ? relevant(m, next) : false;
+    }));
+    setSetOverrides({});
+  };
+  const toggleMaterial = (key: string) => setSelectedKeys((keys) => (keys.includes(key) ? keys.filter((k) => k !== key) : [...keys, key]));
 
-  const finish = () => {
-    toast.showSuccess(`已创建「${planName}」`);
-    onNavigate?.('plans');
+  const onArrangementChange = (next: PlanPassageDraft[]) => {
+    const keys = next.map(draftKey);
+    // 在安排里移除 = 取消选这个素材（只练单词拼读的素材保留）
+    const removed = drafts.map(draftKey).filter((k) => !keys.includes(k));
+    if (removed.length > 0) setSelectedKeys((ks) => ks.filter((k) => !removed.includes(k)));
+    setOrder(keys);
+    setSetOverrides((o) => ({ ...o, ...Object.fromEntries(next.map((d) => [draftKey(d), { setIds: d.setIds, pendingModes: d.pendingModes ?? [] }])) }));
   };
 
-  /** 只练短文：没有单词日程，直接保存 */
-  const createPassagesOnly = async () => {
-    if (!planName || passages.length === 0) return;
-    setError(null);
-    setPhase('saving');
-    const startDate = localToday();
-    const saved = await studyService.createStudyPlanWithSchedule({
-      name: planName,
-      description: description.trim(),
-      startDate,
-      endDate: addLocalDays(startDate, (passages.length - 1) * passageInterval),
-      aiPlanData: '',
-      wordbookIds: [],
-      status: 'normal',
-      practiceContent: 'passages',
-      ...passageFields(),
-    });
-    if (!saved.success) {
-      setError(saved.error);
-      setPhase('idle');
-      return;
-    }
-    finish();
-  };
+  /** 名字和说明建好后由 AI 起（D78）；在那之前先用按素材起的名字 */
+  const planName = autoPlanName(selected) || '学习计划';
+  const meta = preview?.planMetadata;
+  // 「几天学完」算出来的安排（与后端一致）：单词每天几个、做题与朗读怎么分
+  const spread = spreadTasks(passageInputs.length, planDays);
+  const dailyWords = preview?.dailyPlans[0]?.words.length ?? 0;
+  const learningDays = preview?.dailyPlans.length ?? 0;
+  const minutes = meta ? estimatePlan(meta.totalWords, Math.max(1, dailyWords), '', practiceMode).minutesPerDay : 0;
+  const taskDays = passageInputs.length > 0 ? (Math.ceil(passageInputs.length / spread.perDay) - 1) * spread.interval + 1 : 0;
+  const span = Math.max(withWords ? learningDays : 0, taskDays);
+  const parts = [
+    withWords && meta ? `${meta.totalWords} 个词（每天约 ${dailyWords} 个）` : null,
+    passageInputs.length > 0 ? `${passageInputs.length} 项练习（${spread.perDay > 1 ? `每天 ${spread.perDay} 项` : spread.interval === 1 ? '每天一项' : `每 ${spread.interval} 天一项`}）` : null,
+  ].filter(Boolean);
+  const thorough = withWords && practiceMode === 'thorough';
+  const tail = standardReviewTail(planDays);
+  const endText = formatDate(addLocalDays(startDate, Math.max(span, planDays) - 1));
+  const perDayText = withWords && minutes ? ` · 每天约 ${minutes} 分钟` : '';
+  const summary =
+    parts.length === 0
+      ? ''
+      : sprint
+        ? `${startDate === today ? '今天' : formatDate(startDate)}一天学完：${parts.join('、')}，学完不安排复习`
+        : thorough
+          ? `前 ${span} 天学新内容：${parts.join('、')}，之后 ${CONSOLIDATION_DAYS} 天按记忆曲线复习${perDayText}${learningDays > planDays - CONSOLIDATION_DAYS ? '（每天最多 50 个新词）' : ''}`
+          : `${parts.join('、')}${withWords && tail > 0 ? `，最后 ${tail} 天只复习` : ''}，${endText}结束${perDayText}`;
+  const wordsReady = !withWords || (hasWordSources && Boolean(meta));
+  const hasContent = (withWords && hasWordSources) || passageInputs.length > 0;
+  const canCreate = !saving && hasContent && wordsReady && datesValid;
 
-  /** 按词汇本顺序排好日程并保存（马上能用）；选了从易到难时，再在后台重排还没学的词，进度显示在计划卡上 */
   const create = async () => {
-    if (!withWords) return createPassagesOnly();
-    if (!planName || selectedBooks.length === 0) return;
+    if (!canCreate) return;
     setError(null);
-    setPhase('saving');
-    const request = {
+    setSaving(true);
+    // 等题的词汇本还没有练习载体：先逐个准备好（出好的题挂在它上面），再排任务
+    const ready: PlanPassageDraft[] = [];
+    for (const d of drafts) {
+      if (d.wordBookId && d.passageId === 0 && (d.pendingModes ?? []).length > 0) {
+        const prepared = await passageService.prepareWordBookPractice(d.wordBookId);
+        if (!prepared.success) {
+          setSaving(false);
+          setError(prepared.error);
+          return;
+        }
+        ready.push({ ...d, passageId: prepared.data });
+      } else {
+        ready.push(d);
+      }
+    }
+    const tasks = toPassageInputs(ready);
+    const result = await passageService.createPlanFromMaterials({
       name: planName,
-      description: description.trim(),
-      dailyNewWords,
-      startDate: localToday(), // 第一次练习时会再平移到那一天
-      wordbookIds: selectedBooks,
-      useAi: false,
-    };
-    const scheduled = await studyService.generateStudyPlanSchedule(request);
-    const saved = scheduled.success
-      ? await studyService.createStudyPlanWithSchedule({
-          name: planName,
-          description: description.trim(),
-          startDate: request.startDate,
-          endDate: scheduled.data.planMetadata.endDate,
-          aiPlanData: JSON.stringify(scheduled.data),
-          wordbookIds: selectedBooks,
-          status: 'normal',
-          practiceContent: content,
-          ...passageFields(),
-        })
-      : scheduled;
-    if (!saved.success) {
-      setError(saved.error);
-      setPhase('idle');
+      description: '',
+      wordSources: withWords ? wordSources : { bookIds: [], passageIds: [] },
+      dailyNewWords: 0,
+      passages: tasks,
+      practiceMode: withWords ? practiceMode : 'standard',
+      planDays,
+      startDate,
+    });
+    if (!result.success) {
+      setSaving(false);
+      setError(result.error);
       return;
     }
-    if (order === 'easy') {
-      const started = await studyService.startStudyPlanOrdering(saved.data);
-      if (!started.success) toast.showWarning('没能开始安排学习顺序', `计划先按词汇本里的顺序安排。${started.error}`);
+    if (withWords && orderMode === 'easy') {
+      const started = await studyService.startStudyPlanOrdering(result.data);
+      if (!started.success) toast.showWarning('没能开始安排学习顺序', `计划先按素材里的顺序安排。${started.error}`);
     }
-    toast.showSuccess(`已创建「${planName}」`);
+    toast.showSuccess('已创建学习计划', 'AI 正在起名字、排学习顺序，好了就能开始');
     onNavigate?.('plans');
   };
 
-  if (loadError && !loadingBooks) {
+  if (loadError && !candidates) {
     return (
       <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-8 py-7">
         <PageHeader title="新建学习计划" />
-        <PageError title="无法加载词汇本" message={loadError.message} onRetry={reloadBooks} back={{ label: '返回学习计划', onClick: () => onNavigate?.('plans') }} />
+        <PageError title="无法加载素材" message={loadError} onRetry={() => void loadCandidates()} back={{ label: '返回学习计划', onClick: () => onNavigate?.('plans') }} />
       </div>
     );
   }
 
-  const meta = preview?.planMetadata;
-  const minutes = meta ? estimatePlan(meta.totalWords, dailyNewWords, '').minutesPerDay : 0;
-  const learningDays = preview?.dailyPlans.length ?? 0;
-  const passageDays = passages.length > 0 ? (passages.length - 1) * passageInterval + 1 : 0;
-  const wordsReady = !withWords || Boolean(meta);
-  const canCreate = !busy && Boolean(planName) && (withWords || withPassages) && wordsReady;
 
   const container = 'mx-auto flex w-full max-w-3xl flex-col gap-6 px-8 pt-7';
   const segmented = 'w-full rounded-lg bg-muted p-0.5';
   const segment = 'h-8 flex-1 rounded-md data-[state=on]:bg-background data-[state=on]:shadow-sm';
-  const section = (n: number, title: string, children: React.ReactNode) => (
+  let step = 0;
+  const section = (title: string, children: React.ReactNode) => (
     <section className="space-y-4">
       <h2 className="flex items-center gap-2 text-[15px] font-semibold">
-        <span className="flex size-5 items-center justify-center rounded-full bg-muted text-xs text-muted-foreground tabular-nums">{n}</span>
+        <span className="flex size-5 items-center justify-center rounded-full bg-muted text-xs text-muted-foreground tabular-nums">{++step}</span>
         {title}
       </h2>
       <div className="space-y-5 pl-7">{children}</div>
@@ -256,149 +302,144 @@ export const CreatePlanPage: React.FC<CreatePlanPageProps> = ({ onNavigate }) =>
 
         <Card className="gap-8 p-6">
           {section(
-            1,
-            '学什么',
-            <>
-              <div className="space-y-2">
-                <Label>词汇本</Label>
-                <WordBookSelector
-                  books={wordBooks}
-                  selectedBooks={selectedBooks}
-                  onSelectionChange={setSelectedBooks}
-                  loading={loadingBooks}
-                  onCreateBook={() => onNavigate?.('wordbooks')}
-                />
-              </div>
-              <div className="space-y-2">
-                <Label>
-                  短文和场景片段<span className="font-normal text-muted-foreground">（可选）</span>
-                </Label>
-                <PlanPassagePicker
-                  items={passages}
-                  onChange={setPassages}
-                  candidates={candidates}
-                  notes={passages.map((_, i) => `第 ${i * passageInterval + 1} 天`)}
-                  overlapLabel={withWords ? '所选单词' : '单词'}
-                  onCreatePassage={() => onNavigate?.('create-passage', { bookIds: candidateBookIds })}
-                  disabled={busy}
-                />
-              </div>
-            </>
+            '练什么',
+            <PracticeCards value={practices} onToggle={togglePractice} disabled={saving} />
           )}
 
           {section(
-            2,
-            '每天学多少',
-            !withWords && !withPassages ? (
-              outcome('先选好要学的词汇本或短文')
+            '用哪些素材',
+            practices.length === 0 ? (
+              outcome('先选好练什么')
+            ) : !candidates ? (
+              <div className="space-y-2">
+                {[0, 1, 2].map((i) => (
+                  <Skeleton key={i} className="h-14 w-full" />
+                ))}
+              </div>
+            ) : materials.filter((m) => relevant(m, practices)).length === 0 ? (
+              <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed px-6 py-8 text-center">
+                <p className="text-sm text-muted-foreground">还没有能做这些练习的素材</p>
+                <div className="flex gap-2">
+                  {withWords && (
+                    <Button size="sm" variant="outline" onClick={() => onNavigate?.('wordbooks')}>
+                      <Plus />
+                      去新建词汇本
+                    </Button>
+                  )}
+                  {taskPractices(practices).length > 0 && (
+                    <Button size="sm" variant="outline" onClick={() => onNavigate?.('create-passage', {})}>
+                      <Plus />
+                      去新建短文
+                    </Button>
+                  )}
+                </div>
+              </div>
             ) : (
-              <>
-                {withWords && (
-                  <div className="space-y-2">
-                    <Label>每天学几个新词</Label>
-                    <ToggleGroup
-                      type="single"
-                      value={String(dailyNewWords)}
-                      onValueChange={(v) => v && setDailyNewWords(Number(v))}
-                      className={segmented}
-                      aria-label="每天新词数"
-                      disabled={busy}
-                    >
-                      {DAILY_NEW_WORDS_OPTIONS.map((o) => (
-                        <ToggleGroupItem key={o.value} value={String(o.value)} className={segment}>
-                          {o.value}
-                        </ToggleGroupItem>
-                      ))}
-                    </ToggleGroup>
-                    {previewError ? (
-                      <p className="text-sm text-destructive">{previewError}</p>
-                    ) : meta ? (
-                      outcome(
-                        <>
-                          {meta.totalWords} 个新词，共 {meta.studyPeriodDays} 天：{learningDays} 天学新词，之后 {CONSOLIDATION_DAYS} 天复习巩固 · 每天约 {minutes} 分钟
-                          {previewLoading && <Loader2 className="ml-1.5 inline size-3.5 animate-spin" />}
-                        </>
-                      )
-                    ) : (
-                      <Skeleton className="h-5 w-80" />
-                    )}
-                  </div>
-                )}
-                {withPassages && (
-                  <div className="space-y-2">
-                    <Label>多久一篇短文</Label>
-                    <ToggleGroup
-                      type="single"
-                      value={String(passageInterval)}
-                      onValueChange={(v) => v && setPassageInterval(Number(v))}
-                      className={segmented}
-                      aria-label="短文间隔"
-                      disabled={busy}
-                    >
-                      {PASSAGE_INTERVAL_OPTIONS.map((d) => (
-                        <ToggleGroupItem key={d} value={String(d)} className={segment}>
-                          {d === 1 ? '每天' : `${d} 天`}
-                        </ToggleGroupItem>
-                      ))}
-                    </ToggleGroup>
-                    {outcome(`${passages.length} 篇，${intervalLabel(passageInterval)}，共 ${passageDays} 天`)}
-                  </div>
-                )}
-              </>
+              <div className="space-y-2">
+                <MaterialList materials={materials} practices={practices} selected={selectedKeys} onToggle={toggleMaterial} disabled={saving} missingNote="（建好后自动出题）" />
+                {outcome(selected.length > 0 ? `已选 ${selected.length} 个素材` : '可以多选')}
+              </div>
             )
           )}
 
-          {withWords &&
+          {tasksOn &&
+            drafts.length > 0 &&
             section(
-              3,
-              '学习顺序',
-              <RadioGroup value={order} onValueChange={(v) => setOrder(v as OrderMode)} disabled={busy} aria-label="学习顺序">
-                {(
-                  [
-                    { value: 'easy', label: '从易到难（推荐）', hint: '按拼读规律由简到繁，同一规律的词放在一起学' },
-                    { value: 'book', label: '按词汇本里的顺序', hint: '适合跟着课本单元学' },
-                  ] as const
-                ).map((o) => (
-                  <Label key={o.value} className="flex cursor-default items-start gap-3 rounded-lg border p-3 font-normal has-[[data-state=checked]]:border-primary/60 has-[[data-state=checked]]:bg-accent/30">
-                    <RadioGroupItem value={o.value} className="mt-0.5" />
-                    <span className="space-y-0.5">
-                      <span className="block text-sm font-medium">{o.label}</span>
-                      <span className="block text-xs text-muted-foreground">{o.hint}</span>
-                    </span>
-                  </Label>
-                ))}
-              </RadioGroup>
+              '怎么练',
+              <div className="space-y-2">
+                <PlanPassagePicker
+                  items={drafts}
+                  onChange={onArrangementChange}
+                  candidates={null}
+                  notes={taskDayNotes(drafts, spread.interval, spread.perDay)}
+                  hideAdd
+                  disabled={saving}
+                />
+                {pendingCount > 0 && outcome(`${pendingCount} 项练习还没有题，建好计划后自动出题，出好自动排上`)}
+                {unscheduled > 0 && outcome(`${unscheduled} 个素材没有安排练习，不会排进计划`)}
+              </div>
             )}
 
-          {section(
-            withWords ? 4 : 3,
-            '名称',
-            <>
-              <Input id="plan-name" value={name} onChange={(e) => setName(e.target.value)} placeholder={suggestedName || '例如：三年级上册词汇'} maxLength={100} disabled={busy} aria-label="计划名称" />
-              <div className="space-y-2">
-                <Label htmlFor="plan-desc">
-                  描述<span className="font-normal text-muted-foreground">（可选）</span>
-                </Label>
-                <Textarea id="plan-desc" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="学习目标或备注" className="min-h-16 resize-none" disabled={busy} />
-              </div>
-            </>
-          )}
+          {(withWords || tasksOn) &&
+            selected.length > 0 &&
+            section(
+              '怎么学',
+              <>
+                {withWords && (
+                  <div className="space-y-2">
+                    <Label>练习方法</Label>
+                    <RadioGroup value={practiceMode} onValueChange={(v) => chooseMode(v as PracticeMode)} disabled={saving} aria-label="练习方法" className="grid grid-cols-3">
+                      {PRACTICE_METHODS.map((o) => (
+                        <Label key={o.value} className="flex cursor-default items-start gap-3 rounded-lg border p-3 font-normal has-[[data-state=checked]]:border-primary/60 has-[[data-state=checked]]:bg-accent/30">
+                          <RadioGroupItem value={o.value} className="mt-0.5" />
+                          <span className="space-y-0.5">
+                            <span className="block text-sm font-medium">{o.label}</span>
+                            <span className="block text-xs text-muted-foreground">{o.hint}</span>
+                          </span>
+                        </Label>
+                      ))}
+                    </RadioGroup>
+                  </div>
+                )}
+                <div className="space-y-2">
+                  {practiceMode === 'standard' ? (
+                    <>
+                      <Label htmlFor="plan-start">日期</Label>
+                      <div className="flex items-center gap-2">
+                        <Input id="plan-start" type="date" min={today} max={latestStart} value={startDate} onChange={(e) => changeStart(e.target.value)} disabled={saving} className="w-44 tabular-nums" />
+                        <span className="text-sm text-muted-foreground">到</span>
+                        <Input type="date" min={startDate} value={endDate} onChange={(e) => e.target.value && setEndDate(e.target.value)} disabled={saving} className="w-44 tabular-nums" aria-label="结束日期" />
+                        {planDays > 0 && <span className="text-sm text-muted-foreground tabular-nums">共 {planDays} 天</span>}
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <Label htmlFor="plan-start">{sprint ? '哪天学' : '从哪天开始'}</Label>
+                      <Input id="plan-start" type="date" min={today} max={latestStart} value={startDate} onChange={(e) => changeStart(e.target.value)} disabled={saving} className="w-44 tabular-nums" />
+                    </>
+                  )}
+                  {thorough && (
+                    <ToggleGroup type="single" value={String(cycleDays)} onValueChange={(v) => v && setCycleDays(Number(v))} className={segmented} aria-label="周期" disabled={saving}>
+                      {THOROUGH_DAYS.map((o) => (
+                        <ToggleGroupItem key={o.days} value={String(o.days)} className={segment}>
+                          {o.label}
+                        </ToggleGroupItem>
+                      ))}
+                    </ToggleGroup>
+                  )}
+                  {!datesValid && <p className="text-sm text-destructive">{startDate < today ? '开始日期不能早于今天' : startDate > latestStart ? '开始日期最多选一年以后' : '结束日期要在开始日期之后，最长一年'}</p>}
+                  {withWords && !hasWordSources ? (
+                    outcome('所选素材里还没有词，单词拼读没有可学的词')
+                  ) : withWords && previewError ? (
+                    <p className="text-sm text-destructive">{previewError}</p>
+                  ) : withWords && !meta ? (
+                    <Skeleton className="h-5 w-80" />
+                  ) : (
+                    outcome(
+                      <>
+                        {summary}
+                        {previewLoading && <Loader2 className="ml-1.5 inline size-3.5 animate-spin" />}
+                      </>
+                    )
+                  )}
+                </div>
+              </>
+            )}
+
         </Card>
 
-        {error && (
-          <InlineError title="无法创建计划">{error}</InlineError>
-        )}
+        {error && <InlineError title="无法创建计划">{error}</InlineError>}
       </div>
 
       {/* 底部操作栏 */}
       <div className="sticky bottom-0 mt-6 border-t bg-background/95 backdrop-blur">
         <div className="mx-auto flex w-full max-w-3xl items-center justify-end gap-2 px-8 py-3">
-          <Button variant="ghost" onClick={() => onNavigate?.('plans')} disabled={busy}>
+          <Button variant="ghost" onClick={() => onNavigate?.('plans')} disabled={saving}>
             取消
           </Button>
           <Button onClick={() => void create()} disabled={!canCreate}>
-            {busy && <Loader2 className="animate-spin" />}
-            {busy ? '正在创建…' : '创建计划'}
+            {saving && <Loader2 className="animate-spin" />}
+            {saving ? '正在创建…' : '创建计划'}
           </Button>
         </div>
       </div>

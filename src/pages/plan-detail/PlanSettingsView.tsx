@@ -1,29 +1,18 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Info, Loader2, Plus } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Info, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { SettingsRow, SettingsSection } from '@/components/SettingsLayout/SettingsLayout';
+import { PlanMaterialsEditor } from './PlanMaterialsEditor';
 import { useToast } from '@/components/Toast/ToastContainer';
-import { InlineError } from '@/components/InlineError';
-import { WordBookIcon } from '@/components/WordBookIcon/WordBookIcon';
-import { WordBookSelector, type WordBookOption } from '@/components/WordBookSelector';
 import { studyService } from '@/services/studyService';
-import { passageService } from '@/services/passageService';
-import { wordBookService } from '@/services/wordbookService';
-import { formatDate } from '@/utils/datetime';
-import { DAILY_NEW_WORDS_OPTIONS, DEFAULT_DAILY_NEW_WORDS } from '@/utils/planParams';
-import type { PlanPaceResult, PracticeContent, StudyPlanWithProgress, UnifiedStudyPlanStatus } from '@/types';
-import type { PlanPassage, PlanPassageCandidate } from '@/types/passage';
-import {
-  PASSAGE_INTERVAL_OPTIONS,
-  PlanPassagePicker,
-  intervalLabel,
-  toPassageInputs,
-  type PlanPassageDraft,
-} from '@/components/PlanPassagePicker';
+import { formatDate, localToday } from '@/utils/datetime';
+import { DEFAULT_DAYS, THOROUGH_DAYS, daysBetween, daysText, methodHint, periodEnd, planDays, reviewTail, spreadText } from '@/utils/planMethod';
+import { STANDARD_DAYS_MAX, STANDARD_DAYS_MIN } from '@/utils/planParams';
+import type { PlanPaceResult, StudyPlanWithProgress, UnifiedStudyPlanStatus } from '@/types';
+import { PRACTICE_MODE_LABEL } from '@/types/study';
 
 export interface PlanSettingsViewProps {
   /** 计划 */
@@ -36,36 +25,20 @@ export interface PlanSettingsViewProps {
 
 const EDITABLE: UnifiedStudyPlanStatus[] = ['Draft', 'Pending', 'Active', 'Paused'];
 
-/** 计划里的短文 → 编辑态（题组从候选里取；已完成的锁定） */
-const toDraft = (p: PlanPassage, candidates: Map<number, PlanPassageCandidate>): PlanPassageDraft => ({
-  passageId: p.passageId,
-  title: p.title,
-  level: p.level,
-  wordCount: p.wordCount,
-  sets: candidates.get(p.passageId)?.sets ?? [],
-  setId: p.setId,
-  mode: p.mode,
-  locked: p.status === 'completed',
-  completedAt: p.completedAt,
-  isVideo: p.isVideo,
-});
-
-const inputsKey = (items: PlanPassageDraft[]) => JSON.stringify(toPassageInputs(items));
-
 const paceSummary = (r: PlanPaceResult) =>
   r.remainingNewWords === 0
     ? '没有还没学的新词'
     : `还没学的 ${r.remainingNewWords} 个新词 ${r.learningDays} 天学完${r.endDate ? `，预计 ${formatDate(r.endDate)} 结束` : ''}`;
 
 /**
- * 计划「设置」页签（就地生效，不再转草稿；authoring-flows-redesign B5）：
- * 名称与描述；每天新词数（只重排还没练过的新词日，已学的单词、复习与练习记录不变）；词汇本（列出 + 追加）；
- * 短文（练习内容、间隔、顺序与题组，整体保存，已完成的锁定；C4）。删除只在页头 ⋯ 菜单里（plan-ux B3）。
+ * 计划「设置」页签（就地生效），与新建计划页同一个顺序（D77）：练习内容（练什么 → 用哪些素材 → 怎么练，PlanMaterialsEditor）；
+ * 学习节奏——练习方法与计划天数（每天新词数、练习怎么分都由天数算出，只重排还没练过的）、学习顺序；名称与描述。删除只在页头 ⋯ 菜单里。
  */
 export const PlanSettingsView: React.FC<PlanSettingsViewProps> = ({ plan, onChanged, ordering }) => {
   const toast = useToast();
   const editable = EDITABLE.includes(plan.unified_status as UnifiedStudyPlanStatus);
   const started = plan.unified_status === 'Active' || plan.unified_status === 'Paused';
+  const hasWords = plan.total_words > 0;
 
   // 名称与描述
   const [name, setName] = useState(plan.name);
@@ -92,21 +65,46 @@ export const PlanSettingsView: React.FC<PlanSettingsViewProps> = ({ plan, onChan
     await onChanged();
   };
 
-  // 每天新词数
-  const currentPace = plan.daily_new_words || DEFAULT_DAILY_NEW_WORDS;
-  const [pace, setPace] = useState(currentPace);
-  const [savingPace, setSavingPace] = useState(false);
-  useEffect(() => setPace(currentPace), [currentPace]);
-
-  const applyPace = async () => {
-    setSavingPace(true);
-    const result = await studyService.replanStudyPlanPace(plan.id, pace);
-    setSavingPace(false);
-    if (!result.success) {
-      toast.showError('无法调整学习节奏', result.error);
+  // 练习方法与计划天数（D72 / D77）：换方法时同时选新方法的天数，一起应用
+  const currentDays = planDays(plan);
+  const [pendingMode, setPendingMode] = useState<'standard' | 'thorough' | null>(null);
+  const mode = pendingMode ?? plan.practice_mode;
+  const [days, setDays] = useState(currentDays);
+  const [savingPeriod, setSavingPeriod] = useState(false);
+  useEffect(() => {
+    setPendingMode(null);
+    setDays(currentDays);
+  }, [currentDays, plan.practice_mode]);
+  const chooseMode = (m: 'standard' | 'thorough') => {
+    if (m === plan.practice_mode) {
+      setPendingMode(null);
+      setDays(currentDays);
       return;
     }
-    toast.showSuccess(`已改为每天 ${pace} 个新词`, paceSummary(result.data));
+    setPendingMode(m);
+    // 长期记忆只有固定周期：取不短于现在的那一档；标准沿用现在的天数
+    const next = m === 'thorough' ? (THOROUGH_DAYS.find((o) => o.days >= currentDays)?.days ?? DEFAULT_DAYS.thorough) : currentDays || DEFAULT_DAYS.standard;
+    setDays(next);
+  };
+  const resetPeriod = () => {
+    setPendingMode(null);
+    setDays(currentDays);
+  };
+  const periodDirty = pendingMode !== null || days !== currentDays;
+  const start = plan.start_date ?? '';
+  const newEnd = start ? periodEnd(start, days) : '';
+  const tail = reviewTail(mode, days);
+
+  const applyPeriod = async () => {
+    setSavingPeriod(true);
+    const result = await studyService.setPlanPeriod(plan.id, days, pendingMode ?? undefined);
+    setSavingPeriod(false);
+    if (!result.success) {
+      toast.showError('无法调整计划天数', result.error);
+      return;
+    }
+    toast.showSuccess(pendingMode ? `已改为「${PRACTICE_MODE_LABEL[pendingMode]}」· ${daysText(pendingMode, days)}` : `已改为 ${daysText(mode, days)}`, paceSummary(result.data));
+    setPendingMode(null);
     await onChanged();
   };
 
@@ -119,107 +117,6 @@ export const PlanSettingsView: React.FC<PlanSettingsViewProps> = ({ plan, onChan
     if (!result.success) toast.showError('无法开始安排学习顺序', result.error);
   };
 
-  // 词汇本
-  const [books, setBooks] = useState<WordBookOption[]>([]);
-  const [planBookIds, setPlanBookIds] = useState<number[]>([]);
-  const [adding, setAdding] = useState(false);
-  const [toAdd, setToAdd] = useState<number[]>([]);
-  const [savingBooks, setSavingBooks] = useState(false);
-  const [addBooksError, setAddBooksError] = useState<string | null>(null);
-
-  const loadBooks = async () => {
-    const [all, inPlan] = await Promise.all([wordBookService.getAllWordBooks(), studyService.getStudyPlanWordBooks(plan.id)]);
-    if (all.success) {
-      setBooks(
-        all.data
-          .filter((b) => b.status === 'normal' && b.total_words > 0)
-          .map((b) => ({ id: b.id, name: b.title, description: b.description, wordCount: b.total_words, icon: b.icon, color: b.icon_color }))
-      );
-    }
-    if (inPlan.success) setPlanBookIds(inPlan.data);
-  };
-  useEffect(() => {
-    loadBooks();
-  }, [plan.id, plan.total_words]);
-
-  const planBooks = books.filter((b) => planBookIds.includes(b.id));
-  const addableBooks = books.filter((b) => !planBookIds.includes(b.id));
-
-  const addBooks = async () => {
-    if (toAdd.length === 0) return;
-    setSavingBooks(true);
-    setAddBooksError(null);
-    const result = await studyService.addWordBooksToPlan(plan.id, toAdd);
-    setSavingBooks(false);
-    if (!result.success) {
-      setAddBooksError(result.error);
-      return;
-    }
-    toast.showSuccess(`已追加 ${result.data.addedWords} 个新词`, paceSummary(result.data));
-    setAdding(false);
-    setToAdd([]);
-    await onChanged();
-  };
-
-  // 练习内容与短文（完整顺序整体保存；已完成的短文锁定）
-  const hasWords = plan.total_words > 0;
-  const [content, setContent] = useState<PracticeContent>(plan.practice_content);
-  const [interval, setIntervalDays] = useState(plan.passage_interval_days);
-  const [passageDrafts, setPassageDrafts] = useState<PlanPassageDraft[]>([]);
-  const [savedKey, setSavedKey] = useState('[]');
-  const [passageCandidates, setPassageCandidates] = useState<PlanPassageCandidate[] | null>(null);
-  const [savingPassages, setSavingPassages] = useState(false);
-
-  const loadPassages = useCallback(async () => {
-    const [items, cands] = await Promise.all([passageService.getPlanPassages(plan.id), passageService.getPlanPassageCandidates({ planId: plan.id })]);
-    const byId = new Map((cands.success ? cands.data : []).map((c) => [c.passage.id, c]));
-    setPassageCandidates(cands.success ? cands.data : []);
-    if (!cands.success) toast.showError('无法加载短文库', cands.error);
-    if (items.success) {
-      const drafts = items.data.map((p) => toDraft(p, byId));
-      setPassageDrafts(drafts);
-      setSavedKey(inputsKey(drafts));
-    } else {
-      toast.showError('无法加载计划里的短文', items.error);
-    }
-  }, [plan.id, toast]);
-
-  useEffect(() => {
-    setContent(plan.practice_content);
-    setIntervalDays(plan.passage_interval_days);
-    loadPassages();
-  }, [plan.practice_content, plan.passage_interval_days, plan.total_passages, plan.completed_passages, loadPassages]);
-
-  const hasCompletedPassages = passageDrafts.some((d) => d.locked);
-  const passagesOn = content !== 'words';
-  const passagesDirty =
-    content !== plan.practice_content || (passagesOn && (interval !== plan.passage_interval_days || inputsKey(passageDrafts) !== savedKey));
-  const passagesMissing = passagesOn && passageDrafts.length === 0;
-
-  const resetPassages = () => {
-    setContent(plan.practice_content);
-    setIntervalDays(plan.passage_interval_days);
-    loadPassages();
-  };
-
-  const applyPassages = async () => {
-    if (passagesMissing) return;
-    setSavingPassages(true);
-    const result = await passageService.setPlanPassages({
-      planId: plan.id,
-      practiceContent: content,
-      passages: passagesOn ? toPassageInputs(passageDrafts) : [],
-      intervalDays: interval,
-    });
-    setSavingPassages(false);
-    if (!result.success) {
-      toast.showError('无法保存短文安排', result.error);
-      return;
-    }
-    toast.showSuccess(passagesOn ? '已更新短文安排' : '已改为只练单词', passagesOn ? `${passageDrafts.length} 篇，${intervalLabel(interval)}` : undefined);
-    await onChanged();
-  };
-
   return (
     <div className="flex w-full flex-col gap-8">
       {!editable && (
@@ -228,6 +125,108 @@ export const PlanSettingsView: React.FC<PlanSettingsViewProps> = ({ plan, onChan
           计划已结束，重新学习后才能修改
         </p>
       )}
+
+      <PlanMaterialsEditor plan={plan} editable={editable} onChanged={onChanged} />
+
+      <SettingsSection title="学习节奏">
+        {hasWords && (
+          <SettingsRow label="练习方法" description={plan.practice_mode === 'sprint' ? `${methodHint('sprint')}（不能换）` : methodHint(mode)}>
+            {plan.practice_mode !== 'sprint' && (
+              <ToggleGroup
+                type="single"
+                value={mode}
+                onValueChange={(v) => v && chooseMode(v as 'standard' | 'thorough')}
+                className="rounded-lg bg-muted p-0.5"
+                disabled={!editable || savingPeriod}
+                aria-label="练习方法"
+              >
+                {(['standard', 'thorough'] as const).map((m) => (
+                  <ToggleGroupItem key={m} value={m} className="h-8 rounded-md px-3 data-[state=on]:bg-background data-[state=on]:shadow-sm">
+                    {PRACTICE_MODE_LABEL[m]}
+                  </ToggleGroupItem>
+                ))}
+              </ToggleGroup>
+            )}
+          </SettingsRow>
+        )}
+        <SettingsRow
+          label={mode === 'thorough' ? '周期' : mode === 'sprint' ? '哪天学' : '日期'}
+          description={
+            !start
+              ? undefined
+              : mode === 'sprint'
+                ? `${formatDate(start)}，一天学完，不安排复习`
+                : `${formatDate(start)} 开始，到 ${formatDate(newEnd)} 结束，共 ${days} 天${hasWords && tail > 0 ? `，最后 ${tail} 天${mode === 'thorough' ? '按记忆曲线巩固' : '只复习'}` : ''}`
+          }
+          htmlFor={mode === 'standard' ? 'ps-end' : undefined}
+        >
+          {mode === 'standard' && start ? (
+            <div className="flex items-center gap-2">
+              <span className="text-sm text-muted-foreground tabular-nums">{formatDate(start)} 到</span>
+              <Input
+                id="ps-end"
+                type="date"
+                min={start > localToday() ? start : localToday()}
+                max={periodEnd(start, STANDARD_DAYS_MAX)}
+                value={newEnd}
+                onChange={(e) => e.target.value && setDays(Math.max(STANDARD_DAYS_MIN, daysBetween(start, e.target.value)))}
+                disabled={!editable || savingPeriod}
+                className="w-44 tabular-nums"
+                aria-label="结束日期"
+              />
+            </div>
+          ) : mode === 'thorough' ? (
+            <ToggleGroup
+              type="single"
+              value={String(days)}
+              onValueChange={(v) => v && setDays(Number(v))}
+              className="rounded-lg bg-muted p-0.5"
+              disabled={!editable || savingPeriod}
+              aria-label="周期"
+            >
+              {THOROUGH_DAYS.map((o) => (
+                <ToggleGroupItem key={o.days} value={String(o.days)} className="h-8 rounded-md px-3 data-[state=on]:bg-background data-[state=on]:shadow-sm">
+                  {o.label}
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
+          ) : null}
+        </SettingsRow>
+        {periodDirty ? (
+          <div className="flex items-center gap-3 bg-accent/30 px-4 py-3">
+            <p className="flex-1 text-sm">
+              {pendingMode ? `改为「${PRACTICE_MODE_LABEL[pendingMode]}」· ${daysText(pendingMode, days)}` : `${daysText(mode, currentDays)} → ${daysText(mode, days)}`}，还没学的词和没做的练习{started ? '从今天起' : ''}重新排
+            </p>
+            <Button variant="ghost" size="sm" onClick={resetPeriod} disabled={savingPeriod}>
+              取消
+            </Button>
+            <Button size="sm" onClick={applyPeriod} disabled={savingPeriod}>
+              {savingPeriod && <Loader2 className="animate-spin" />}
+              应用
+            </Button>
+          </div>
+        ) : (
+          (hasWords || plan.total_passages > 0) && (
+            <SettingsRow
+              label="现在的安排"
+              description={[
+                hasWords && plan.daily_new_words ? `每天约 ${plan.daily_new_words} 个新词` : null,
+                plan.total_passages > 0 ? `做题与朗读${spreadText(plan.passage_per_day, plan.passage_interval_days)}` : null,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            />
+          )
+        )}
+        {hasWords && (
+          <SettingsRow label="学习顺序" description="把还没学的词按拼读规律从易到难重新排">
+            <Button variant="outline" size="sm" onClick={reorder} disabled={!editable || ordering || startingOrder}>
+              {(ordering || startingOrder) && <Loader2 className="animate-spin" />}
+              {ordering ? '正在安排…' : '从易到难重新排'}
+            </Button>
+          </SettingsRow>
+        )}
+      </SettingsSection>
 
       <SettingsSection title="基本信息">
         <SettingsRow label="计划名称" htmlFor="ps-name" columns>
@@ -258,160 +257,6 @@ export const PlanSettingsView: React.FC<PlanSettingsViewProps> = ({ plan, onChan
         )}
       </SettingsSection>
 
-      {hasWords && (
-        <SettingsSection title="学习节奏">
-          <SettingsRow label="每天学几个新词" columns>
-            <ToggleGroup
-              type="single"
-              value={String(pace)}
-              onValueChange={(v) => v && setPace(Number(v))}
-              className="w-full max-w-xl rounded-lg bg-muted p-0.5"
-              disabled={!editable || savingPace}
-              aria-label="每天新词数"
-            >
-              {DAILY_NEW_WORDS_OPTIONS.map((o) => (
-                <ToggleGroupItem key={o.value} value={String(o.value)} className="h-8 flex-1 rounded-md data-[state=on]:bg-background data-[state=on]:shadow-sm">
-                  {o.value}
-                </ToggleGroupItem>
-              ))}
-            </ToggleGroup>
-          </SettingsRow>
-          {pace !== currentPace && (
-            <div className="flex items-center gap-3 bg-accent/30 px-4 py-3">
-              <p className="flex-1 text-sm">
-                每天 {currentPace} 个 → <strong>{pace}</strong> 个，没学的新词{started ? '从今天起' : ''}重新排日程
-              </p>
-              <Button variant="ghost" size="sm" onClick={() => setPace(currentPace)} disabled={savingPace}>
-                取消
-              </Button>
-              <Button size="sm" onClick={applyPace} disabled={savingPace}>
-                {savingPace && <Loader2 className="animate-spin" />}
-                应用
-              </Button>
-            </div>
-          )}
-          <SettingsRow label="学习顺序" description="把还没学的词按拼读规律从易到难重新排">
-            <Button variant="outline" size="sm" onClick={reorder} disabled={!editable || ordering || startingOrder}>
-              {(ordering || startingOrder) && <Loader2 className="animate-spin" />}
-              {ordering ? '正在安排…' : '从易到难重新排'}
-            </Button>
-          </SettingsRow>
-        </SettingsSection>
-      )}
-
-      <SettingsSection
-        title="词汇本"
-        actions={
-          <Button variant="outline" size="sm" onClick={() => setAdding(true)} disabled={!editable || addableBooks.length === 0}>
-            <Plus />
-            追加词汇本
-          </Button>
-        }
-      >
-        {!hasWords ? (
-          <SettingsRow label="还没有词汇本" />
-        ) : planBooks.length === 0 ? (
-          <SettingsRow label="没有找到计划的词汇本" description="词汇本可能已被删除" />
-        ) : (
-          planBooks.map((b) => <SettingsRow key={b.id} icon={<WordBookIcon icon={b.icon} color={b.color} />} label={b.name} description={`${b.wordCount} 个单词`} />)
-        )}
-      </SettingsSection>
-
-      <SettingsSection
-        title="短文"
-      >
-        {hasWords && (
-          <SettingsRow label="练习内容" description={hasCompletedPassages ? '已完成过短文，不能改回只练单词' : undefined} columns>
-            <ToggleGroup
-              type="single"
-              value={content}
-              onValueChange={(v) => v && setContent(v as PracticeContent)}
-              className="rounded-lg bg-muted p-0.5"
-              disabled={!editable || savingPassages}
-              aria-label="练习内容"
-            >
-              <ToggleGroupItem value="words" disabled={hasCompletedPassages} className="h-8 rounded-md px-3 data-[state=on]:bg-background data-[state=on]:shadow-sm">
-                只练单词
-              </ToggleGroupItem>
-              <ToggleGroupItem value="both" className="h-8 rounded-md px-3 data-[state=on]:bg-background data-[state=on]:shadow-sm">
-                单词 + 短文
-              </ToggleGroupItem>
-            </ToggleGroup>
-          </SettingsRow>
-        )}
-        {passagesOn && (
-          <>
-            <SettingsRow label="多久一篇" columns>
-              <ToggleGroup
-                type="single"
-                value={String(interval)}
-                onValueChange={(v) => v && setIntervalDays(Number(v))}
-                className="rounded-lg bg-muted p-0.5"
-                disabled={!editable || savingPassages}
-                aria-label="短文间隔"
-              >
-                {Array.from(new Set([...PASSAGE_INTERVAL_OPTIONS, plan.passage_interval_days]))
-                  .sort((a, b) => a - b)
-                  .map((d) => (
-                    <ToggleGroupItem key={d} value={String(d)} className="h-8 rounded-md px-3 data-[state=on]:bg-background data-[state=on]:shadow-sm">
-                      {d === 1 ? '每天' : `${d} 天`}
-                    </ToggleGroupItem>
-                  ))}
-              </ToggleGroup>
-            </SettingsRow>
-            <SettingsRow label="短文顺序" columns>
-              <PlanPassagePicker
-                items={passageDrafts}
-                onChange={setPassageDrafts}
-                candidates={passageCandidates}
-                overlapLabel="计划单词"
-                alignEnd
-                disabled={!editable || savingPassages}
-              />
-              {passagesMissing && <p className="text-sm text-destructive">至少要有一篇短文{hasWords ? '，或改回只练单词' : ''}</p>}
-            </SettingsRow>
-          </>
-        )}
-        {passagesDirty && (
-          <div className="flex items-center gap-3 bg-accent/30 px-4 py-3">
-            <p className="flex-1 text-sm">{started ? '应用后，没完成的短文会重新排期' : '短文安排有改动'}</p>
-            <Button variant="ghost" size="sm" onClick={resetPassages} disabled={savingPassages}>
-              还原
-            </Button>
-            <Button size="sm" onClick={applyPassages} disabled={savingPassages || passagesMissing}>
-              {savingPassages && <Loader2 className="animate-spin" />}
-              应用
-            </Button>
-          </div>
-        )}
-      </SettingsSection>
-
-      <Dialog
-        open={adding}
-        onOpenChange={(open) => {
-          if (open || savingBooks) return;
-          setAdding(false);
-          setAddBooksError(null);
-        }}
-      >
-        <DialogContent className="sm:max-w-2xl">
-          <DialogHeader>
-            <DialogTitle>追加词汇本</DialogTitle>
-            <DialogDescription>新单词按每天 {currentPace} 个排在没学的新词后面</DialogDescription>
-          </DialogHeader>
-          <WordBookSelector books={addableBooks} selectedBooks={toAdd} onSelectionChange={setToAdd} />
-          {addBooksError && <InlineError title="无法追加词汇本">{addBooksError}</InlineError>}
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setAdding(false)} disabled={savingBooks}>
-              取消
-            </Button>
-            <Button onClick={addBooks} disabled={savingBooks || toAdd.length === 0}>
-              {savingBooks && <Loader2 className="animate-spin" />}
-              追加 {toAdd.length > 0 ? `${toAdd.length} 本` : ''}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 };

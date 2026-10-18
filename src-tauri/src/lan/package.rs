@@ -98,6 +98,9 @@ pub struct PkgWordBook {
     pub tags: Vec<String>,
     #[serde(default)]
     pub words: Vec<PkgWord>,
+    /// 学习计划的内部词表「素材里的词」（D69）：只带计划用到的词，对方收进自己的内部词表，不成为一本看得见的词汇本
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub internal: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -207,6 +210,11 @@ pub struct PkgQuestion {
     pub rubric: Vec<String>,
     #[serde(default)]
     pub sentence_index: Option<i64>,
+    /// 词汇理解：练的是哪个词、题干句子的中文（旧版本的包没有）
+    #[serde(default)]
+    pub word: Option<String>,
+    #[serde(default)]
+    pub stem_zh: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -724,7 +732,7 @@ impl Package {
             for qs in &p.question_sets {
                 unique(&qs.ref_)?;
                 sets.insert((p.ref_.as_str(), qs.ref_.as_str()));
-                if qs.mode != "reading" && qs.mode != "listening" {
+                if !matches!(qs.mode.as_str(), "reading" | "listening" | "vocab") {
                     return Err("题组的方式不对".into());
                 }
             }

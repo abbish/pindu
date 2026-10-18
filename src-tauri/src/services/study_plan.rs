@@ -262,6 +262,10 @@ impl StudyPlanService {
             .shift_ai_plan_dates_conn(&mut tx, plan_id, &today)
             .await?;
         plan_passages::reschedule_conn(&mut tx, plan_id, today_date).await?;
+        // 跳过标记已清掉：在单词列表里跳过、被拿出日程的词重新排回去
+        crate::services::plan_pace::PlanPaceService::new(self.pool.clone(), self.logger.clone())
+            .reschedule_unscheduled_conn(&mut tx, plan_id, today_date)
+            .await?;
         // 短文都已从短文库删除：只练短文的计划没法再练；两者都练的退回只练单词
         if let Some(settings) = PlanPassageRepository::settings_conn(&mut tx, plan_id).await? {
             if settings.practice_content != "words"
@@ -846,6 +850,7 @@ mod tests {
             total_words: 0,
             completed_words: 0,
             learned_words: 0,
+            skipped_words: 0,
             total_active_ms: 5_400_000,
         };
         let v = serde_json::to_value(&stats).unwrap();
@@ -1186,6 +1191,54 @@ mod tests {
         assert_eq!(ai["dailyPlans"][1]["date"], day2);
         assert_eq!(ai["planMetadata"]["startDate"], today);
         crate::time::assert_instants_canonical(&pool).await;
+    }
+
+    /// 重新学习：「我已掌握」的跳过标记清掉，在单词列表里跳过、被拿出日程的词排回日程（回归：重新学习后全是跳过、出空结果）
+    #[tokio::test]
+    async fn restart_clears_skipped_words_and_puts_them_back_into_the_schedule() {
+        let (service, pool, fx, _book) = setup(3, "normal").await;
+        for &w in &fx.word_ids {
+            sqlx::query("INSERT INTO study_plan_words (plan_id, word_id) VALUES (?, ?)")
+                .bind(fx.plan_id)
+                .bind(w)
+                .execute(pool.as_ref())
+                .await
+                .unwrap();
+        }
+        crate::services::plan_pace::PlanPaceService::new(pool.clone(), test_logger())
+            .set_known(
+                fx.plan_id,
+                &[fx.word_ids[2]],
+                true,
+                None,
+                crate::time::local_today(),
+            )
+            .await
+            .unwrap();
+        let scheduled = |pool: Arc<SqlitePool>| async move {
+            count(
+                &pool,
+                "SELECT COUNT(DISTINCT sw.word_id) FROM study_plan_schedule_words sw
+                 JOIN study_plan_schedules s ON s.id = sw.schedule_id WHERE s.plan_id = ? AND sw.is_review = FALSE",
+                fx.plan_id,
+            )
+            .await
+        };
+        assert_eq!(scheduled(pool.clone()).await, 2, "跳过的词拿出了日程");
+        service.complete_study_plan(fx.plan_id).await.unwrap();
+
+        service.restart_study_plan(fx.plan_id).await.unwrap();
+
+        assert_eq!(
+            count(
+                &pool,
+                "SELECT COUNT(*) FROM study_plan_words WHERE plan_id = ? AND known_at IS NOT NULL",
+                fx.plan_id
+            )
+            .await,
+            0
+        );
+        assert_eq!(scheduled(pool.clone()).await, 3);
     }
 
     /// 移除单词：日程计数与计划总词数同步，变空的日程删除

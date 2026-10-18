@@ -29,6 +29,7 @@ import { useToday } from '@/hooks/useToday';
 import { cn } from '@/lib/utils';
 import { formatDate } from '@/utils/datetime';
 import { pickPracticeSchedule } from '@/utils/schedulePick';
+import { startPlanPractice } from '@/hooks/usePlanPractice';
 import { getAvailableActions, PLAN_STATUS } from '@/types/study';
 import type {
   PlanMemoryOverview,
@@ -49,10 +50,10 @@ import { PlanStatisticsView } from './plan-detail/PlanStatisticsView';
 import { PlanLogsView } from './plan-detail/PlanLogsView';
 import { PlanPassagesView } from './plan-detail/PlanPassagesView';
 import type { PlanPassage } from '@/types/passage';
-import { intervalLabel } from '@/components/PlanPassagePicker';
+import { masteryNote, methodLine, planDays, practiceKindLabel, spreadText } from '@/utils/planMethod';
 import { PageError } from '@/components/PageError';
 import { InlineError } from '@/components/InlineError';
-import { JobPanel, activeJobFor } from '@/components/Jobs';
+import { JobPanel, JobStepList, activeJobFor } from '@/components/Jobs';
 import { useJobs, useOnJobFinished } from '@/hooks/useJobs';
 import { SEND_LABEL, SendIcon, sendToDevice } from '@/components/SendToDevice';
 
@@ -71,7 +72,7 @@ export interface PlanDetailPageProps {
 const CONFIRMS: Partial<Record<StudyPlanAction, { title: string; description: string; destructive?: boolean }>> = {
   restart: {
     title: '重新学习这个计划？',
-    description: '练习记录和记忆等级会清空，日程从下次练习那天重新开始',
+    description: '练习记录和记忆等级会清空，点过「我已掌握」的词也会重新排进日程；日程从下次练习那天重新开始',
     destructive: true,
   },
   terminate: {
@@ -147,7 +148,10 @@ export const PlanDetailPage: React.FC<PlanDetailPageProps> = ({ planId, initialT
 
   usePageTitle(plan?.name);
   /** 新建后在后台按从易到难排学习顺序：排好前不开始练习，排完重新加载日程 */
-  const ordering = activeJobFor(useJobs(), ['plan_ordering'], 'planId', planId);
+  const jobs = useJobs();
+  const ordering = activeJobFor(jobs, ['plan_ordering'], 'planId', planId);
+  /** 「准备学习计划」（D76）：排学习顺序与出题收在一起 */
+  const preparing = activeJobFor(jobs, ['plan_prepare'], 'planId', planId);
 
   const loadSchedules = useCallback(async () => {
     setSchedulesLoading(true);
@@ -167,7 +171,7 @@ export const PlanDetailPage: React.FC<PlanDetailPageProps> = ({ planId, initialT
   const loadPassages = useCallback(async () => {
     const result = await passageService.getPlanPassages(planId);
     if (result.success) setPassageItems(result.data);
-    else toast.showError('无法加载计划里的短文', result.error);
+    else toast.showError('无法加载计划里的练习', result.error);
     setPassagesLoading(false);
   }, [planId, toast]);
 
@@ -208,7 +212,9 @@ export const PlanDetailPage: React.FC<PlanDetailPageProps> = ({ planId, initialT
   }, [loadAll]);
 
   useOnJobFinished((job) => {
-    if (job.kind === 'plan_ordering' && (job.link?.params as { planId?: number } | null)?.planId === planId) void loadAll();
+    if ((job.kind === 'plan_ordering' || job.kind === 'plan_naming') && (job.link?.params as { planId?: number } | null)?.planId === planId) void loadAll();
+    // 计划里有在等的题（D71）：出题结束后刷新（出好的已经自动挂上）
+    if (job.kind === 'question_set' && passageItems.some((p) => p.awaitingSet)) void loadPassages();
   });
 
   // 默认页签：只练短文的计划看短文，其余看日程（列表）
@@ -288,7 +294,7 @@ export const PlanDetailPage: React.FC<PlanDetailPageProps> = ({ planId, initialT
     await loadAll();
   };
 
-  const duePassages = passageItems.filter((p) => p.status === 'due' || p.status === 'overdue');
+  const duePassages = passageItems.filter((p) => (p.status === 'due' || p.status === 'overdue') && !p.awaitingSet);
 
   /** 打开到期最早的短文任务：有题组进练习，只朗读 / 看视频进短文页；没有到期的返回 false */
   const openDuePassage = () => {
@@ -300,13 +306,32 @@ export const PlanDetailPage: React.FC<PlanDetailPageProps> = ({ planId, initialT
     return true;
   };
 
+  /** 提前开始（开始日在以后的计划）：整个周期挪到从今天开始，然后开始今天的练习 */
+  const startEarly = async () => {
+    if (!plan) return;
+    const result = await studyService.startStudyPlan(plan.id);
+    if (!result.success) {
+      toast.showError('无法提前开始', result.error);
+      return;
+    }
+    await loadAll();
+    const fresh = await studyService.getStudyPlan(plan.id);
+    await startPlanPractice(fresh.success ? fresh.data : plan, plan.id, onNavigate, toast, 'plan-detail');
+  };
+
   const startPractice = async () => {
     if (!plan) return;
+    // 今天有要做的：与计划卡「继续学习」同一套顺序（逾期单词 → 今天单词 → 到期短文，D74）
+    if (hasTodayWork) {
+      await startPlanPractice(plan, plan.id, onNavigate, toast, 'plan-detail');
+      return;
+    }
+    // 下面是「再练一次」（今天都做完了）：只记练习、不改记忆进度
     if (plan.practice_content === 'passages') {
       if (!openDuePassage()) {
         const upcoming = passageItems.find((p) => p.status !== 'completed');
-        if (upcoming) toast.showInfo('今天没有要做的短文', `下一篇 ${formatDate(upcoming.scheduledDate)}`);
-        else toast.showInfo('短文都已完成');
+        if (upcoming) toast.showInfo('今天没有要做的练习', `下一项 ${formatDate(upcoming.scheduledDate)}`);
+        else toast.showInfo('练习都已完成');
       }
       return;
     }
@@ -316,7 +341,7 @@ export const PlanDetailPage: React.FC<PlanDetailPageProps> = ({ planId, initialT
       return;
     }
     if (result.data.length === 0) {
-      toast.showInfo('这个计划还没有日程', '在「设置」页签追加词汇本');
+      toast.showInfo('这个计划还没有日程', '在「设置」的练习内容里添加素材');
       return;
     }
     // 统一规则：今天未练完 → 最早逾期 → 今天（再练）→ 第一个未练完；
@@ -358,6 +383,8 @@ export const PlanDetailPage: React.FC<PlanDetailPageProps> = ({ planId, initialT
   const status = plan.unified_status as UnifiedStudyPlanStatus;
   // 待开始 / 进行中都能直接练习（待开始的计划第一次练习时自动开始）
   const canPractice = status === 'Pending' || status === 'Active';
+  /** 开始日在以后的计划（D78）：不悄悄改成今天开始，要点「提前开始」 */
+  const startsLater = status === 'Pending' && !!plan?.start_date && plan.start_date > today;
   const { primary, menu, danger } = groupPlanActions(getAvailableActions(status), status);
   const timeProgress = calculateTimeProgress(plan.start_date, plan.end_date);
   const withWords = plan.practice_content !== 'passages';
@@ -367,11 +394,12 @@ export const PlanDetailPage: React.FC<PlanDetailPageProps> = ({ planId, initialT
     ? (plan.total_passages > 0 ? (plan.completed_passages / plan.total_passages) * 100 : 0)
     : (plan.total_words > 0 ? ((statistics?.learned_words ?? 0) / plan.total_words) * 100 : 0);
   const meta = [
-    withWords && plan.daily_new_words ? `每天 ${plan.daily_new_words} 个新词` : null,
-    withPassages ? intervalLabel(plan.passage_interval_days) : null,
-    plan.start_date || plan.end_date ? `${formatDate(plan.start_date) || '—'} – ${formatDate(plan.end_date) || '—'}` : null,
+    // 练习方法与天数打头（D72 / D77）；每天几个新词、几项练习由天数算出，放在后面
+    withWords ? methodLine(plan.practice_mode, planDays(plan), plan.end_date) : planDays(plan) > 0 ? `${planDays(plan)} 天${plan.end_date ? ` · 到 ${formatDate(plan.end_date)}` : ''}` : null,
+    withWords && plan.daily_new_words ? `每天约 ${plan.daily_new_words} 个新词` : null,
+    withPassages ? spreadText(plan.passage_per_day, plan.passage_interval_days) : null,
     withWords ? `${plan.total_words} 个单词` : null,
-    withPassages ? `${plan.total_passages} 篇短文` : null,
+    withPassages ? `${plan.total_passages} 个练习素材` : null,
   ].filter(Boolean).join(' · ');
   const nextPassage = passageItems.find((p) => p.status === 'upcoming');
   const missedDays = schedules.filter((s) => s.schedule_date < today && !s.completed).length;
@@ -382,7 +410,8 @@ export const PlanDetailPage: React.FC<PlanDetailPageProps> = ({ planId, initialT
     ? [
         { label: '未学', count: memory.not_started, className: 'bg-muted-foreground/20' },
         { label: '学习中', count: memory.learned - memory.mastered, className: 'bg-chart-1/70' },
-        { label: '已掌握', count: memory.mastered, className: 'bg-chart-2' },
+        { label: '已掌握', count: memory.mastered - memory.skipped, className: 'bg-chart-2' },
+        ...(memory.skipped > 0 ? [{ label: '跳过', count: memory.skipped, className: 'bg-muted-foreground/40' }] : []),
       ]
     : [];
 
@@ -399,11 +428,14 @@ export const PlanDetailPage: React.FC<PlanDetailPageProps> = ({ planId, initialT
   if (withPassages && duePassages.length > 0) {
     todayLines.push(
       <>
-        短文「{duePassages[0].title}」{duePassages.length > 1 ? ` 等 ${duePassages.length} 篇` : ''}
+        {practiceKindLabel(duePassages[0].mode, duePassages[0].setId, duePassages[0].awaitingSet)}「{duePassages[0].title}」{duePassages.length > 1 ? ` 等 ${duePassages.length} 项` : ''}
         {duePassages.some((p) => p.status === 'overdue') && <span className="text-warning">（有逾期）</span>}
       </>
     );
   }
+  /** 今天到期、还在等题目出好的练习：先不能做 */
+  const awaitingToday = passageItems.filter((p) => (p.status === 'due' || p.status === 'overdue') && p.awaitingSet).length;
+  if (withPassages && awaitingToday > 0) todayLines.push(<span className="text-muted-foreground">{awaitingToday} 项练习正在出题</span>);
   const hasTodayWork = wordsToday || missedDays > 0 || duePassages.length > 0;
   const nextText = (() => {
     const dates = [withWords ? nextScheduleDate : undefined, withPassages ? nextPassage?.scheduledDate : undefined].filter((d): d is string => !!d).sort();
@@ -414,8 +446,8 @@ export const PlanDetailPage: React.FC<PlanDetailPageProps> = ({ planId, initialT
   const tabs: { value: ViewMode; label: string; count?: number }[] = [
     { value: 'schedule', label: '日程' },
     ...(withWords ? [{ value: 'words' as const, label: '单词', count: planWords.length }] : []),
-    ...(withPassages ? [{ value: 'passages' as const, label: '短文', count: plan.total_passages }] : []),
-    ...(withWords ? [{ value: 'statistics' as const, label: '统计' }] : []),
+    ...(withPassages ? [{ value: 'passages' as const, label: '素材练习', count: plan.total_passages }] : []),
+    { value: 'statistics' as const, label: '统计' },
     { value: 'settings', label: '设置' },
   ];
 
@@ -469,7 +501,13 @@ export const PlanDetailPage: React.FC<PlanDetailPageProps> = ({ planId, initialT
         </div>
       </div>
 
-      {ordering && <JobPanel job={ordering} title="正在安排学习顺序" actions={{ stop: true }} />}
+      {preparing ? (
+        <JobPanel job={preparing} title={plan?.unified_status === 'Pending' ? '正在准备学习计划' : '正在更新练习内容'} actions={{ stop: true }}>
+          <JobStepList job={preparing} className="mt-2" />
+        </JobPanel>
+      ) : (
+        ordering && <JobPanel job={ordering} title="正在安排学习顺序" actions={{ stop: true }} />
+      )}
 
       <div className="grid grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] gap-3">
         {/* 今天 */}
@@ -479,6 +517,8 @@ export const PlanDetailPage: React.FC<PlanDetailPageProps> = ({ planId, initialT
             <div className="min-w-0 flex-1 space-y-1 text-sm">
               {!canPractice ? (
                 <p className="text-muted-foreground">{notPracticeText}</p>
+              ) : startsLater ? (
+                <p className="text-muted-foreground">{formatDate(plan.start_date)} 开始</p>
               ) : todayLines.length > 0 ? (
                 todayLines.map((line, i) => <p key={i}>{line}</p>)
               ) : (
@@ -486,7 +526,13 @@ export const PlanDetailPage: React.FC<PlanDetailPageProps> = ({ planId, initialT
               )}
               {canPractice && todayLines.length > 0 && !hasTodayWork && nextText && <p className="text-xs text-muted-foreground">{nextText}</p>}
             </div>
-            {canPractice && (hasTodayWork || withWords) && (
+            {startsLater && (
+              <Button variant="outline" onClick={() => void startEarly()} disabled={!!ordering}>
+                <Play />
+                提前开始
+              </Button>
+            )}
+            {canPractice && !startsLater && (hasTodayWork || (withWords && status === 'Active')) && (
               <Button onClick={startPractice} variant={hasTodayWork ? 'default' : 'outline'} disabled={!!ordering} title={ordering ? '学习顺序排好后就能开始' : undefined}>
                 {hasTodayWork ? <Play /> : <RotateCw />}
                 {!hasTodayWork ? '再练一次' : status === 'Pending' ? '开始学习' : '继续学习'}
@@ -505,7 +551,7 @@ export const PlanDetailPage: React.FC<PlanDetailPageProps> = ({ planId, initialT
                   <Info className="size-3.5 text-muted-foreground" />
                 </TooltipTrigger>
                 <TooltipContent className="max-w-64">
-                  {!withWords ? '完成的短文 / 全部短文' : '练过的单词 / 全部单词（浅色）。隔 7 天还能写对算已掌握（深色），全部掌握后计划自动完成'}
+                  {!withWords ? '完成的练习 / 全部练习' : `练过的单词 / 全部单词（浅色），已掌握（深色）。${masteryNote(plan.practice_mode)}`}
                 </TooltipContent>
               </Tooltip>
             </h2>
@@ -544,7 +590,7 @@ export const PlanDetailPage: React.FC<PlanDetailPageProps> = ({ planId, initialT
             ))}
             {withPassages && (
               <span>
-                短文 <span className="text-foreground tabular-nums">{plan.completed_passages} / {plan.total_passages}</span> 篇
+                素材 <span className="text-foreground tabular-nums">{plan.completed_passages} / {plan.total_passages}</span>
               </span>
             )}
             {withWords && (statistics?.learned_words ?? 0) > 0 && (
@@ -590,11 +636,18 @@ export const PlanDetailPage: React.FC<PlanDetailPageProps> = ({ planId, initialT
             items={passageItems}
             loading={passagesLoading}
             intervalDays={plan.passage_interval_days}
+            perDay={plan.passage_per_day}
             canPractice={canPractice}
-            onOpen={(item) => onNavigate?.('passage-detail', { passageId: item.passageId, fromPlan: { planId: plan.id, planName: plan.name } })}
+            onOpen={(item) => (item.wordBookId ? onNavigate?.('wordbook-detail', { id: item.wordBookId, tab: 'vocab' }) : onNavigate?.('passage-detail', { passageId: item.passageId, fromPlan: { planId: plan.id, planName: plan.name } }))}
             onPractice={practicePassage}
+            onViewResult={(date) => onNavigate?.('today-summary', { planId: plan.id, date, returnTo: 'plan-detail' })}
             onMarkRead={markPassageRead}
             onAddPassages={() => setView('settings')}
+            onRetryQuestions={async () => {
+              const result = await passageService.startPlanQuestionSets(plan.id);
+              if (!result.success) toast.showError('无法重新出题', result.error);
+              else if (result.data > 0) toast.showSuccess('已开始重新出题', '出好会自动排进计划');
+            }}
           />
         </TabsContent>
         <TabsContent value="settings">
@@ -609,6 +662,7 @@ export const PlanDetailPage: React.FC<PlanDetailPageProps> = ({ planId, initialT
               today={today}
               canPractice={canPractice && !ordering}
               onStartPractice={(scheduleId) => onNavigate?.('word-practice', { planId: plan.id, scheduleId })}
+              onViewResult={(date) => onNavigate?.('today-summary', { planId: plan.id, date, returnTo: 'plan-detail' })}
             />
           ) : (
             <PlanOverviewView planId={plan.id} />
@@ -631,6 +685,20 @@ export const PlanDetailPage: React.FC<PlanDetailPageProps> = ({ planId, initialT
                   }
                 : undefined
             }
+            onSetKnown={
+              ['Draft', 'Pending', 'Active', 'Paused'].includes(status)
+                ? async (wordIds, known) => {
+                    const result = await studyService.setPlanWordsKnown(plan.id, wordIds, known);
+                    if (!result.success) {
+                      toast.showError(known ? '无法跳过这些词' : '无法取消跳过', result.error);
+                      return result.error;
+                    }
+                    toast.showSuccess(known ? `已跳过 ${wordIds.length} 个词` : `已取消跳过 ${wordIds.length} 个词`, known ? '算已掌握，不再安排练习' : '会重新安排练习');
+                    await loadAll();
+                    return null;
+                  }
+                : undefined
+            }
           />
         </TabsContent>
         <TabsContent value="statistics" className="flex flex-col gap-6">
@@ -644,11 +712,12 @@ export const PlanDetailPage: React.FC<PlanDetailPageProps> = ({ planId, initialT
             withPassages={withPassages}
             completedPassages={plan.completed_passages}
             totalPassages={plan.total_passages}
+            practiceMode={plan.practice_mode}
           />
-          <section className="space-y-3">
+          {withWords && <section className="space-y-3">
             <h3 className="text-base font-semibold">练习记录</h3>
             <PlanLogsView practiceSessions={sessions ?? []} loading={sessionsLoading || sessions === null} onNavigate={onNavigate} canPractice={canPractice} />
-          </section>
+          </section>}
         </TabsContent>
       </Tabs>
 

@@ -183,13 +183,24 @@ impl PinduTools {
     }
 
     #[tool(
-        description = "Generate a question set (reading comprehension or listening) for a passage in the library. Runs in the background.",
+        description = "Generate a question set for a passage in the library: reading comprehension, listening, or vocab (all-English word-meaning practice on the passage's vocabulary). A word book can get vocab sets too (pass word_book_id instead of passage_id). Runs in the background.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     async fn create_question_set(
         &self,
         Parameters(args): Parameters<QuestionSetArgs>,
     ) -> Result<CallToolResult, ErrorData> {
+        let mut args = args;
+        // 词汇本出题（D69）：先准备它的练习载体，只出词汇理解题
+        if let Some(book_id) = args.word_book_id {
+            match crate::handlers::prepare_word_book_practice(self.app.clone(), book_id).await {
+                Ok(id) => {
+                    args.passage_id = id;
+                    args.mode = Some("vocab".to_string());
+                }
+                Err(e) => return failed("没能给这个词汇本准备出题", e),
+            }
+        }
         let passage = match self.passages().get(args.passage_id).await {
             Ok(p) => p,
             Err(e) => return failed("没能打开这篇短文", e),
@@ -199,22 +210,36 @@ impl PinduTools {
             Ok(mode) => mode,
             Err(message) => return needs_revision(message, "核对题型后重新出题".to_string()),
         };
-        let counts = question_counts(&args);
-        let spec = json!({
-            "cloze": counts.cloze, "choice": counts.choice,
-            "trueFalse": counts.true_false, "open": counts.open,
-            "difficulty": args.difficulty.clone().unwrap_or_else(|| "standard".to_string()),
-        });
+        let difficulty = args
+            .difficulty
+            .clone()
+            .unwrap_or_else(|| "standard".to_string());
+        let spec = if mode == "vocab" {
+            let (meaning, context, synonym, fill, groups) = vocab_counts(&args);
+            json!({
+                "cloze": 0, "choice": 0, "trueFalse": 0, "open": 0,
+                "wordMeaning": meaning, "wordContext": context, "wordSynonym": synonym,
+                "wordFill": fill, "wordMatch": groups,
+                "difficulty": difficulty,
+            })
+        } else {
+            let counts = question_counts(&args);
+            json!({
+                "cloze": counts.cloze, "choice": counts.choice,
+                "trueFalse": counts.true_false, "open": counts.open,
+                "difficulty": difficulty,
+            })
+        };
         let request = match serde_json::from_value(
             json!({ "passageId": args.passage_id, "mode": mode, "name": null, "spec": spec }),
         ) {
             Ok(r) => r,
             Err(e) => return Err(ErrorData::internal_error(e.to_string(), None)),
         };
-        let label = if mode == "listening" {
-            "听力"
-        } else {
-            "阅读理解"
+        let label = match mode {
+            "listening" => "听力",
+            "vocab" => "词汇理解",
+            _ => "阅读理解",
         };
         match crate::handlers::start_question_set_generation(self.app.clone(), request).await {
             Ok(job) => {
@@ -559,15 +584,38 @@ fn question_counts(args: &QuestionSetArgs) -> QuestionCounts {
     }
 }
 
-/// 题组方式：没写是阅读；写了就只能是 reading / listening，写错的返回给模型看的说明
+/// 题组方式：没写是阅读；写了就只能是 reading / listening / vocab，写错的返回给模型看的说明
 fn question_mode(mode: Option<&str>) -> Result<&'static str, String> {
     match mode.map(str::trim) {
         None | Some("") | Some("reading") => Ok("reading"),
         Some("listening") => Ok("listening"),
+        Some("vocab") => Ok("vocab"),
         Some(other) => Err(format!(
-            "mode must be \"reading\" or \"listening\", got \"{other}\". Nothing was created; call again with a valid mode."
+            "mode must be \"reading\", \"listening\" or \"vocab\", got \"{other}\". Nothing was created; call again with a valid mode."
         )),
     }
+}
+
+/// 词汇理解的题量（看词选释义, 语境义, 近义替换, 选词完成句子, 配对组数）：给了任何一项时没给的都是 0；
+/// 一项都没给时 3 + 3 + 2 + 2 道、配对 1 组
+fn vocab_counts(args: &QuestionSetArgs) -> (i64, i64, i64, i64, i64) {
+    let given = [
+        args.word_meaning,
+        args.word_context,
+        args.word_synonym,
+        args.word_fill,
+        args.word_match,
+    ];
+    if given.iter().all(Option::is_none) {
+        return (3, 3, 2, 2, 1);
+    }
+    (
+        args.word_meaning.unwrap_or(0),
+        args.word_context.unwrap_or(0),
+        args.word_synonym.unwrap_or(0),
+        args.word_fill.unwrap_or(0),
+        args.word_match.unwrap_or(0),
+    )
 }
 
 #[cfg(test)]
@@ -579,6 +627,7 @@ mod tests {
         assert_eq!(question_mode(None), Ok("reading"));
         assert_eq!(question_mode(Some("reading")), Ok("reading"));
         assert_eq!(question_mode(Some("listening")), Ok("listening"));
+        assert_eq!(question_mode(Some("vocab")), Ok("vocab"));
         assert!(question_mode(Some("listen")).is_err());
         assert!(question_mode(Some("Listening")).is_err());
     }

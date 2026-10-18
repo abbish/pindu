@@ -314,6 +314,8 @@ fn build_month_with_passages(
                 set_id: row.set_id,
                 mode: row.mode.clone(),
                 is_video: row.is_video,
+                word_book_id: row.word_book_id,
+                awaiting_set: row.awaiting_set,
                 completed: row.completed,
                 unified_status: parse_lifecycle_status(&row.unified_status),
             });
@@ -368,7 +370,7 @@ fn build_month_with_passages(
 
     let monthly_stats = CalendarMonthlyStats {
         total_days: current_month_days.len() as i32,
-        // 学习天数：有学习活动的天数（单词练习 + 短文，与连续学习同一口径；不是有安排的天数）
+        // 学习天数：有学习活动的天数（单词拼读 + 短文，与连续学习同一口径；不是有安排的天数）
         study_days: current_month_days
             .iter()
             .filter(|d| {
@@ -582,6 +584,8 @@ mod tests {
             set_id: None,
             mode: "reading".to_string(),
             is_video: false,
+            word_book_id: None,
+            awaiting_set: false,
         };
         let (start, end) = month_range(2026, 10, true).unwrap();
         let r = build_month_with_passages(

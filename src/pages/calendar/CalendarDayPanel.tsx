@@ -127,7 +127,7 @@ export const CalendarDayPanel: React.FC<CalendarDayPanelProps> = ({
                         {plan.plan_name}
                       </button>
                     }
-                    detail={`单词 · ${counts.join(' · ')}`}
+                    detail={`单词拼读 · ${counts.join(' · ')}`}
                     badge={st.badge}
                     badgeClass={st.badgeClass}
                     done={plan.practiced}
@@ -144,10 +144,10 @@ export const CalendarDayPanel: React.FC<CalendarDayPanelProps> = ({
               })}
               {passages.map((task) => {
                 const st = passageState(task, when);
-                const how = task.set_id === null ? (task.is_video ? '看视频跟读' : '只朗读') : MODE_LABEL[task.mode];
+                const how = task.awaiting_set ? `${MODE_LABEL[task.mode]} · 正在出题` : task.set_id === null ? (task.is_video ? '看视频跟读' : '只朗读') : MODE_LABEL[task.mode];
                 return (
                   <TaskRow
-                    key={`p-${task.plan_id}-${task.passage_id}`}
+                    key={`p-${task.plan_id}-${task.passage_id}-${task.set_id ?? 0}`}
                     icon={<FileText className="size-4" />}
                     title={
                       <button type="button" className="hover:underline" onClick={() => onOpenPassage(task)}>
@@ -156,7 +156,7 @@ export const CalendarDayPanel: React.FC<CalendarDayPanelProps> = ({
                     }
                     detail={
                       <>
-                        短文 · {how} ·{' '}
+                        {task.word_book_id ? '词汇本' : task.is_video ? '场景片段' : '短文'} · {how} ·{' '}
                         <button type="button" className="hover:underline" onClick={() => onOpenPlan(task.plan_id)}>
                           {task.plan_name}
                         </button>
@@ -166,7 +166,7 @@ export const CalendarDayPanel: React.FC<CalendarDayPanelProps> = ({
                     badgeClass={st.badgeClass}
                     done={task.completed}
                     action={
-                      !task.completed && canPractice(task.unified_status) && (
+                      !task.completed && !task.awaiting_set && canPractice(task.unified_status) && (
                         <Button size="sm" onClick={() => onDoPassage(task)}>
                           <Play />
                           {task.set_id === null ? (task.is_video ? '去观看' : '去朗读') : '开始练习'}

@@ -33,10 +33,12 @@ const LINKED_PLAN_SELECT: &str = "SELECT
                 sp.deleted_at,
                 sp.created_at,
                 sp.updated_at,
-                sp.practice_content, sp.passage_interval_days,
-                (SELECT COUNT(*) FROM study_plan_passages pp WHERE pp.plan_id = sp.id) as total_passages,
-                (SELECT COUNT(*) FROM study_plan_passages pp
-                 WHERE pp.plan_id = sp.id AND pp.completed_at IS NOT NULL) as completed_passages,
+                sp.practice_content, sp.practice_mode, sp.passage_interval_days, sp.passage_per_day,
+                (SELECT COUNT(DISTINCT pp.passage_id) FROM study_plan_passages pp WHERE pp.plan_id = sp.id) as total_passages,
+                -- 一篇短文的几项练习都完成才算这篇完成
+                (SELECT COUNT(DISTINCT pp.passage_id) FROM study_plan_passages pp
+                 WHERE pp.plan_id = sp.id AND NOT EXISTS (SELECT 1 FROM study_plan_passages q
+                     WHERE q.plan_id = pp.plan_id AND q.passage_id = pp.passage_id AND q.completed_at IS NULL)) as completed_passages,
                 -- 与计划列表同一口径：练完的日程数 / 日程数
                 (SELECT COUNT(*) FROM study_plan_schedules ss WHERE ss.plan_id = sp.id) as total_schedules,
                 (SELECT COUNT(*) FROM study_plan_schedules ss
@@ -99,10 +101,12 @@ impl StudyPlanRepository {
                 sp.deleted_at,
                 sp.created_at,
                 sp.updated_at,
-                sp.practice_content, sp.passage_interval_days,
-                (SELECT COUNT(*) FROM study_plan_passages pp WHERE pp.plan_id = sp.id) as total_passages,
-                (SELECT COUNT(*) FROM study_plan_passages pp
-                 WHERE pp.plan_id = sp.id AND pp.completed_at IS NOT NULL) as completed_passages,
+                sp.practice_content, sp.practice_mode, sp.passage_interval_days, sp.passage_per_day,
+                (SELECT COUNT(DISTINCT pp.passage_id) FROM study_plan_passages pp WHERE pp.plan_id = sp.id) as total_passages,
+                -- 一篇短文的几项练习都完成才算这篇完成
+                (SELECT COUNT(DISTINCT pp.passage_id) FROM study_plan_passages pp
+                 WHERE pp.plan_id = sp.id AND NOT EXISTS (SELECT 1 FROM study_plan_passages q
+                     WHERE q.plan_id = pp.plan_id AND q.passage_id = pp.passage_id AND q.completed_at IS NULL)) as completed_passages,
                 COUNT(DISTINCT ss.id) as total_schedules,
                 COUNT(DISTINCT CASE WHEN ss.status = 'completed' THEN ss.id END) as completed_schedules
             FROM study_plans sp
@@ -158,10 +162,12 @@ impl StudyPlanRepository {
                 sp.actual_start_date, sp.actual_end_date, sp.actual_terminated_date,
                 sp.ai_plan_data, sp.daily_new_words, sp.deleted_at,
                 sp.created_at, sp.updated_at,
-                sp.practice_content, sp.passage_interval_days,
-                (SELECT COUNT(*) FROM study_plan_passages pp WHERE pp.plan_id = sp.id) as total_passages,
-                (SELECT COUNT(*) FROM study_plan_passages pp
-                 WHERE pp.plan_id = sp.id AND pp.completed_at IS NOT NULL) as completed_passages,
+                sp.practice_content, sp.practice_mode, sp.passage_interval_days, sp.passage_per_day,
+                (SELECT COUNT(DISTINCT pp.passage_id) FROM study_plan_passages pp WHERE pp.plan_id = sp.id) as total_passages,
+                -- 一篇短文的几项练习都完成才算这篇完成
+                (SELECT COUNT(DISTINCT pp.passage_id) FROM study_plan_passages pp
+                 WHERE pp.plan_id = sp.id AND NOT EXISTS (SELECT 1 FROM study_plan_passages q
+                     WHERE q.plan_id = pp.plan_id AND q.passage_id = pp.passage_id AND q.completed_at IS NULL)) as completed_passages,
                 COUNT(DISTINCT ss.id) as total_schedules,
                 COUNT(DISTINCT CASE WHEN ss.status = 'completed' THEN ss.id END) as completed_schedules
             FROM study_plans sp
@@ -398,7 +404,7 @@ impl StudyPlanRepository {
                 w.ipa,
                 w.syllables,
                 w.word_book_id as wordbook_id,
-                spw.srs_box, spw.srs_due, spw.srs_last, spw.srs_lapses, spw.srs_reviews,
+                spw.srs_box, spw.srs_due, spw.srs_last, spw.srs_lapses, spw.srs_reviews, spw.known_at IS NOT NULL AS known,
                 (SELECT MIN(s.schedule_date) FROM study_plan_schedule_words sw
                  JOIN study_plan_schedules s ON s.id = sw.schedule_id
                  WHERE s.plan_id = spw.plan_id AND sw.word_id = spw.word_id AND sw.is_review = FALSE) AS learn_date
@@ -450,6 +456,7 @@ impl StudyPlanRepository {
                 wordbook_id: row.get("wordbook_id"),
                 plan_word_id: row.get("word_id"),
                 memory_box: row.get("srs_box"),
+                known: row.get("known"),
                 next_review_date: row.get("srs_due"),
                 last_practiced_date: row.get("srs_last"),
                 lapses: row.get("srs_lapses"),
@@ -582,8 +589,11 @@ impl StudyPlanRepository {
     ) -> AppResult<Vec<StudyPlanWithProgress>> {
         let plan_ids = match kind {
             MaterialKind::WordBook => {
+                // 计划里有它的单词，或排了它的词汇理解题（练习载体上的任务，D69）
                 "SELECT spw.plan_id FROM study_plan_words spw
-                 JOIN words w ON spw.word_id = w.id WHERE w.word_book_id = ?"
+                 JOIN words w ON spw.word_id = w.id WHERE w.word_book_id = ?1
+                 UNION SELECT pp.plan_id FROM study_plan_passages pp
+                 JOIN passages p ON p.id = pp.passage_id WHERE p.word_book_id = ?1"
             }
             MaterialKind::Passage => {
                 "SELECT pp.plan_id FROM study_plan_passages pp WHERE pp.passage_id = ?"
@@ -739,7 +749,9 @@ impl StudyPlanRepository {
             updated_at: row.get("updated_at"),
             progress_percentage,
             practice_content: row.get("practice_content"),
+            practice_mode: row.get("practice_mode"),
             passage_interval_days: row.get("passage_interval_days"),
+            passage_per_day: row.get("passage_per_day"),
             total_passages,
             completed_passages,
         })
@@ -864,7 +876,7 @@ impl StudyPlanRepository {
         Ok(from)
     }
 
-    /// 清空计划的练习数据（会话及其作答、学习记录、计时记录），日程回到未开始；保留日程与单词
+    /// 清空计划的练习数据（会话及其作答、学习记录、计时记录、「我已掌握」的跳过标记），日程回到未开始；保留日程与单词
     pub async fn clear_practice_data_conn(
         &self,
         conn: &mut SqliteConnection,
@@ -875,7 +887,8 @@ impl StudyPlanRepository {
             "DELETE FROM study_sessions WHERE plan_id = ?",
             "DELETE FROM study_timer_records WHERE plan_id = ?",
             "UPDATE study_plan_words SET learned = 0, correct_count = 0, total_attempts = 0, mastery_score = 0.0,
-                 srs_box = 0, srs_due = NULL, srs_last = NULL, srs_lapses = 0, srs_reviews = 0 WHERE plan_id = ?",
+                 srs_box = 0, srs_due = NULL, srs_last = NULL, srs_lapses = 0, srs_reviews = 0,
+                 known_at = NULL WHERE plan_id = ?",
             // 复习是按记忆等级动态生成的：重新学习时清掉，只留新词日
             "DELETE FROM study_plan_schedule_words WHERE is_review = TRUE AND schedule_id IN (SELECT id FROM study_plan_schedules WHERE plan_id = ?)",
             "DELETE FROM study_plan_schedules WHERE plan_id = ? AND NOT EXISTS (SELECT 1 FROM study_plan_schedule_words sw WHERE sw.schedule_id = study_plan_schedules.id)",
@@ -922,7 +935,10 @@ impl StudyPlanRepository {
         sqlx::query(
             "UPDATE study_plans
              SET start_date = ?1,
-                 end_date = COALESCE((SELECT MAX(schedule_date) FROM study_plan_schedules WHERE plan_id = ?2), end_date),
+                 -- 周期整体平移（D72 / D77）：保留标准最后只复习的几天、长期记忆的巩固期
+                 end_date = CASE WHEN end_date IS NOT NULL AND start_date IS NOT NULL
+                     THEN DATE(end_date, printf('%+d days', CAST(julianday(?1) - julianday(start_date) AS INTEGER)))
+                     ELSE COALESCE((SELECT MAX(schedule_date) FROM study_plan_schedules WHERE plan_id = ?2), end_date) END,
                  updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
              WHERE id = ?2",
         )
@@ -1222,7 +1238,7 @@ impl StudyPlanRepository {
         )
     }
 
-    /// 计划是否有过练习（单词练习会话含未完成的、计划内的短文作答、读完的短文）
+    /// 计划是否有过练习（单词拼读会话含未完成的、计划内的短文作答、读完的短文）
     pub async fn has_practice_conn(
         &self,
         conn: &mut SqliteConnection,

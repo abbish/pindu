@@ -1,4 +1,5 @@
 import { BaseService } from './baseService';
+import type { PlanWordSources } from '../types/passage';
 import {
   StudyPlanWithProgress,
   StudyStatistics,
@@ -94,8 +95,19 @@ export class StudyService extends BaseService {
   }
 
   /** 改每天新词数（就地生效）：只重排还没练过的新词日 */
-  async replanStudyPlanPace(planId: Id, dailyNewWords: number): Promise<ApiResult<PlanPaceResult>> {
-    return this.executeWithLoading(() => this.client.invoke<PlanPaceResult>('replan_study_plan_pace', { planId, dailyNewWords }));
+  /** 往计划里加单词拼读的词（D77）：词汇本、短文、场景片段，与新建计划同一套收词规则 */
+  async addPlanWordSources(planId: Id, sources: PlanWordSources): Promise<ApiResult<PlanPaceResult>> {
+    return this.executeWithLoading(() => this.client.invoke<PlanPaceResult>('add_plan_word_sources', { request: { planId, sources } }));
+  }
+
+  /** 改计划天数（D77），可同时换练习方法（标准 ↔ 长期记忆）：还没学的词与没做的练习按剩下的天数重新分 */
+  async setPlanPeriod(planId: Id, days: number, mode?: 'standard' | 'thorough'): Promise<ApiResult<PlanPaceResult>> {
+    return this.executeWithLoading(() => this.client.invoke<PlanPaceResult>('set_plan_period', { planId, days, mode: mode ?? null }));
+  }
+
+  /** 我已掌握（跳过，D70 / D73）：known = true 跳过、false 取消；练习里点的带 sessionId，本次没作答的步骤算通过；还没练过的日程随之重排 */
+  async setPlanWordsKnown(planId: Id, wordIds: Id[], known: boolean, sessionId?: string): Promise<ApiResult<PlanPaceResult>> {
+    return this.executeWithLoading(() => this.client.invoke<PlanPaceResult>('set_plan_words_known', { planId, wordIds, known, sessionId: sessionId ?? null }));
   }
 
   /** 往计划里追加词汇本：新词排在还没学的新词后面 */

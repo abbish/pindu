@@ -1,7 +1,7 @@
 //! 短文库（DECISIONS D23）：短文是独立素材，阅读理解题按「题组」单独生成。
 //! 写短文：来源（词汇本 / 学习计划，可组合）→ 用户指定必用词 + AI 从来源里按场景挑词 → AI 写短文。
 //! 出题：选题型、题量、难度 → AI 出一套题。练习：按题组做阅读或听力 → 客观题判分 + 开放题 AI 评分。
-//! 统计与单词练习独立，不读写记忆等级。
+//! 统计与单词拼读独立，不读写记忆等级。
 
 use crate::agent::{tasks, AgentPaths};
 use crate::error::{AppError, AppResult};
@@ -46,11 +46,11 @@ const MAX_SCENE_BOOKS: usize = 3;
 const SET_NAME_MAX: usize = 30;
 
 pub fn validate_mode(mode: &str) -> AppResult<()> {
-    if matches!(mode, "reading" | "listening") {
+    if matches!(mode, "reading" | "listening" | "vocab") {
         Ok(())
     } else {
         Err(AppError::ValidationError(format!(
-            "练习模式应为 reading 或 listening，收到 {}",
+            "练习模式应为 reading、listening 或 vocab，收到 {}",
             mode
         )))
     }
@@ -1071,7 +1071,7 @@ impl PassageService {
         }
     }
 
-    /// 为短文生成一套阅读理解题
+    /// 为短文生成一套题（阅读理解 / 听力 / 词汇理解）
     /// `cancelled` 为真时中止 AI 并且不保存（任务的「停止」）
     pub async fn generate_question_set(
         &self,
@@ -1079,7 +1079,9 @@ impl PassageService {
         paths: &AgentPaths,
         cancelled: impl Fn() -> bool,
     ) -> AppResult<QuestionSet> {
-        passage_rules::validate_spec(&request.spec).map_err(AppError::ValidationError)?;
+        let mode = request.mode.as_deref().unwrap_or("reading");
+        validate_mode(mode)?;
+        passage_rules::validate_spec_for(mode, &request.spec).map_err(AppError::ValidationError)?;
         let name = request.name.as_deref().unwrap_or("").trim().to_string();
         if name.chars().count() > SET_NAME_MAX {
             return Err(AppError::ValidationError(format!(
@@ -1087,30 +1089,66 @@ impl PassageService {
                 SET_NAME_MAX
             )));
         }
-        let mode = request.mode.as_deref().unwrap_or("reading");
-        validate_mode(mode)?;
         let passage = self.get(request.passage_id).await?;
+        // 词汇本的练习载体（D69）：只出词汇理解题，材料是词汇本的词与例句
+        let (targets, sentences) = match passage.word_book_id {
+            Some(book_id) => {
+                if mode != "vocab" {
+                    return Err(AppError::ValidationError(
+                        "词汇本只能出词汇理解题".to_string(),
+                    ));
+                }
+                crate::services::word_book_practice::WordBookPracticeService::new(
+                    self.pool.clone(),
+                    self.logger.clone(),
+                )
+                .materials(book_id, passage.id)
+                .await?
+            }
+            None => (passage.target_words.clone(), passage.sentences.clone()),
+        };
+        if mode == "vocab" && targets.is_empty() {
+            return Err(AppError::ValidationError(
+                "这篇还没有词汇，先在「词汇」里加上要练的词".to_string(),
+            ));
+        }
         // 名称为空时保存这一刻再编号（几套同时生成也不会重复），见 insert_set_conn
         let profile = PromptProfileService::load(&self.pool).await?;
         let model = self.model().await?;
-        let generated = tasks::generate_questions(
-            paths,
-            &model,
-            &profile,
-            &tasks::QuestionsSpec {
-                title: &passage.title,
-                mode,
-                sentences: &passage.sentences,
-                targets: &passage.target_words,
-                spec: &request.spec,
-            },
-            &self.logger,
-            &cancelled,
-        )
-        .await?;
+        let spec = tasks::QuestionsSpec {
+            title: &passage.title,
+            mode,
+            sentences: &sentences,
+            targets: &targets,
+            spec: &request.spec,
+        };
+        let mut generated = if mode == "vocab" {
+            tasks::generate_vocab_questions(
+                paths,
+                &model,
+                &profile,
+                &spec,
+                &self.logger,
+                &cancelled,
+            )
+            .await?
+        } else {
+            tasks::generate_questions(paths, &model, &profile, &spec, &self.logger, &cancelled)
+                .await?
+        };
         stop_if_cancelled(&cancelled)?;
+        if passage.word_book_id.is_some() {
+            // 载体没有正文：例句不是它的句子，不记句子序号
+            for q in &mut generated.questions {
+                q.sentence_index = None;
+            }
+        }
         let fingerprint = crate::prompts::fingerprint(&crate::prompts::system_prompt(
-            crate::prompts::PromptTask::PassageQuestions,
+            if mode == "vocab" {
+                crate::prompts::PromptTask::VocabQuestions
+            } else {
+                crate::prompts::PromptTask::PassageQuestions
+            },
             &profile,
             &[],
         ));
@@ -1126,6 +1164,11 @@ impl PassageService {
                 prompt_fingerprint: Some(&fingerprint),
             },
             &generated,
+        )
+        .await?;
+        // 计划里在等这篇这种方式的题的练习：挂上这套（D71）
+        crate::repositories::plan_passage_repository::PlanPassageRepository::attach_set_conn(
+            &mut tx, passage.id, mode, id,
         )
         .await?;
         tx.commit().await?;
@@ -1146,7 +1189,9 @@ impl PassageService {
         validate_mode(mode)?;
         let set = self.get_set(set_id).await?;
         if set.mode != mode {
-            return Err(AppError::ValidationError(if set.mode == "listening" {
+            return Err(AppError::ValidationError(if set.mode == "vocab" {
+                "这是一套词汇理解题，请在「词汇理解」里练".to_string()
+            } else if set.mode == "listening" {
                 "这是一套听力题，请在「听力练习」里练".to_string()
             } else {
                 "这是一套阅读理解题，请在「阅读理解」里练".to_string()
@@ -1569,12 +1614,19 @@ pub(crate) mod tests {
                 vec![]
             },
             sentence_index: sentence,
+            word: None,
+            stem_zh: None,
         };
         let spec = QuestionSetSpec {
             cloze: 2,
             choice: 1,
             true_false: 1,
             open: 1,
+            word_meaning: 0,
+            word_context: 0,
+            word_synonym: 0,
+            word_match: 0,
+            word_fill: 0,
             difficulty: "standard".into(),
         };
         let set_id = PassageRepository::insert_set_conn(
@@ -2091,6 +2143,11 @@ pub(crate) mod tests {
                 choice: 1,
                 true_false: 1,
                 open: 0,
+                word_meaning: 0,
+                word_context: 0,
+                word_synonym: 0,
+                word_match: 0,
+                word_fill: 0,
                 difficulty: "standard".into(),
             },
         };

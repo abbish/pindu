@@ -1,5 +1,5 @@
 export { JobCenter } from './JobCenter';
 export { JobsButton, JobsNavItem, ModuleJobBadge } from './JobNav';
-export { jobErrorText, jobPercent } from './JobItem';
+export { JobStepList, jobErrorText, jobPercent } from './JobItem';
 export { JobProgress, activeJobFor, pickActiveJob } from './JobProgress';
 export { JobPanel, STOPPING_STAGE } from './JobPanel';

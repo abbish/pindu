@@ -3,7 +3,7 @@ import { WordMaterialsSheet } from '@/components/WordMaterialsSheet/WordMaterial
 import { tagService } from '@/services/tagService';
 import type { WordMaterialCount } from '@/types/material';
 import type { WordQuery } from '@/types/wordbook';
-import { ChevronDown, FileUp, Loader2, MoreHorizontal, PanelLeft, Pencil, PencilLine, Plus, Sparkles, Table2, Trash2, SearchX } from 'lucide-react';
+import { ChevronDown, FileUp, Headphones, Loader2, MoreHorizontal, PanelLeft, Pencil, PencilLine, Plus, Sparkles, Table2, Trash2, SearchX } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -40,6 +40,7 @@ import { WordBookIcon } from '@/components/WordBookIcon/WordBookIcon';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { WordCardsView } from './wordbook-detail/WordCardsView';
+import { WordBookVocabPanel } from './wordbook-detail/WordBookVocabPanel';
 import { usePageTitle } from '@/components/AppShell/pageTitle';
 import { wordBookService } from '@/services';
 import { useAudioPlayer } from '@/hooks/useAudioPlayer';
@@ -85,6 +86,8 @@ const WORD_SORTS = [
 export interface WordBookDetailPageProps {
   /** 词汇本ID */
   id?: number;
+  /** 打开时的页签 */
+  tab?: 'words' | 'vocab' | 'passages' | 'plans';
   /** Navigation handler */
   onNavigate?: NavigateFn;
 }
@@ -93,7 +96,7 @@ export interface WordBookDetailPageProps {
  * 词汇本详情（shadcn，外壳由 AppShell 提供）：头部信息与操作、词性统计、单词表（分页 / 勾选批删 / 行操作）、关联计划。
  * 功能清单见 .claude/work/ui-shadcn-migration/feature-inventory.md §7。
  */
-export const WordBookDetailPage: React.FC<WordBookDetailPageProps> = ({ id, onNavigate }) => {
+export const WordBookDetailPage: React.FC<WordBookDetailPageProps> = ({ id, tab: initialTab, onNavigate }) => {
   const audioPlayer = useAudioPlayer();
   const toast = useToast();
 
@@ -118,10 +121,11 @@ export const WordBookDetailPage: React.FC<WordBookDetailPageProps> = ({ id, onNa
   const [wordsToDelete, setWordsToDelete] = useState<WordListDetail[]>([]);
   const [batchDeleteError, setBatchDeleteError] = useState<string | null>(null);
   /** 页签（生成短文后切到「短文」） */
-  const [tab, setTab] = useState('words');
+  const [tab, setTab] = useState<string>(initialTab ?? 'words');
   const [materials, setMaterials] = useState<Map<number, WordMaterialCount>>(new Map());
   const [materialsOf, setMaterialsOf] = useState<{ id: number; word: string } | null>(null);
   const [passageCount, setPassageCount] = useState<number | null>(null);
+  const [vocabSetCount, setVocabSetCount] = useState<number | null>(null);
   const [passageSort, setPassageSort] = useSortPref('passages', PASSAGE_SORTS);
   const [deleteLoading, setDeleteLoading] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -431,6 +435,10 @@ export const WordBookDetailPage: React.FC<WordBookDetailPageProps> = ({ id, onNa
           </div>
         </div>
         <div className="flex shrink-0 gap-2">
+          <Button variant="outline" onClick={() => onNavigate?.('word-dictation', { bookId: wordBook.id })} disabled={bookTotal === 0}>
+            <Headphones />
+            听写
+          </Button>
           <Button variant="outline" onClick={() => setShowEditModal(true)}>
             <Pencil />
             编辑
@@ -475,6 +483,9 @@ export const WordBookDetailPage: React.FC<WordBookDetailPageProps> = ({ id, onNa
           </TabsTrigger>
           <TabsTrigger value="plans" className="gap-1.5 px-3">
             关联计划{linkedPlans && <span className="text-xs text-muted-foreground tabular-nums">{linkedPlans.length}</span>}
+          </TabsTrigger>
+          <TabsTrigger value="vocab" className="gap-1.5 px-3">
+            词汇理解{vocabSetCount != null && <span className="text-xs text-muted-foreground tabular-nums">{vocabSetCount}</span>}
           </TabsTrigger>
           <TabsTrigger value="passages" className="gap-1.5 px-3">
             短文{passageCount != null && <span className="text-xs text-muted-foreground tabular-nums">{passageCount}</span>}
@@ -564,6 +575,11 @@ export const WordBookDetailPage: React.FC<WordBookDetailPageProps> = ({ id, onNa
             emptyTitle="还没有学习计划用到这个词汇本"
             onOpen={(planId) => onNavigate?.('plan-detail', { planId })}
           />
+        </TabsContent>
+
+        {/* 词汇本也能出词汇理解题（D69）；forceMount：页签计数在首次打开前也能显示 */}
+        <TabsContent value="vocab" forceMount className="data-[state=inactive]:hidden">
+          <WordBookVocabPanel bookId={wordBook.id} wordCount={bookTotal} onNavigate={onNavigate} onCountChange={setVocabSetCount} />
         </TabsContent>
 
         {/* forceMount：页签计数在首次打开前也能显示 */}

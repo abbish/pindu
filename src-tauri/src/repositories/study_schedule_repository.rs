@@ -55,7 +55,7 @@ impl StudyScheduleRepository {
                             JOIN practice_sessions s ON s.id = r.session_id
                             LEFT JOIN study_plan_schedule_words sw2 ON sw2.id = r.plan_word_id
                             WHERE s.schedule_id = study_plan_schedules.id AND s.completed = TRUE
-                              AND r.kind = 'learn'
+                              AND r.kind IN ('learn', 'skip', 'recognize')
                         ) f
                         WHERE f.rn = 1
                         GROUP BY f.session_id, f.word_id

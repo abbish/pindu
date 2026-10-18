@@ -1,5 +1,5 @@
 //! 发音评估结果的保存与统计：学习计划里的跟读每次一行，统计常错的音（计划详情「发音」）。
-//! 不进单词练习的正确率与记忆等级；素材上的自由跟读不保存。
+//! 不进单词拼读的正确率与记忆等级；素材上的自由跟读不保存。
 
 use crate::error::{AppError, AppResult};
 use crate::pronunciation::{Assessment, WordAssessment};

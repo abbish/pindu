@@ -111,7 +111,24 @@ impl PracticeService {
 
         if schedule_words.is_empty() {
             return Err(AppError::ValidationError(
-                "该日程没有安排单词练习".to_string(),
+                "该日程没有安排单词拼读".to_string(),
+            ));
+        }
+        // 加练（这一天之前练完过）：点过「我已掌握」的词也照常练（不改记忆进度）
+        let extra = self
+            .practice_repo
+            .schedule_has_completed_session(schedule_id)
+            .await?;
+        // 第一次练、这一天的词又都点过「我已掌握」：没有要练的，不建空练习
+        if !extra
+            && self
+                .practice_repo
+                .unskipped_word_count(plan_id, schedule_id)
+                .await?
+                == 0
+        {
+            return Err(AppError::ValidationError(
+                "这一天的词都点过「我已掌握」，没有要练的词".to_string(),
             ));
         }
 
@@ -130,11 +147,14 @@ impl PracticeService {
             .await?;
 
         // 5. 转换并创建单词状态
-        let word_states = self.convert_schedule_words_to_states(schedule_words, &now)?;
+        let mut word_states = self.convert_schedule_words_to_states(schedule_words, &now)?;
 
         self.practice_repo
             .create_word_states_batch(&session_id, &word_states)
             .await?;
+
+        // 练法、复习方式与熟词（D70）
+        let practice_mode = self.annotate(plan_id, &mut word_states, extra).await?;
 
         // 6. 获取计划名称
         let plan_title = self
@@ -156,6 +176,7 @@ impl PracticeService {
             active_time: 0,
             pause_count: 0,
             word_states,
+            practice_mode,
             completed: false,
             created_at: now.clone(),
             updated_at: now,
@@ -196,6 +217,8 @@ impl PracticeService {
                     retry_counts: vec![0; 3],
                     fixed_steps: vec![false; 3],
                     review_correct: None,
+                    review_mode: "spell".to_string(),
+                    known: false,
                     start_time: now.to_string(),
                     end_time: None,
                 })
@@ -328,27 +351,25 @@ impl PracticeService {
             .await?;
 
         if session.completed {
-            let completed_at = session
-                .end_time
-                .clone()
-                .unwrap_or_else(|| session.updated_at.clone());
-            let (total, active) = (session.total_time, session.active_time);
-            return Ok(Self::calculate_practice_result(
-                &session,
-                completed_at,
-                total,
-                active,
-                word_states,
-            ));
+            return self.recorded_result(session_id).await;
         }
 
         let now = crate::time::now_utc();
         // 恢复过的会话：前端从已落库进度继续累计，这里再与已落库进度取较大值兜底
         let total_time = total_time.max(session.total_time);
         let active_time = active_time.max(session.active_time).min(total_time);
-        // 自适应复习：新词学过 → 进入 1 级；复习词按第三步首答结果升级或回到 1 级
+        let mut word_states = word_states;
+        let extra = {
+            let mut conn = self.pool.acquire().await?;
+            PracticeRepository::is_extra_practice_conn(&mut conn, session.schedule_id, session_id)
+                .await?
+        };
+        self.annotate(session.plan_id, &mut word_states, extra)
+            .await?;
+        // 自适应复习：新词学过 → 进入 1 级（按练法，见 srs::next_state_in）；复习词按第三步首答结果升级或回到 1 级；熟词不动
         let outcomes: Vec<(i64, Outcome)> = word_states
             .iter()
+            .filter(|w| !w.known)
             .filter_map(|w| {
                 if w.is_review {
                     (w.step_attempts.get(2).copied().unwrap_or(0) > 0).then(|| {
@@ -360,14 +381,16 @@ impl PracticeService {
                         )
                     })
                 } else {
-                    w.step_attempts
-                        .iter()
-                        .any(|a| *a > 0)
-                        .then_some((w.word_id, Outcome::Learned))
+                    w.step_attempts.iter().any(|a| *a > 0).then_some((
+                        w.word_id,
+                        Outcome::Learned {
+                            easy: learned_easily(w),
+                        },
+                    ))
                 }
             })
             .collect();
-        let result = Self::calculate_practice_result(
+        let mut result = Self::calculate_practice_result(
             &session,
             now.clone(),
             total_time,
@@ -375,7 +398,8 @@ impl PracticeService {
             word_states,
         );
 
-        let mut tx = self.pool.begin().await?;
+        // 写事务：两次几乎同时完成同一日程的练习（双击开练建出两个会话）时排队，后提交的看得到先提交的，判成加练
+        let mut tx = crate::services::srs::begin_write(&self.pool).await?;
         let marked = self
             .practice_repo
             .mark_session_completed(&mut tx, session_id, &now, total_time, active_time)
@@ -383,27 +407,7 @@ impl PracticeService {
         if !marked {
             // 并发的另一次完成请求已经写入：放弃本次写入，返回已记录的结果
             tx.rollback().await?;
-            let session = self
-                .practice_repo
-                .find_session_by_id(session_id)
-                .await?
-                .ok_or_else(|| AppError::ValidationError("练习会话不存在".to_string()))?;
-            let word_states = self
-                .practice_repo
-                .find_word_states_by_session(session_id)
-                .await?;
-            let completed_at = session
-                .end_time
-                .clone()
-                .unwrap_or_else(|| session.updated_at.clone());
-            let (total, active) = (session.total_time, session.active_time);
-            return Ok(Self::calculate_practice_result(
-                &session,
-                completed_at,
-                total,
-                active,
-                word_states,
-            ));
+            return self.recorded_result(session_id).await;
         }
         self.practice_repo
             .close_open_pauses(&mut tx, session_id, &now)
@@ -430,13 +434,19 @@ impl PracticeService {
             session.schedule_id,
         )
         .await?;
-        srs::apply_session_results(
-            &mut tx,
-            session.plan_id,
-            &outcomes,
-            crate::time::local_today(),
-        )
-        .await?;
+        // 再练一次（这个日程之前练完过）只记练习，不改记忆等级：否则学到高等级的词会被打回 1 级、复习词一天连升两级
+        result.extra =
+            PracticeRepository::is_extra_practice_conn(&mut tx, session.schedule_id, session_id)
+                .await?;
+        if !result.extra {
+            srs::apply_session_results(
+                &mut tx,
+                session.plan_id,
+                &outcomes,
+                crate::time::local_today(),
+            )
+            .await?;
+        }
         // 全部新词日都练过、所有词都已掌握（记忆等级 ≥ 4），且计划里的短文都完成了：计划自动完成
         crate::services::plan_passages::try_auto_complete_conn(
             &self.plan_repo,
@@ -473,6 +483,14 @@ impl PracticeService {
 
         // 设置计划名称
         session.plan_title = plan_title;
+        let extra = {
+            let mut conn = self.pool.acquire().await?;
+            PracticeRepository::is_extra_practice_conn(&mut conn, session.schedule_id, session_id)
+                .await?
+        };
+        session.practice_mode = self
+            .annotate(session.plan_id, &mut session.word_states, extra)
+            .await?;
 
         Ok(session)
     }
@@ -532,6 +550,54 @@ impl PracticeService {
 
     // ==================== 辅助方法 ====================
 
+    /// 已经完成的会话的结果（再次完成、并发完成时返回）：与第一次完成同一口径——标出熟词、判断是不是加练
+    async fn recorded_result(&self, session_id: &str) -> AppResult<PracticeResult> {
+        let session = self
+            .practice_repo
+            .find_session_by_id(session_id)
+            .await?
+            .ok_or_else(|| AppError::ValidationError("练习会话不存在".to_string()))?;
+        let mut word_states = self
+            .practice_repo
+            .find_word_states_by_session(session_id)
+            .await?;
+        let extra = {
+            let mut conn = self.pool.acquire().await?;
+            PracticeRepository::is_extra_practice_conn(&mut conn, session.schedule_id, session_id)
+                .await?
+        };
+        self.annotate(session.plan_id, &mut word_states, extra)
+            .await?;
+        let completed_at = session
+            .end_time
+            .clone()
+            .unwrap_or_else(|| session.updated_at.clone());
+        let (total, active) = (session.total_time, session.active_time);
+        let mut result =
+            Self::calculate_practice_result(&session, completed_at, total, active, word_states);
+        result.extra = extra;
+        Ok(result)
+    }
+
+    /// 按计划的练法给单词状态标上复习方式与熟词（D70），返回练法。
+    /// 标准练法里，等级 1–2 且没答错过的复习词认读（看英文选中文意思），其余默写
+    /// `extra`（加练，D75）：点过「我已掌握」的词也照常练，不标跳过
+    async fn annotate(
+        &self,
+        plan_id: i64,
+        states: &mut [WordPracticeState],
+        extra: bool,
+    ) -> AppResult<String> {
+        let ids: Vec<i64> = states.iter().map(|w| w.word_id).collect();
+        let (mode, memory) = self.practice_repo.plan_word_memory(plan_id, &ids).await?;
+        for w in states.iter_mut() {
+            let (level, lapses, known) = memory.get(&w.word_id).copied().unwrap_or((0, 0, false));
+            w.known = known && !extra;
+            w.review_mode = review_mode_of(&mode, w.is_review, level, lapses).to_string();
+        }
+        Ok(mode)
+    }
+
     /// 会话存在且未完成，否则返回校验错误
     async fn require_active_session(&self, session_id: &str) -> AppResult<PracticeSession> {
         let session = self
@@ -545,7 +611,7 @@ impl PracticeService {
         Ok(session)
     }
 
-    /// 由单词练习状态计算练习结果（纯函数）
+    /// 由单词拼读状态计算练习结果（纯函数）
     fn calculate_practice_result(
         session: &PracticeSession,
         completed_at: String,
@@ -553,6 +619,13 @@ impl PracticeService {
         active_time: i64,
         word_states: Vec<WordPracticeState>,
     ) -> PracticeResult {
+        // 以前就跳过、这次没出现的词（再练一次那天的熟词）：不算进这次结果
+        let word_states: Vec<WordPracticeState> = word_states
+            .into_iter()
+            .filter(|w| !w.known || w.step_attempts.iter().any(|a| *a > 0))
+            .collect();
+        // 这次点了「我已掌握」跳过的词：没作答的步骤已记为免做、照常算通过，只另外标出跳过了多少（D73）
+        let known_words = word_states.iter().filter(|w| w.known).count();
         let total_words = word_states.len();
         // 完全掌握：三步首次作答都对，且当轮小测没有写错（没做小测的旧会话只看三步）
         let mastered = |w: &WordPracticeState| w.passed && w.review_correct != Some(false);
@@ -599,6 +672,8 @@ impl PracticeService {
             schedule_date: session.schedule_date.clone(),
             total_words: total_words as i32,
             passed_words: passed_words as i32,
+            known_words: known_words as i32,
+            extra: false,
             total_steps: total_steps as i32,
             correct_steps: correct_steps as i32,
             step_accuracy,
@@ -613,6 +688,22 @@ impl PracticeService {
             pronunciation: Vec::new(),
         }
     }
+}
+
+/// 复习方式（D70）：标准练法里，等级 1–2 且没答错过的复习词认读，其余默写
+pub fn review_mode_of(mode: &str, is_review: bool, level: i32, lapses: i32) -> &'static str {
+    if mode == "standard" && is_review && (1..=2).contains(&level) && lapses == 0 {
+        "recognize"
+    } else {
+        "spell"
+    }
+}
+
+/// 新词这次学得轻松：三步首答都对（含一次写对后免做的步骤），且当轮小测没写错
+pub fn learned_easily(w: &WordPracticeState) -> bool {
+    w.step_attempts.iter().all(|a| *a > 0)
+        && w.step_results.iter().all(|r| *r)
+        && w.review_correct != Some(false)
 }
 
 /// 「本次通过」口径的版本：改了口径就加一，启动时按新口径重算一次旧日程（只做一次）
@@ -1401,6 +1492,402 @@ mod tests {
             first_learn_counts(&pool, "s1").await,
             (result.total_steps, result.correct_steps),
             "与练习记录的首答一致"
+        );
+    }
+
+    // ==================== 练法与熟词（D70） ====================
+
+    #[test]
+    fn review_mode_follows_practice_mode_level_and_lapses() {
+        assert_eq!(review_mode_of("standard", true, 1, 0), "recognize");
+        assert_eq!(review_mode_of("standard", true, 2, 0), "recognize");
+        assert_eq!(review_mode_of("standard", true, 3, 0), "spell");
+        assert_eq!(
+            review_mode_of("standard", true, 1, 1),
+            "spell",
+            "答错过的词要默写"
+        );
+        assert_eq!(review_mode_of("thorough", true, 1, 0), "spell");
+        assert_eq!(
+            review_mode_of("standard", false, 0, 0),
+            "spell",
+            "新词不是复习"
+        );
+    }
+
+    /// 计划今天的一个新词日：`n` 个新词，日程放在今天，计划改成 `mode`
+    async fn today_plan(
+        pool: &Arc<SqlitePool>,
+        n: usize,
+        mode: &str,
+    ) -> crate::test_support::ScheduleFixture {
+        let fx = crate::test_support::seed_schedule(pool, n).await;
+        let today = crate::time::format_date(crate::time::local_today());
+        // 结束日在一个月后：复习不会被标准练法的结束日封顶
+        let end = crate::time::format_date(crate::time::local_today() + chrono::Duration::days(30));
+        sqlx::query("UPDATE study_plans SET practice_mode = ?, start_date = ?, end_date = ?, daily_new_words = 10 WHERE id = ?")
+            .bind(mode)
+            .bind(&today)
+            .bind(&end)
+            .bind(fx.plan_id)
+            .execute(pool.as_ref())
+            .await
+            .unwrap();
+        sqlx::query(
+            "UPDATE study_plan_schedules SET schedule_date = ?, new_words_count = ? WHERE id = ?",
+        )
+        .bind(&today)
+        .bind(n as i64)
+        .bind(fx.schedule_id)
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+        for w in &fx.word_ids {
+            sqlx::query("INSERT INTO study_plan_words (plan_id, word_id) VALUES (?, ?)")
+                .bind(fx.plan_id)
+                .bind(w)
+                .execute(pool.as_ref())
+                .await
+                .unwrap();
+        }
+        fx
+    }
+
+    async fn submit(
+        practice: &PracticeService,
+        session: &PracticeSession,
+        i: usize,
+        step: i32,
+        ok: bool,
+        kind: &str,
+    ) {
+        let w = &session.word_states[i];
+        practice
+            .submit_step_result(PracticeStepRecord {
+                session_id: session.session_id.clone(),
+                word_id: w.word_id,
+                plan_word_id: w.plan_word_id,
+                step,
+                user_input: "x".into(),
+                is_correct: ok,
+                time_spent: 1000,
+                attempts: 1,
+                kind: kind.into(),
+            })
+            .await
+            .unwrap();
+    }
+
+    async fn memory(pool: &SqlitePool, plan_id: i64, word_id: i64) -> (i32, Option<String>, bool) {
+        sqlx::query_as("SELECT srs_box, srs_due, known_at IS NOT NULL FROM study_plan_words WHERE plan_id = ? AND word_id = ?")
+            .bind(plan_id)
+            .bind(word_id)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    /// 标准练法：一次写对的新词（后两步记为 skip）从 2 级开始、算本次通过；写错过的照常 1 级；
+    /// 练习中标为熟词的词不计入本次结果、记为掌握、不再改动
+    /// 一天的词全点了「我已掌握」后再练一次（回归：撞上「没有要练的词」）：加练照常出这些词，记忆等级不变
+    #[tokio::test]
+    async fn practicing_a_fully_skipped_day_again_brings_the_words_back() {
+        let pool = crate::test_support::memory_pool().await;
+        let fx = today_plan(&pool, 1, "standard").await;
+        let practice =
+            PracticeService::from_pool_and_logger(pool.clone(), crate::test_support::test_logger());
+        let first = practice
+            .start_practice_session(fx.plan_id, fx.schedule_id)
+            .await
+            .unwrap();
+        crate::services::plan_pace::PlanPaceService::new(
+            pool.clone(),
+            crate::test_support::test_logger(),
+        )
+        .set_known(
+            fx.plan_id,
+            &[fx.word_ids[0]],
+            true,
+            Some(&first.session_id),
+            crate::time::local_today(),
+        )
+        .await
+        .unwrap();
+        practice
+            .complete_practice_session(&first.session_id, 1_000, 1_000)
+            .await
+            .unwrap();
+        // 夹具只有这一个词，计划会自动完成；真实计划还有别的词，仍在进行
+        sqlx::query("UPDATE study_plans SET unified_status = 'Active' WHERE id = ?")
+            .bind(fx.plan_id)
+            .execute(pool.as_ref())
+            .await
+            .unwrap();
+        let again = practice
+            .start_practice_session(fx.plan_id, fx.schedule_id)
+            .await
+            .expect("加练不该被拦");
+        assert!(!again.word_states[0].known, "加练时跳过的词照常练");
+        for step in 1..=3 {
+            submit(&practice, &again, 0, step, true, "learn").await;
+        }
+        let r = practice
+            .complete_practice_session(&again.session_id, 1_000, 1_000)
+            .await
+            .unwrap();
+        assert!(r.extra);
+        assert_eq!((r.total_words, r.passed_words, r.known_words), (1, 1, 0));
+        assert_eq!(
+            memory(&pool, fx.plan_id, fx.word_ids[0]).await,
+            (5, None, true)
+        );
+    }
+
+    /// 再练一次（这个日程已经练完过）只记练习、不改记忆等级（回归：高等级的词被打回 1 级）
+    #[tokio::test]
+    async fn practicing_a_finished_day_again_keeps_memory_levels() {
+        let pool = crate::test_support::memory_pool().await;
+        let fx = today_plan(&pool, 1, "thorough").await;
+        let practice =
+            PracticeService::from_pool_and_logger(pool.clone(), crate::test_support::test_logger());
+        let first = practice
+            .start_practice_session(fx.plan_id, fx.schedule_id)
+            .await
+            .unwrap();
+        for step in 1..=3 {
+            submit(&practice, &first, 0, step, true, "learn").await;
+        }
+        let r1 = practice
+            .complete_practice_session(&first.session_id, 1_000, 1_000)
+            .await
+            .unwrap();
+        assert!(!r1.extra);
+        // 模拟之后复习升到 3 级
+        sqlx::query("UPDATE study_plan_words SET srs_box = 3 WHERE plan_id = ?")
+            .bind(fx.plan_id)
+            .execute(pool.as_ref())
+            .await
+            .unwrap();
+        let again = practice
+            .start_practice_session(fx.plan_id, fx.schedule_id)
+            .await
+            .unwrap();
+        assert_ne!(again.session_id, first.session_id);
+        for step in 1..=3 {
+            submit(&practice, &again, 0, step, true, "learn").await;
+        }
+        let r2 = practice
+            .complete_practice_session(&again.session_id, 1_000, 1_000)
+            .await
+            .unwrap();
+        assert!(r2.extra, "再练一次是加练");
+        assert_eq!(memory(&pool, fx.plan_id, fx.word_ids[0]).await.0, 3);
+    }
+
+    #[tokio::test]
+    async fn standard_mode_lets_easy_words_go_faster_and_known_words_drop_out() {
+        let pool = crate::test_support::memory_pool().await;
+        let fx = today_plan(&pool, 3, "standard").await;
+        let practice =
+            PracticeService::from_pool_and_logger(pool.clone(), crate::test_support::test_logger());
+        let session = practice
+            .start_practice_session(fx.plan_id, fx.schedule_id)
+            .await
+            .unwrap();
+        assert_eq!(session.practice_mode, "standard");
+        // 词 0：第一步就写对，后两步免做
+        submit(&practice, &session, 0, 1, true, "learn").await;
+        submit(&practice, &session, 0, 2, true, "skip").await;
+        submit(&practice, &session, 0, 3, true, "skip").await;
+        // 词 1：第一步写错，照常做完三步与当轮小测
+        submit(&practice, &session, 1, 1, false, "learn").await;
+        submit(&practice, &session, 1, 1, true, "retry").await;
+        submit(&practice, &session, 1, 2, true, "learn").await;
+        submit(&practice, &session, 1, 3, true, "learn").await;
+        submit(&practice, &session, 1, 3, true, "review").await;
+        // 词 2：看一眼就点「我已掌握」（在练习里点的：没作答的步骤记为免做、算通过，D73）
+        crate::services::plan_pace::PlanPaceService::new(
+            pool.clone(),
+            crate::test_support::test_logger(),
+        )
+        .set_known(
+            fx.plan_id,
+            &[fx.word_ids[2]],
+            true,
+            Some(&session.session_id),
+            crate::time::local_today(),
+        )
+        .await
+        .unwrap();
+        let result = practice
+            .complete_practice_session(&session.session_id, 60_000, 60_000)
+            .await
+            .unwrap();
+        assert_eq!(
+            (result.total_words, result.passed_words, result.known_words),
+            (3, 2, 1)
+        );
+        let today = crate::time::local_today();
+        let fmt = |d: chrono::NaiveDate| crate::time::format_date(d);
+        assert_eq!(
+            memory(&pool, fx.plan_id, fx.word_ids[0]).await,
+            (2, Some(fmt(today + chrono::Duration::days(2))), false)
+        );
+        assert_eq!(memory(&pool, fx.plan_id, fx.word_ids[1]).await.0, 1);
+        assert_eq!(
+            memory(&pool, fx.plan_id, fx.word_ids[2]).await,
+            (5, None, true)
+        );
+        // 今天的日程：一次写对的词（后两步免做）与跳过的词算本次通过，写错过的不算
+        let completed: i64 = sqlx::query_scalar(
+            "SELECT completed_words_count FROM study_plan_schedules WHERE id = ?",
+        )
+        .bind(fx.schedule_id)
+        .fetch_one(pool.as_ref())
+        .await
+        .unwrap();
+        assert_eq!(completed, 2);
+
+        // 跳过的词照常算掌握，另外标出跳过了多少（D73）
+        let stats = crate::repositories::statistics_repository::StatisticsRepository::new(
+            pool.clone(),
+            crate::test_support::test_logger(),
+        );
+        let plan_stats = stats.get_study_plan_statistics(fx.plan_id).await.unwrap();
+        assert_eq!(
+            (
+                plan_stats.learned_words,
+                plan_stats.completed_words,
+                plan_stats.skipped_words
+            ),
+            (3, 1, 1)
+        );
+        let overview = crate::services::srs::plan_overview(&pool, fx.plan_id)
+            .await
+            .unwrap();
+        assert_eq!(
+            (
+                overview.total,
+                overview.not_started,
+                overview.learned,
+                overview.mastered,
+                overview.skipped
+            ),
+            (3, 0, 3, 1, 1)
+        );
+        assert_eq!(
+            stats.get_study_statistics().await.unwrap().words_mastered,
+            1
+        );
+
+        // 移出熟词：没学过的回到未学，作为新词重新排进还没练的日子
+        crate::services::plan_pace::PlanPaceService::new(
+            pool.clone(),
+            crate::test_support::test_logger(),
+        )
+        .set_known(fx.plan_id, &[fx.word_ids[2]], false, None, today)
+        .await
+        .unwrap();
+        assert_eq!(
+            memory(&pool, fx.plan_id, fx.word_ids[2]).await,
+            (0, None, false)
+        );
+        let scheduled: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM study_plan_schedule_words sw JOIN study_plan_schedules s ON s.id = sw.schedule_id
+             WHERE s.plan_id = ? AND sw.word_id = ? AND sw.is_review = FALSE AND s.schedule_date > ?",
+        )
+        .bind(fx.plan_id)
+        .bind(fx.word_ids[2])
+        .bind(fmt(today))
+        .fetch_one(pool.as_ref())
+        .await
+        .unwrap();
+        assert_eq!(scheduled, 1);
+        crate::time::assert_instants_canonical(&pool).await;
+    }
+
+    /// 标准练法的早期复习是认读：会话里标成 recognize，认读答对照样升级
+    #[tokio::test]
+    async fn standard_mode_early_reviews_are_recognition() {
+        let pool = crate::test_support::memory_pool().await;
+        let fx = today_plan(&pool, 1, "standard").await;
+        let today = crate::time::format_date(crate::time::local_today());
+        sqlx::query("UPDATE study_plan_words SET srs_box = 1, srs_due = ?, srs_last = '2026-01-01' WHERE plan_id = ?")
+            .bind(&today)
+            .bind(fx.plan_id)
+            .execute(pool.as_ref())
+            .await
+            .unwrap();
+        sqlx::query("UPDATE study_plan_schedule_words SET is_review = TRUE WHERE schedule_id = ?")
+            .bind(fx.schedule_id)
+            .execute(pool.as_ref())
+            .await
+            .unwrap();
+        let practice =
+            PracticeService::from_pool_and_logger(pool.clone(), crate::test_support::test_logger());
+        let session = practice
+            .start_practice_session(fx.plan_id, fx.schedule_id)
+            .await
+            .unwrap();
+        assert_eq!(session.word_states[0].review_mode, "recognize");
+        submit(&practice, &session, 0, 3, true, "recognize").await;
+        let result = practice
+            .complete_practice_session(&session.session_id, 10_000, 10_000)
+            .await
+            .unwrap();
+        assert_eq!(result.passed_words, 1);
+        assert_eq!(memory(&pool, fx.plan_id, fx.word_ids[0]).await.0, 2);
+    }
+
+    /// 突击练法：学完直接记为掌握，不同步复习，全部学完计划自动完成
+    #[tokio::test]
+    async fn sprint_mode_masters_words_at_once_and_skips_reviews() {
+        let pool = crate::test_support::memory_pool().await;
+        let fx = today_plan(&pool, 2, "sprint").await;
+        let practice =
+            PracticeService::from_pool_and_logger(pool.clone(), crate::test_support::test_logger());
+        let session = practice
+            .start_practice_session(fx.plan_id, fx.schedule_id)
+            .await
+            .unwrap();
+        for i in 0..2 {
+            submit(&practice, &session, i, 1, i == 0, "learn").await;
+            submit(
+                &practice,
+                &session,
+                i,
+                2,
+                true,
+                if i == 0 { "skip" } else { "learn" },
+            )
+            .await;
+            submit(
+                &practice,
+                &session,
+                i,
+                3,
+                true,
+                if i == 0 { "skip" } else { "learn" },
+            )
+            .await;
+        }
+        practice
+            .complete_practice_session(&session.session_id, 30_000, 30_000)
+            .await
+            .unwrap();
+        assert_eq!(mastered(&pool, fx.plan_id).await, 2);
+        let status: String =
+            sqlx::query_scalar("SELECT unified_status FROM study_plans WHERE id = ?")
+                .bind(fx.plan_id)
+                .fetch_one(pool.as_ref())
+                .await
+                .unwrap();
+        assert_eq!(status, "Completed");
+        assert!(
+            !crate::repositories::srs_repository::SrsRepository::syncable_plan_ids(&pool)
+                .await
+                .unwrap()
+                .contains(&fx.plan_id)
         );
     }
 }

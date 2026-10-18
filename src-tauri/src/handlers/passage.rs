@@ -334,28 +334,52 @@ pub async fn start_question_set_generation(
         let passage = svc.get(request.passage_id).await?;
         // 名称不合适的提交时就拒绝，不等 AI 出完题才报错
         svc.check_new_set_name(&request).await?;
-        let listening = request.mode.as_deref() == Some("listening");
+        let mode = match request.mode.as_deref() {
+            Some("listening") => "listening",
+            Some("vocab") => "vocab",
+            _ => "reading",
+        };
         let (module, clip) = passage_job_place(&app, request.passage_id).await?;
-        // 任务带上方式：页面按它把进度放进「阅读理解」/「听力练习」页签，任务面板点开也到那个页签
+        // 任务带上方式：页面按它把进度放进「阅读理解」/「听力练习」/「词汇理解」页签，任务面板点开也到那个页签
+        let (label, tab) = match mode {
+            "listening" => ("出听力题", "listening"),
+            "vocab" => ("出词汇理解题", "vocab"),
+            _ => ("出阅读理解题", "sets"),
+        };
+        // 词汇本的练习载体（D69）：任务归到词汇本，点开回到词汇本的「词汇理解」页签
+        let (module, link) = match passage.word_book_id {
+            Some(book_id) => (
+                crate::jobs::JobModule::WordBooks,
+                JobLink::new(
+                    "wordbook-detail",
+                    serde_json::json!({
+                        "id": book_id,
+                        "passageId": request.passage_id,
+                        "mode": mode,
+                        "tab": "vocab",
+                    }),
+                ),
+            ),
+            None => (
+                module,
+                JobLink::new(
+                    "passage-detail",
+                    serde_json::json!({
+                        "passageId": request.passage_id,
+                        "mode": mode,
+                        "tab": tab,
+                        "clip": clip,
+                    }),
+                ),
+            ),
+        };
         let spec = JobSpec {
             kind: "question_set",
             module: Some(module),
-            title: format!(
-                "{} · {}",
-                if listening { "出听力题" } else { "出阅读理解题" },
-                passage.title
-            ),
+            title: format!("{} · {}", label, passage.title),
             lane: Lane::Agent,
             detached: true,
-            link: Some(JobLink::new(
-                "passage-detail",
-                serde_json::json!({
-                    "passageId": request.passage_id,
-                    "mode": if listening { "listening" } else { "reading" },
-                    "tab": if listening { "listening" } else { "sets" },
-                    "clip": clip,
-                }),
-            )),
+            link: Some(link),
         };
         // 这套题的名称（空 = 保存时自动编号）、题量与难度：排队时页面就能把它显示成一套题组
         let detail = serde_json::json!({
@@ -455,6 +479,18 @@ pub async fn submit_passage_attempt(
     }
     .await;
     finish(&logger, "submit_passage_attempt", result)
+}
+
+/// 一次作答（含逐题结果；今天的学习总结里看每套题的对错，D80）
+#[tauri::command]
+pub async fn get_passage_attempt(app: AppHandle, attempt_id: i64) -> AppResult<PassageAttempt> {
+    let logger = app.state::<Logger>();
+    logger.api_request(
+        "get_passage_attempt",
+        Some(&format!("attempt_id: {}", attempt_id)),
+    );
+    let result = service(&app).attempt(attempt_id).await;
+    finish(&logger, "get_passage_attempt", result)
 }
 
 /// 开放题重新评分
@@ -925,4 +961,41 @@ mod word_card_job_tests {
         // 没记负责哪些词的旧任务：当作全都负责
         assert!(uncovered_words(&[("old".into(), None)], &missing).is_empty());
     }
+}
+
+/// 词汇本的题组（D69）：还没出过题时载体为空
+#[tauri::command]
+pub async fn get_word_book_practice(
+    app: AppHandle,
+    book_id: i64,
+) -> AppResult<crate::services::word_book_practice::WordBookPractice> {
+    let logger = app.state::<Logger>();
+    logger.api_request(
+        "get_word_book_practice",
+        Some(&format!("book_id: {}", book_id)),
+    );
+    let result = crate::services::word_book_practice::WordBookPracticeService::new(
+        Arc::new(app.state::<SqlitePool>().inner().clone()),
+        Arc::new(logger.inner().clone()),
+    )
+    .practice(book_id)
+    .await;
+    finish(&logger, "get_word_book_practice", result)
+}
+
+/// 给词汇本出题前准备练习载体，返回它的短文编号（之后用 start_question_set_generation 出题）
+#[tauri::command]
+pub async fn prepare_word_book_practice(app: AppHandle, book_id: i64) -> AppResult<i64> {
+    let logger = app.state::<Logger>();
+    logger.api_request(
+        "prepare_word_book_practice",
+        Some(&format!("book_id: {}", book_id)),
+    );
+    let result = crate::services::word_book_practice::WordBookPracticeService::new(
+        Arc::new(app.state::<SqlitePool>().inner().clone()),
+        Arc::new(logger.inner().clone()),
+    )
+    .ensure_carrier(book_id)
+    .await;
+    finish(&logger, "prepare_word_book_practice", result)
 }

@@ -58,9 +58,9 @@ Add vocabulary books, passages and scene clips to study plans. Set your daily wo
 
 ![Study plan](docs/screenshots/plan.png)
 
-Vocabulary practice combines speaking, spelling and recall, followed by a short quiz. Pronunciation feedback highlights sounds to improve, and progress is saved so you can resume unfinished practice.
+Phonics word practice combines reading by phonics, speaking, spelling and recall, followed by a short quiz. Pronunciation feedback highlights sounds to improve, and progress is saved so you can resume unfinished practice.
 
-![Vocabulary practice](docs/screenshots/practice.png)
+![Phonics word practice](docs/screenshots/practice.png)
 
 Learning statistics show words studied and mastered, first-attempt accuracy, study time and your learning streak. Each plan has separate results for spelling, pronunciation, reading and listening.
 

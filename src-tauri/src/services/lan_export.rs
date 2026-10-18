@@ -106,6 +106,8 @@ pub async fn export(
 
     // 第一步：从选中的对象出发收齐要带的词汇本、短文、视频片段、计划（先收齐词汇本，短文的词汇才能指向包里的词）
     let mut book_ids: BTreeSet<Id> = BTreeSet::new();
+    // 计划用到的词（按词汇本）：内部词表只带这些
+    let mut plan_word_ids: std::collections::BTreeMap<Id, BTreeSet<Id>> = Default::default();
     let mut passage_ids: Vec<Id> = Vec::new();
     let mut plan_ids: Vec<Id> = Vec::new();
     let mut roots: Vec<(String, Id)> = Vec::new();
@@ -125,6 +127,7 @@ pub async fn export(
                 for w in Repo::plan_words(&pool, item.id).await? {
                     if let Some(book) = w.word_book_id {
                         book_ids.insert(book);
+                        plan_word_ids.entry(book).or_default().insert(w.word_id);
                     }
                 }
                 for t in Repo::plan_passages(&pool, item.id).await? {
@@ -156,7 +159,7 @@ pub async fn export(
 
     // 第二步：按依赖顺序写进包
     for id in book_ids {
-        add_book(&mut b, &pool, id).await?;
+        add_book(&mut b, &pool, id, plan_word_ids.get(&id)).await?;
     }
     for id in plain_passages {
         add_passage(&mut b, &pool, id).await?;
@@ -210,14 +213,25 @@ async fn tags_of(pool: &Arc<SqlitePool>, kind: MaterialKind, id: Id) -> AppResul
         .collect())
 }
 
-async fn add_book(b: &mut Builder, pool: &Arc<SqlitePool>, id: Id) -> AppResult<()> {
+async fn add_book(
+    b: &mut Builder,
+    pool: &Arc<SqlitePool>,
+    id: Id,
+    plan_words: Option<&BTreeSet<Id>>,
+) -> AppResult<()> {
     if b.books.contains_key(&id) {
         return Ok(());
     }
     let book = Repo::book(pool, id)
         .await?
         .ok_or_else(|| AppError::NotFound("词汇本不存在，可能已被删除".into()))?;
-    let rows = Repo::words_of_book(pool, id).await?;
+    let internal =
+        book.status == crate::repositories::material_word_repository::MATERIAL_BOOK_STATUS;
+    let mut rows = Repo::words_of_book(pool, id).await?;
+    // 内部词表里还有别的计划收进来的词：只带要发的计划用到的
+    if internal {
+        rows.retain(|w| plan_words.is_some_and(|ids| ids.contains(&w.id)));
+    }
     let ids: Vec<Id> = rows.iter().map(|w| w.id).collect();
     let mut examples = examples_by_word_ids(pool, &ids).await?;
     let mut words = Vec::with_capacity(rows.len());
@@ -255,6 +269,7 @@ async fn add_book(b: &mut Builder, pool: &Arc<SqlitePool>, id: Id) -> AppResult<
         icon_color: book.icon_color,
         tags,
         words,
+        internal,
     });
     Ok(())
 }
@@ -315,6 +330,8 @@ async fn add_passage(b: &mut Builder, pool: &Arc<SqlitePool>, id: Id) -> AppResu
                         .transpose()?
                         .unwrap_or_default(),
                     sentence_index: q.sentence_index,
+                    word: q.word,
+                    stem_zh: q.stem_zh,
                 })
             })
             .collect::<AppResult<Vec<_>>>()?;

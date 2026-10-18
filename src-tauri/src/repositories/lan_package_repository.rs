@@ -10,6 +10,8 @@ pub struct BookRow {
     pub description: String,
     pub icon: String,
     pub icon_color: String,
+    /// word_books.status：hidden 是学习计划的内部词表「素材里的词」（D69）
+    pub status: String,
 }
 
 pub struct WordRow {
@@ -57,6 +59,8 @@ pub struct QuestionRow {
     pub reference_answer: Option<String>,
     pub rubric: Option<String>,
     pub sentence_index: Option<i64>,
+    pub word: Option<String>,
+    pub stem_zh: Option<String>,
 }
 
 pub struct PlanRow {
@@ -87,7 +91,7 @@ impl LanPackageRepository {
     pub async fn book(pool: &SqlitePool, id: Id) -> AppResult<Option<BookRow>> {
         Ok(sqlx::query(
             // 已结束的计划可能用着已删除（软删除）的词汇本：照样能带上，对方收到的是正常的词汇本
-            "SELECT title, description, icon, icon_color FROM word_books WHERE id = ?",
+            "SELECT title, description, icon, icon_color, status FROM word_books WHERE id = ?",
         )
         .bind(id)
         .fetch_optional(pool)
@@ -97,6 +101,7 @@ impl LanPackageRepository {
             description: r.get("description"),
             icon: r.get("icon"),
             icon_color: r.get("icon_color"),
+            status: r.get("status"),
         }))
     }
 
@@ -173,7 +178,7 @@ impl LanPackageRepository {
 
     pub async fn questions_of_set(pool: &SqlitePool, set_id: Id) -> AppResult<Vec<QuestionRow>> {
         let rows = sqlx::query(
-            "SELECT kind, stem, options, answer, explanation, reference_answer, rubric, sentence_index
+            "SELECT kind, stem, options, answer, explanation, reference_answer, rubric, sentence_index, word, stem_zh
              FROM passage_questions WHERE set_id = ? ORDER BY sort_order, id",
         )
         .bind(set_id)
@@ -190,6 +195,8 @@ impl LanPackageRepository {
                 reference_answer: r.get("reference_answer"),
                 rubric: r.get("rubric"),
                 sentence_index: r.get("sentence_index"),
+                word: r.get("word"),
+                stem_zh: r.get("stem_zh"),
             })
             .collect())
     }
@@ -251,9 +258,12 @@ impl LanPackageRepository {
             .collect())
     }
 
+    /// 计划的短文任务（暂不带词汇本的词汇理解任务：词汇本的题组还不随素材包传送，D69；与 plan_passage_states 一一对应）
     pub async fn plan_passages(pool: &SqlitePool, plan_id: Id) -> AppResult<Vec<PlanPassageRow>> {
         let rows = sqlx::query(
-            "SELECT passage_id, set_id, mode FROM study_plan_passages WHERE plan_id = ? ORDER BY sort_order, id",
+            "SELECT passage_id, set_id, mode FROM study_plan_passages
+             WHERE plan_id = ? AND awaiting_set = 0 AND passage_id NOT IN (SELECT id FROM passages WHERE word_book_id IS NOT NULL)
+             ORDER BY sort_order, id",
         )
         .bind(plan_id)
         .fetch_all(pool)
@@ -650,7 +660,9 @@ impl LanPackageRepository {
     ) -> AppResult<Vec<PlanPassageStateRow>> {
         Ok(sqlx::query_as(
             "SELECT scheduled_date, completed_at, attempt_id, created_at
-             FROM study_plan_passages WHERE plan_id = ? ORDER BY sort_order, id",
+             FROM study_plan_passages
+             WHERE plan_id = ? AND awaiting_set = 0 AND passage_id NOT IN (SELECT id FROM passages WHERE word_book_id IS NOT NULL)
+             ORDER BY sort_order, id",
         )
         .bind(plan_id)
         .fetch_all(pool)

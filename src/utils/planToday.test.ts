@@ -46,8 +46,8 @@ test('继续学习：先练今天的单词，练完再去到期的短文（最�
 });
 
 test('日程栏的今天一行', () => {
-  assert.deepEqual(todayLine(schedule('in-progress'), [passage(1, 'due')], label), { text: '今天：新词 9 · 复习 12 · 短文《P1》', warning: false });
-  assert.deepEqual(todayLine(schedule('completed'), [passage(1, 'due'), passage(2, 'overdue')], label), { text: '今天：短文 2 篇', warning: true });
+  assert.deepEqual(todayLine(schedule('in-progress'), [passage(1, 'due')], label), { text: '今天：新词 9 · 复习 12 · 朗读《P1》', warning: false });
+  assert.deepEqual(todayLine(schedule('completed'), [passage(1, 'due'), passage(2, 'overdue')], label), { text: '今天：练习 2 项', warning: true });
   assert.deepEqual(todayLine(schedule('overdue', { schedule_date: '2026-10-05', overdue_count: 2, review_words_count: 0 }), [], label), {
     text: '今天：10-05的单词还没练（共 2 天待补） · 新词 9',
     warning: true,

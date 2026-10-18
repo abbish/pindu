@@ -299,6 +299,10 @@ impl WordCardService {
                     ..Default::default()
                 })
                 .await?;
+            // 内部词表里已经有这个词的：没有新资料可同步（save_basic 只有释义），释义空的补上
+            if let Some(m) = meanings.get(&w.to_lowercase()) {
+                crate::services::plan_materials::fill_meaning_from_card(&self.pool, w, m).await?;
+            }
         }
         Ok(words.len())
     }
@@ -383,7 +387,10 @@ impl WordCardService {
     pub async fn save(&self, analyzed: &[PhonicsWord]) -> AppResult<usize> {
         let repository = WordCardRepository::new(self.pool.clone());
         for p in analyzed {
-            repository.upsert(&card_from_phonics(p)).await?;
+            let card = card_from_phonics(p);
+            repository.upsert(&card).await?;
+            // 学习计划收进内部词表的同一个词跟着更新（D69）
+            crate::services::plan_materials::sync_from_card(&self.pool, &card).await?;
         }
         Ok(analyzed.len())
     }
@@ -402,9 +409,20 @@ pub async fn learning_word(
             .await?
             .remove(&text.to_lowercase())
             .ok_or_else(|| AppError::NotFound("这个词还没有单词卡".to_string()))?;
-        let now = crate::time::now_utc();
-        let opt = |s: &str| Some(s.to_string()).filter(|s| !s.is_empty());
-        return Ok(crate::types::wordbook::Word {
+        return Ok(word_from_card(&card, None));
+    }
+    crate::repositories::word_repository::WordRepository::new(pool.clone(), logger.clone())
+        .find_by_id(word_id)
+        .await?
+        .ok_or_else(|| AppError::NotFound("单词不存在，可能已被删除".to_string()))
+}
+
+/// 单词卡 → 单词资料（讲解 / 答疑用，或收进计划的素材词表，D69）
+pub fn word_from_card(card: &WordCard, word_book_id: Option<Id>) -> crate::types::wordbook::Word {
+    let now = crate::time::now_utc();
+    let opt = |s: &str| Some(s.to_string()).filter(|s| !s.is_empty());
+    {
+        crate::types::wordbook::Word {
             id: 0,
             word: card.word.clone(),
             meaning: card.meaning.clone(),
@@ -416,7 +434,7 @@ pub async fn learning_word(
             audio_path: None,
             part_of_speech: opt(&card.pos_abbreviation),
             category_id: None,
-            word_book_id: None,
+            word_book_id,
             pos_abbreviation: opt(&card.pos_abbreviation),
             pos_english: None,
             pos_chinese: opt(&card.pos_chinese),
@@ -425,15 +443,11 @@ pub async fn learning_word(
             kind: crate::types::wordbook::vocab_kind(&card.word).to_string(),
             phrase_type: opt(&card.phrase_type),
             separable: card.separable,
-            examples: card.examples,
+            examples: card.examples.clone(),
             created_at: now.clone(),
             updated_at: now,
-        });
+        }
     }
-    crate::repositories::word_repository::WordRepository::new(pool.clone(), logger.clone())
-        .find_by_id(word_id)
-        .await?
-        .ok_or_else(|| AppError::NotFound("单词不存在，可能已被删除".to_string()))
 }
 
 #[cfg(test)]

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { BookOpen, BookOpenCheck, FileQuestion, Headphones, ListChecks, Loader2, MoreHorizontal, Pencil, Play, Sparkles, Trash2, WandSparkles, X } from 'lucide-react';
+import { BookOpen, BookOpenCheck, ListChecks, Loader2, MoreHorizontal, Pencil, Play, Sparkles, Trash2, WandSparkles, X } from 'lucide-react';
+import { goTodayStep, todayNextStep } from '@/hooks/usePlanPractice';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -14,14 +15,13 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { EmptyState } from '@/components/EmptyState/EmptyState';
 import { LinkedPlanList, useLinkedPlans } from '@/components/LinkedPlans';
 import { PageError } from '@/components/PageError';
-import { InlineError } from '@/components/InlineError';
 import { QuestionSetDialog } from '@/components/QuestionSetDialog';
+import { QuestionSetList } from '@/components/QuestionSets';
 import { TargetWordsPanel } from './passage-detail/TargetWordsPanel';
 import { ReadAloudPanel } from './passage-detail/ReadAloudPanel';
 import { ClipStudyPanel } from './passage-detail/ClipStudyPanel';
@@ -29,11 +29,7 @@ import { videoService } from '@/services/videoService';
 import { MaterialEditDialog } from '@/components/MaterialEditDialog';
 import { TagChips } from '@/components/MaterialToolbar/MaterialToolbar';
 import { useJobs, useOnJobFinished } from '@/hooks/useJobs';
-import { STOPPING_STAGE, jobPercent } from '@/components/Jobs';
-import { isJobActive, type Job } from '@/types/job';
-import { useElapsed } from '@/hooks/useElapsed';
-import { jobService } from '@/services/jobService';
-import { Progress } from '@/components/ui/progress';
+import { isJobActive } from '@/types/job';
 import { jobErrorText } from '@/components/Jobs';
 import type { PassageVideo } from '@/types/video';
 import { NewWordsCard } from './passage-detail/NewWordsCard';
@@ -43,9 +39,9 @@ import { useToast } from '@/components/Toast/ToastContainer';
 import { cn } from '@/lib/utils';
 import { passageService } from '@/services/passageService';
 import { studyService } from '@/services/studyService';
-import { formatDate, formatDuration, formatRelative } from '@/utils/datetime';
-import { LEVEL_LABEL, specSummary } from '@/utils/passage';
-import type { Passage, PassageMode, PlanPassage, QuestionSetSummary, QuestionSetSpec } from '@/types/passage';
+import { formatDate } from '@/utils/datetime';
+import { LEVEL_LABEL, MODE_TAB, MODE_TAB_TITLE, modeOfTab } from '@/utils/passage';
+import type { Passage, PassageMode, PlanPassage } from '@/types/passage';
 import type { NavigateFn, PassageDetailTab, PassagePracticeReturn, PlanContext } from '../navigation';
 import { PASSAGE_STATUS, taskLabel } from '@/components/PlanPassagePicker';
 import { SEND_LABEL, SendIcon, sendToDevice } from '@/components/SendToDevice';
@@ -79,78 +75,6 @@ const TargetChip: React.FC<{ word: string; meaning?: string | null; className?: 
   </span>
 );
 
-/** 题组卡片的外框与左侧图标（已生成的题组与生成中的共用，生成中的图标转圈） */
-const SetCard: React.FC<{ mode: PassageMode; busy?: boolean; children: React.ReactNode }> = ({ mode, busy, children }) => (
-  <Card className="flex-row items-center gap-4 px-5 py-4">
-    <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
-      {busy ? <Loader2 className="size-5 animate-spin text-primary" /> : mode === 'listening' ? <Headphones className="size-5" /> : <FileQuestion className="size-5" />}
-    </div>
-    {children}
-  </Card>
-);
-
-/** 题组：名称、题型与难度；开始练习；⋯ 改名 / 删除。素材里的题组是题库，不显示练没练（练习跟踪在学习计划里） */
-const QuestionSetRow: React.FC<{ set: QuestionSetSummary; onStart: () => void; onRename: () => void; onDelete: () => void }> = ({ set, onStart, onRename, onDelete }) => (
-  <SetCard mode={set.mode}>
-    <div className="min-w-0 flex-1">
-      <div className="flex items-center gap-2">
-        <span className="font-semibold">{set.name}</span>
-        <span className="text-xs text-muted-foreground">{formatRelative(set.createdAt)}</span>
-      </div>
-      <div className="mt-0.5 truncate text-sm text-muted-foreground">{specSummary(set.spec)}</div>
-    </div>
-    <Button variant="outline" onClick={onStart}>
-      {set.mode === 'listening' ? <Headphones /> : <BookOpen />}
-      开始练习
-    </Button>
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon" aria-label="更多操作">
-          <MoreHorizontal />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        <DropdownMenuItem onSelect={onRename}>
-          <Pencil />
-          改名…
-        </DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem variant="destructive" onSelect={onDelete}>
-          <Trash2 />
-          删除题组…
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  </SetCard>
-);
-
-/** 生成中的题组：和题组同样的卡片（名称、题型与难度在提交时就定了），右侧换成进度与停止 */
-const PendingSetRow: React.FC<{ job: Job; mode: PassageMode }> = ({ job, mode }) => {
-  const detail = job.detail as { name?: string | null; spec?: QuestionSetSpec } | null;
-  const [stopping, setStopping] = useState(false);
-  const elapsed = useElapsed(job.startedAt, true);
-  const status = stopping || job.stage === STOPPING_STAGE ? STOPPING_STAGE : job.status === 'queued' ? '排队中' : `正在出题${elapsed !== null ? ` · 已用 ${formatDuration(elapsed * 1000)}` : ''}`;
-  const stop = async () => {
-    setStopping(true);
-    if (!(await jobService.cancel(job.id)).success) setStopping(false);
-  };
-  return (
-    <SetCard mode={mode} busy>
-      <div className="min-w-0 flex-1" role="status">
-        <div className="flex items-center gap-2">
-          <span className="font-semibold">{detail?.name || '新题组'}</span>
-          <span className="text-xs text-muted-foreground">{status}</span>
-        </div>
-        {detail?.spec && <div className="mt-0.5 truncate text-sm text-muted-foreground">{specSummary(detail.spec)}</div>}
-        <Progress value={jobPercent(job)} className="mt-2 h-1.5 w-full max-w-sm [&>[data-slot=progress-indicator]]:bg-brand" aria-label="生成进度" />
-      </div>
-      <Button variant="outline" onClick={stop} disabled={stopping}>
-        停止
-      </Button>
-    </SetCard>
-  );
-};
-
 /**
  * 短文详情：「原文」页签自由阅读（显示翻译、标出目标词、全文 / 逐句朗读）+ 侧栏（目标词、来源、场景）；
  * 「阅读理解」页签管理题组（生成、删除、阅读 / 听力练习）。
@@ -159,7 +83,7 @@ export const PassageDetailPage: React.FC<PassageDetailPageProps> = ({ passageId,
   const toast = useToast();
   const [passage, setPassage] = useState<Passage | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [tab, setTab] = useState<string>(fromPlan && (initialTab === 'sets' || initialTab === 'listening') ? 'text' : (initialTab ?? 'text'));
+  const [tab, setTab] = useState<string>(fromPlan && initialTab && modeOfTab(initialTab) ? 'text' : (initialTab ?? 'text'));
   const [focusWord, setFocusWord] = useState<string | null>(null);
   /** 正在给这篇出题的后台任务（全局任务列表里取：可以同时生成几套，离开再回来也接得上；这个页面开着时由页面提示结果） */
   const jobs = useJobs();
@@ -198,14 +122,12 @@ export const PassageDetailPage: React.FC<PassageDetailPageProps> = ({ passageId,
   const [repicking, setRepicking] = useState(false);
   /** 待确认移除的词 */
   const [removing, setRemoving] = useState<string | null>(null);
-  const [setToDelete, setSetToDelete] = useState<QuestionSetSummary | null>(null);
-  /** 改名中的题组与输入框里的名称；renameError：保存失败的原因（留在弹窗里） */
-  const [renamingSet, setRenamingSet] = useState<{ set: QuestionSetSummary; name: string } | null>(null);
-  const [renameError, setRenameError] = useState<string | null>(null);
   usePageTitle(passage?.title);
 
-  // 从计划打开：这篇短文在计划里的任务（状态以后端为准）
+  // 从计划打开：这篇短文在计划里的任务（状态以后端为准）。一篇可以有几项练习（D68）：显示该做的那一项
+  // ——到期没完成的第一项，没有就是下一项没完成的，都完成了是最后一项
   const [planTask, setPlanTask] = useState<PlanPassage | null>(null);
+  const [planTaskOrder, setPlanTaskOrder] = useState<{ index: number; total: number } | null>(null);
   const [planActive, setPlanActive] = useState(false);
   const [markingRead, setMarkingRead] = useState(false);
   const fromPlanId = fromPlan?.planId;
@@ -214,7 +136,12 @@ export const PassageDetailPage: React.FC<PassageDetailPageProps> = ({ passageId,
     let stale = false;
     Promise.all([passageService.getPlanPassages(fromPlanId), studyService.getStudyPlan(fromPlanId)]).then(([items, plan]) => {
       if (stale) return;
-      if (items.success) setPlanTask(items.data.find((p) => p.passageId === passageId) ?? null);
+      if (items.success) {
+        const mine = items.data.filter((p) => p.passageId === passageId);
+        const task = mine.find((p) => p.status === 'overdue' || p.status === 'due') ?? mine.find((p) => p.status !== 'completed') ?? mine[mine.length - 1] ?? null;
+        setPlanTask(task);
+        setPlanTaskOrder(task && mine.length > 1 ? { index: mine.indexOf(task) + 1, total: mine.length } : null);
+      }
       // 计划暂停 / 结束后不能在计划里练习：任务条只显示状态，不给操作
       if (plan.success) setPlanActive(plan.data.unified_status === 'Pending' || plan.data.unified_status === 'Active');
     });
@@ -239,7 +166,11 @@ export const PassageDetailPage: React.FC<PassageDetailPageProps> = ({ passageId,
       return;
     }
     toast.showSuccess(`已完成「${planTask?.title ?? passage?.title ?? '短文'}」`);
-    backToPlan();
+    // 一天的练习连着做（D74）：今天还有就直接进入下一项
+    const next = await todayNextStep(fromPlan.planId);
+    if (next.step) goTodayStep(next.step, fromPlan.planId, onNavigate, returnTo ?? 'plan-detail');
+    // 今天的最后一项：看今天的学习总结（D80）
+    else onNavigate?.('today-summary', { planId: fromPlan.planId, returnTo, planName: fromPlan.planName });
   };
 
   const load = useCallback(async () => {
@@ -284,27 +215,6 @@ export const PassageDetailPage: React.FC<PassageDetailPageProps> = ({ passageId,
       else onNavigate?.('passages');
     } else {
       toast.showError(isClip ? '无法删除场景片段' : '无法删除短文', result.error);
-    }
-  };
-
-  const renameSet = async () => {
-    if (!renamingSet) return;
-    if (renamingSet.name.trim() === renamingSet.set.name) return setRenamingSet(null);
-    const result = await passageService.renameQuestionSet(renamingSet.set.id, renamingSet.name);
-    if (!result.success) return setRenameError(result.error);
-    setRenamingSet(null);
-    load();
-  };
-
-  const removeSet = async () => {
-    if (!setToDelete) return;
-    const result = await passageService.deleteQuestionSet(setToDelete.id);
-    setSetToDelete(null);
-    if (result.success) {
-      toast.showSuccess('已删除题组');
-      load();
-    } else {
-      toast.showError('无法删除题组', result.error);
     }
   };
 
@@ -395,7 +305,7 @@ export const PassageDetailPage: React.FC<PassageDetailPageProps> = ({ passageId,
         </div>
         {!studying && (
         <div className="flex shrink-0 gap-2">
-          <Button onClick={() => openGenerate(tab === 'listening' ? 'listening' : 'reading')}>
+          <Button onClick={() => openGenerate(modeOfTab(tab) ?? 'reading')}>
             <Sparkles />
             生成题组
           </Button>
@@ -437,7 +347,8 @@ export const PassageDetailPage: React.FC<PassageDetailPageProps> = ({ passageId,
             <span className="font-medium">{fromPlan.planName}</span>
             <span className="text-muted-foreground">
               {' '}
-              · {formatDate(planTask.scheduledDate)} · {taskLabel(planTask.setName, planTask.setId, planTask.mode, planTask.isVideo)}
+              · {formatDate(planTask.scheduledDate)} · {taskLabel(planTask.setName, planTask.setId, planTask.mode, planTask.isVideo, planTask.awaitingSet)}
+              {planTaskOrder && ` · 第 ${planTaskOrder.index} / ${planTaskOrder.total} 项`}
             </span>
           </div>
           <Badge variant="outline" className={cn('border-transparent font-normal', PASSAGE_STATUS[planTask.status].className)}>
@@ -456,7 +367,7 @@ export const PassageDetailPage: React.FC<PassageDetailPageProps> = ({ passageId,
               {planTask.status === 'completed' ? '再练一次' : '开始练习'}
             </Button>
           )}
-          {planActive && planTask.setId === null && (planTask.status === 'due' || planTask.status === 'overdue') && (
+          {planActive && planTask.setId === null && !planTask.awaitingSet && (planTask.status === 'due' || planTask.status === 'overdue') && (
             <Button size="sm" onClick={markRead} disabled={markingRead}>
               {markingRead ? <Loader2 className="animate-spin" /> : <BookOpenCheck />}
               {planTask.isVideo ? '标记为已看' : '标记为已读'}
@@ -486,6 +397,9 @@ export const PassageDetailPage: React.FC<PassageDetailPageProps> = ({ passageId,
           </TabsTrigger>
           <TabsTrigger value="listening" className="gap-1.5 px-3">
             听力练习<span className="text-xs text-muted-foreground tabular-nums">{setsOf('listening').length}</span>
+          </TabsTrigger>
+          <TabsTrigger value="vocab" className="gap-1.5 px-3">
+            词汇理解<span className="text-xs text-muted-foreground tabular-nums">{setsOf('vocab').length}</span>
           </TabsTrigger>
           <TabsTrigger value="plans" className="gap-1.5 px-3">
             关联计划{linkedPlans && <span className="text-xs text-muted-foreground tabular-nums">{linkedPlans.length}</span>}
@@ -555,29 +469,18 @@ export const PassageDetailPage: React.FC<PassageDetailPageProps> = ({ passageId,
           )}
         </TabsContent>
 
-        {!studying && (['reading', 'listening'] as const).map((mode) => (
-          <TabsContent key={mode} value={mode === 'reading' ? 'sets' : 'listening'}>
-            {generatingSets(mode).length > 0 && (
-              <div className="mb-3 flex flex-col gap-3">
-                {generatingSets(mode).map((job) => (
-                  <PendingSetRow key={job.id} job={job} mode={mode} />
-                ))}
-              </div>
-            )}
-            {setsOf(mode).length === 0 && generatingSets(mode).length === 0 ? (
-              <EmptyState icon={mode === 'listening' ? <Headphones /> : <FileQuestion />} title={mode === 'listening' ? '还没有听力题组' : '还没有阅读理解题组'}>
-                <Button onClick={() => openGenerate(mode)}>
-                  <Sparkles />
-                  生成题组
-                </Button>
-              </EmptyState>
-            ) : (
-              <div className="flex flex-col gap-3">
-                {setsOf(mode).map((s) => (
-                  <QuestionSetRow key={s.id} set={s} onStart={() => startPractice(s.id, mode)} onRename={() => (setRenameError(null), setRenamingSet({ set: s, name: s.name }))} onDelete={() => setSetToDelete(s)} />
-                ))}
-              </div>
-            )}
+        {!studying && (['reading', 'listening', 'vocab'] as const).map((mode) => (
+          <TabsContent key={mode} value={MODE_TAB[mode]}>
+            <QuestionSetList
+              mode={mode}
+              sets={setsOf(mode)}
+              pending={generatingSets(mode)}
+              emptyTitle={`还没有${MODE_TAB_TITLE[mode]}题组`}
+              emptyDescription={mode === 'vocab' ? (passage.targetWords.length === 0 ? '先在「词汇」里加上要练的词' : '全英文练习这些词在语境里的意思，交卷后再看中文') : undefined}
+              onGenerate={() => openGenerate(mode)}
+              onStart={(setId) => startPractice(setId, mode)}
+              onChanged={() => void load()}
+            />
           </TabsContent>
         ))}
 
@@ -600,10 +503,15 @@ export const PassageDetailPage: React.FC<PassageDetailPageProps> = ({ passageId,
         passageId={passage.id}
         level={passage.level}
         mode={generateMode}
-        existingSets={{ reading: setsOf('reading').length + generatingSets('reading').length, listening: setsOf('listening').length + generatingSets('listening').length }}
+        existingSets={{
+          reading: setsOf('reading').length + generatingSets('reading').length,
+          listening: setsOf('listening').length + generatingSets('listening').length,
+          vocab: setsOf('vocab').length + generatingSets('vocab').length,
+        }}
+        vocabReady={passage.targetWords.length > 0}
         onStarted={(_jobId, mode) => {
           // 到生成的那一类题组的页签看进度
-          setTab(mode === 'listening' ? 'listening' : 'sets');
+          setTab(MODE_TAB[mode]);
         }}
       />
 
@@ -657,46 +565,6 @@ export const PassageDetailPage: React.FC<PassageDetailPageProps> = ({ passageId,
         </AlertDialogContent>
       </AlertDialog>
 
-      <AlertDialog open={renamingSet !== null} onOpenChange={(o) => !o && setRenamingSet(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>改名</AlertDialogTitle>
-          </AlertDialogHeader>
-          <Input
-            value={renamingSet?.name ?? ''}
-            maxLength={30}
-            onChange={(e) => {
-              setRenameError(null);
-              setRenamingSet((r) => (r ? { ...r, name: e.target.value } : r));
-            }}
-            onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && void renameSet()}
-            aria-label="题组名称"
-            autoFocus
-          />
-          {renameError && <InlineError title="无法改名">{renameError}</InlineError>}
-          <AlertDialogFooter>
-            <AlertDialogCancel>取消</AlertDialogCancel>
-            <Button onClick={() => void renameSet()} disabled={!renamingSet?.name.trim()}>
-              保存
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      <AlertDialog open={setToDelete !== null} onOpenChange={(open) => !open && setSetToDelete(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>删除题组「{setToDelete?.name}」？</AlertDialogTitle>
-            <AlertDialogDescription>将同时删除该题组的练习记录，短文不受影响。</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>取消</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" onClick={removeSet}>
-              删除题组
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </div>
   );
 };

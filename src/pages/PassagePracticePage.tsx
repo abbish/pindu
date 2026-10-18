@@ -1,23 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  AlertTriangle,
-  BookOpen,
-  Check,
-  CircleAlert,
-  ChevronLeft,
-  ChevronRight,
-  Clock,
-  Headphones,
-  Languages,
-  Loader2,
-  Pause,
-  Play,
-  RotateCcw,
-  RotateCw,
-  Snail,
-  Sparkles,
-  X,
-} from 'lucide-react';
+import { AlertTriangle, BookA, BookOpen, Check, ChevronLeft, ChevronRight, CircleAlert, Clock, GraduationCap, Headphones, Languages, Loader2, Pause, Play, RotateCcw, RotateCw, Snail, Sparkles, X } from 'lucide-react';
 import { SpeakButton } from '@/components/SpeakButton';
 import type { SpeakStatus } from '@/hooks/useAudioPlayer';
 import {
@@ -34,14 +16,21 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
-import { Progress } from '@/components/ui/progress';
-import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Switch } from '@/components/ui/switch';
 import { MicButton } from '@/components/MicButton';
 import { Textarea } from '@/components/ui/textarea';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { InlineError } from '@/components/InlineError';
 import { PageError } from '@/components/PageError';
+import { VocabPractice } from './passage-practice/VocabPractice';
+import { OptionList } from './passage-practice/OptionList';
+import { AiTeacherPanel } from '@/components/AiTeacher';
+import { TodayNext, useTodayNextStep } from '@/components/TodayNext';
+import { goTodayStep, todayNextStep } from '@/hooks/usePlanPractice';
+import { PracticeResultCard, resultTitle } from '@/components/PracticeResultCard';
+import { attemptPercent, gradeOf } from '@/utils/practiceGrade';
+import { TodayStepper } from '@/components/TodayStepper';
+import { attemptChatId } from '@/services/wordExplanationService';
 import { PassageReader } from '@/components/PassageReader';
 import { useSentencePlayer } from '@/hooks/useSentencePlayer';
 import { useClipTiming } from '@/hooks/useClipTimes';
@@ -51,7 +40,7 @@ import { videoService } from '@/services/videoService';
 import { cn } from '@/lib/utils';
 import { passageService } from '@/services/passageService';
 import { formatDuration } from '@/utils/datetime';
-import { MODE_LABEL, scoreSummary, splitWithBlanks } from '@/utils/passage';
+import { MODE_LABEL, MODE_TAB, MODE_TAB_TITLE, formsOf, splitWithBlanks } from '@/utils/passage';
 import type { ClozeResult, Passage, PassageAttempt, PassageMode, PassageQuestion, PassageSentence, QuestionResult, QuestionSet } from '@/types/passage';
 import type { NavigateFn, PassagePracticeReturn } from '../navigation';
 
@@ -66,6 +55,8 @@ export interface PassagePracticePageProps {
 }
 
 const OPEN_MAX = 500;
+/** 开放题满分（与后端 passage_rules::OPEN_MAX_SCORE 一致） */
+const OPEN_MAX_SCORE = 4;
 
 /** 题目 / 空位的 DOM id（提交时定位第一个没作答的） */
 const questionDomId = (id: number) => `passage-question-${id}`;
@@ -326,7 +317,7 @@ const QuestionItem: React.FC<{
         错误
       </Badge>
     ) : result?.score != null ? (
-      <Badge variant="secondary">{result.score} / 4 分</Badge>
+      <Badge variant="secondary">{result.score} / {OPEN_MAX_SCORE} 分</Badge>
     ) : null;
   const kindLabel = question.kind === 'true_false' ? '判断题' : question.kind === 'open' ? '开放题' : '选择题';
 
@@ -341,29 +332,7 @@ const QuestionItem: React.FC<{
         {badge}
       </div>
 
-      {question.kind === 'choice' && (
-        <RadioGroup value={value} onValueChange={onChange} disabled={done} className="gap-1.5 pl-8">
-          {question.options.map((option, i) => {
-            const isAnswer = done && question.answer === String(i);
-            const isWrongPick = done && value === String(i) && !isAnswer;
-            return (
-              <Label
-                key={i}
-                className={cn(
-                  'flex items-center gap-2.5 rounded-md border px-3 py-2 font-normal transition-colors hover:bg-muted/60',
-                  value === String(i) && !done && 'border-primary bg-accent/50',
-                  isAnswer && 'border-success/40 bg-success-soft',
-                  isWrongPick && 'border-destructive/40 bg-destructive/10',
-                )}
-              >
-                <RadioGroupItem value={String(i)} />
-                <span className="text-muted-foreground">{String.fromCharCode(65 + i)}.</span>
-                {option}
-              </Label>
-            );
-          })}
-        </RadioGroup>
-      )}
+      {question.kind === 'choice' && <OptionList options={question.options} value={value} answer={question.answer} locked={done} onChoose={onChange} className="pl-8" />}
 
       {question.kind === 'true_false' && (
         <ToggleGroup type="single" value={value} onValueChange={(v) => v && onChange(v)} disabled={done} className="ml-8 w-fit rounded-lg bg-muted p-0.5" aria-label="判断">
@@ -451,7 +420,13 @@ export const PassagePracticePage: React.FC<PassagePracticePageProps> = ({ setId,
   /** 选词填空当前选中的空（null = 第一个没填的空） */
   const [activeBlank, setActiveBlank] = useState<number | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  /** 这套题是今天计划里还没做的一项（D80）：交卷后接着做下一项；再练一次、自由练习交卷后原地看结果 */
+  const [inTodayFlow, setInTodayFlow] = useState(false);
   const [regrading, setRegrading] = useState(false);
+  /** AI 老师点评这次练习的面板 */
+  const [teacherOpen, setTeacherOpen] = useState(false);
+  /** 交卷后只看做错的题 */
+  const [wrongOnly, setWrongOnly] = useState(false);
   const [submitError, setSubmitError] = useState<{
     title: string;
     message: string;
@@ -464,13 +439,29 @@ export const PassagePracticePage: React.FC<PassagePracticePageProps> = ({ setId,
   const [now, setNow] = useState(Date.now());
 
   const finished = attempt?.status === 'completed';
+  // 计划里的练习：做完后再查今天的下一项（做完之前查到的会是这一项自己）
+  const next = useTodayNextStep(finished && planId ? planId : undefined);
+  // 交卷后回到顶部：先看到结果和「开始下一项」，题目解析在下面按需看
+  const mainRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (finished) mainRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [finished]);
 
   const load = useCallback(async () => {
     if (!setId) return setLoadError('缺少题组');
     setLoadError(null);
     const s = await passageService.getQuestionSet(setId);
     if (!s.success) return setLoadError(s.error);
-    const [p, a] = await Promise.all([passageService.getPassage(s.data.passageId), passageService.startAttempt(setId, mode, planId)]);
+    const [p, a, todayTasks] = await Promise.all([
+      passageService.getPassage(s.data.passageId),
+      passageService.startAttempt(setId, mode, planId),
+      planId ? passageService.getTodayPassageTasks() : Promise.resolve(null),
+    ]);
+    setInTodayFlow(
+      !!planId &&
+        !!todayTasks?.success &&
+        todayTasks.data.some((t) => t.planId === planId && t.setId === setId && t.mode === mode && t.status !== 'completed')
+    );
     if (!p.success) return setLoadError(p.error);
     if (!a.success) return setLoadError(a.error);
     setSet(s.data);
@@ -504,19 +495,24 @@ export const PassagePracticePage: React.FC<PassagePracticePageProps> = ({ setId,
   const clipSource = useMemo(() => (clip && voice === 'original' ? { url: clip.clipUrl, sentences: clipTimes, ready: clipReady } : null), [clip, voice, clipTimes, clipReady]);
   const listenPlayer: ListeningPlayerHandle = useSentencePlayer(mode === 'listening' ? texts : NO_TEXTS, { speed: slow ? 'slow' : 'normal', clip: clipSource });
   const clozeQuestions = useMemo(() => set?.questions.filter((q) => q.kind === 'cloze') ?? [], [set]);
+  /** 词汇理解：词组在句子里的写法（拆开用的按它标出） */
+  const vocabForms = useMemo(() => formsOf(passage?.targetWords ?? []), [passage]);
   const otherQuestions = useMemo(() => set?.questions.filter((q) => q.kind !== 'cloze') ?? [], [set]);
 
   const back = () => {
     if (returnTo === 'plan-detail' && planId) return onNavigate?.('plan-detail', { planId, tab: 'passages' });
     if (returnTo === 'home') return onNavigate?.('home');
     if (returnTo === 'calendar') return onNavigate?.('calendar');
-    return passage ? onNavigate?.('passage-detail', { passageId: passage.id, clip: passage.origin === 'video' || undefined, tab: mode === 'listening' ? 'listening' : 'sets' }) : onNavigate?.('passages');
+    // 词汇本的题（练习载体，D69）回到词汇本的「词汇理解」
+    if (passage?.wordBookId) return onNavigate?.('wordbook-detail', { id: passage.wordBookId, tab: 'vocab' });
+    return passage ? onNavigate?.('passage-detail', { passageId: passage.id, clip: passage.origin === 'video' || undefined, tab: MODE_TAB[mode] }) : onNavigate?.('passages');
   };
   /** back() 去向的按钮文案 */
   const backLabel =
     returnTo === 'plan-detail' && planId ? '返回计划'
     : returnTo === 'home' ? '返回首页'
     : returnTo === 'calendar' ? '返回日历'
+    : passage?.wordBookId ? '返回词汇本'
     : passage ? '返回短文' : '返回短文库';
   const dirty = !finished && Object.values(answers).some((v) => v.trim());
   const requestExit = () => (dirty ? setConfirmExit(true) : back());
@@ -525,11 +521,12 @@ export const PassagePracticePage: React.FC<PassagePracticePageProps> = ({ setId,
   const submit = async () => {
     if (!set || !attempt) return;
     // 必须全部作答：标出没作答的题，定位并聚焦第一道
-    const firstMissing = [...clozeQuestions, ...otherQuestions].find((q) => !(answers[q.id] ?? '').trim());
-    if (firstMissing) {
+    const missing = [...clozeQuestions, ...otherQuestions].filter((q) => !(answers[q.id] ?? '').trim());
+    if (missing.length > 0) {
       setShowMissing(true);
       setSubmitError(null);
-      const el = document.getElementById(questionDomId(firstMissing.id));
+      // 配对题一组只有第一个词带 id：取第一个找得到位置的
+      const el = missing.map((q) => document.getElementById(questionDomId(q.id))).find(Boolean) ?? null;
       el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
       const focusable = el?.matches('button') ? el : el?.querySelector<HTMLElement>('textarea, button:not([disabled])');
       focusable?.focus({ preventScroll: true });
@@ -545,9 +542,20 @@ export const PassagePracticePage: React.FC<PassagePracticePageProps> = ({ setId,
         value: answers[q.id] ?? '',
       })),
     });
+    if (!result.success) {
+      setSubmitting(false);
+      setSubmitError({ title: '无法提交答案', message: result.error });
+      return;
+    }
+    // 今天计划里的一项（D80）：交卷后直接进入今天的下一项，最后一项做完看今天的学习总结（逐题对错在总结里看）；
+    // 开放题没评上分时留在本页，可以「重新评分」
+    if (planId && inTodayFlow && !result.data.gradingError) {
+      const next = await todayNextStep(planId);
+      if (next.step) return goTodayStep(next.step, planId, onNavigate, returnTo ?? 'plan-detail');
+      return onNavigate?.('today-summary', { planId, returnTo });
+    }
     setSubmitting(false);
-    if (result.success) setAttempt(result.data);
-    else setSubmitError({ title: '无法提交答案', message: result.error });
+    setAttempt(result.data);
   };
 
   const regrade = async () => {
@@ -569,28 +577,24 @@ export const PassagePracticePage: React.FC<PassagePracticePageProps> = ({ setId,
         <Button variant="ghost" size="icon" aria-label="退出练习" title="退出练习" onClick={requestExit}>
           <X />
         </Button>
-        <span className="text-sm font-medium">{MODE_LABEL[mode]}练习</span>
-        {passage && set && (
-          <span className="truncate text-sm text-muted-foreground">
-            {passage.title} · {set.name}
-          </span>
-        )}
+        {/* 今天的几项练习（D74）：计划里做的显示步骤条，这一项写已答几题；自由练习显示这篇的名字 */}
+        <div className="flex min-w-0 flex-1 justify-center">
+          <TodayStepper
+            planId={planId}
+            current={{ kind: 'passage', passageId: passage?.id ?? 0, setId: setId ?? null, mode }}
+            currentDone={finished}
+            detail={set && !finished ? <span title="已作答 / 全部题目">{answered} / {total}</span> : undefined}
+            fallback={passage ? `${MODE_TAB_TITLE[mode]} · ${passage.title}` : MODE_TAB_TITLE[mode]}
+          />
+        </div>
         {set && !finished && (
-          <div className="mx-auto flex max-w-xs flex-1 items-center gap-3" title="已作答 / 全部题目">
-            <Progress value={total ? (answered / total) * 100 : 0} className="h-2 flex-1 [&>[data-slot=progress-indicator]]:bg-brand" />
-            <span className="text-sm tabular-nums">
-              {answered} / {total}
-            </span>
-          </div>
-        )}
-        {set && !finished && (
-          <span className="ml-auto inline-flex items-center gap-1.5 text-sm text-muted-foreground tabular-nums" title="用时">
+          <span className="inline-flex items-center gap-1.5 text-sm text-muted-foreground tabular-nums" title="用时">
             <Clock className="size-4" />
             {formatDuration(now - startedAt.current, 'clock')}
           </span>
         )}
       </header>
-      <main className="min-h-0 flex-1 overflow-y-auto">{content}</main>
+      <main ref={mainRef} className="min-h-0 flex-1 overflow-y-auto">{content}</main>
     </div>
   );
 
@@ -618,6 +622,13 @@ export const PassagePracticePage: React.FC<PassagePracticePageProps> = ({ setId,
   const clozeResultOf = (id: number) => attempt.clozeResults.find((r) => r.questionId === id);
   const resultOf = (id: number) => attempt.questionResults.find((r) => r.questionId === id);
   const valueOf = (q: PassageQuestion) => (finished ? ((q.kind === 'cloze' ? clozeResultOf(q.id)?.given : resultOf(q.id)?.given) ?? '') : (answers[q.id] ?? ''));
+  /** 交卷后算「错题」：客观题答错、开放题没拿满分（选词填空在原文里看） */
+  const isWrong = (q: PassageQuestion) => {
+    const r = resultOf(q.id);
+    return r?.correct === false || (q.kind === 'open' && r?.score != null && r.score < OPEN_MAX_SCORE);
+  };
+  const wrongCount = finished ? otherQuestions.filter(isWrong).length : 0;
+  const shownQuestions = finished && wrongOnly ? otherQuestions.filter(isWrong) : otherQuestions;
   const usedWords = new Set(clozeQuestions.map((q) => (answers[q.id] ?? '').toLowerCase()).filter(Boolean));
   const blankNumber = new Map(clozeQuestions.map((q, i) => [q.id, i]));
   /** 当前要填的空：没选过时是第一个没填的空 */
@@ -678,11 +689,11 @@ export const PassagePracticePage: React.FC<PassagePracticePageProps> = ({ setId,
   const questionsSection = (
         <section className="flex flex-col gap-3">
           {mode === 'reading' && clozeCard()}
-          {otherQuestions.map((q, i) => (
+          {shownQuestions.map((q) => (
             <QuestionItem
               key={q.id}
               id={questionDomId(q.id)}
-              index={i + 1}
+              index={otherQuestions.indexOf(q) + 1}
               question={q}
               value={valueOf(q)}
               result={finished ? resultOf(q.id) : undefined}
@@ -717,37 +728,82 @@ export const PassagePracticePage: React.FC<PassagePracticePageProps> = ({ setId,
   return frame(
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 px-8 py-6">
       {finished && (
-        <Card className="flex-row items-center gap-6 px-5 py-4">
-          <div className="flex size-12 items-center justify-center rounded-full bg-success-soft text-success">
-            <Check className="size-6" />
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="font-semibold">完成 · {scoreSummary(attempt)}</div>
-            <div className="text-sm text-muted-foreground">
-              用时 {formatDuration(attempt.activeTime)}
-            </div>
-            {attempt.gradingError && (
-              <div className="mt-1 flex items-center gap-2 text-sm text-warning">
+        <PracticeResultCard
+          grade={gradeOf(attemptPercent(attempt))}
+          title={resultTitle(MODE_TAB_TITLE[mode], planId ? next : null)}
+          notes={[
+            attempt.gradingError ? (
+              <span className="flex items-center gap-2 text-warning">
                 <AlertTriangle className="size-4" />
                 {attempt.gradingError}
                 <Button variant="outline" size="sm" className="h-7" onClick={regrade} disabled={regrading}>
                   {regrading ? <Loader2 className="animate-spin" /> : <RotateCw />}
                   重新评分
                 </Button>
+              </span>
+            ) : null,
+          ]}
+          metrics={[
+            ...(attempt.objectiveTotal > 0 ? [{ label: '答对', value: `${attempt.objectiveCorrect} / ${attempt.objectiveTotal}` }] : []),
+            ...(attempt.openTotal != null ? [{ label: '开放题', value: attempt.openScore == null ? '待评分' : `${attempt.openScore} / ${attempt.openTotal}` }] : []),
+            { label: '正确率', value: `${attemptPercent(attempt).toFixed(1)}%` },
+            { label: '用时', value: formatDuration(attempt.activeTime) },
+          ]}
+          tools={
+            <>
+              {wrongCount > 0 && wrongCount < otherQuestions.length && (
+                <span className="mr-2 flex items-center gap-2">
+                  <Switch id="pp-wrong" checked={wrongOnly} onCheckedChange={setWrongOnly} />
+                  <Label htmlFor="pp-wrong" className="font-normal">
+                    只看错题（{wrongCount}）
+                  </Label>
+                </span>
+              )}
+              <Button variant="outline" size="sm" onClick={() => setTeacherOpen(true)}>
+                <GraduationCap />
+                AI 老师点评
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => (setTeacherOpen(false), setWrongOnly(false), void load())}>
+                {mode === 'listening' ? <Headphones /> : mode === 'vocab' ? <BookA /> : <BookOpen />}
+                {mode === 'listening' ? '再听一次' : '再做一次'}
+              </Button>
+            </>
+          }
+          footer={
+            planId ? (
+              <TodayNext planId={planId} next={next} footer returnTo={returnTo ?? 'plan-detail'} onNavigate={onNavigate} doneLabel="查看今天的学习总结" onDone={() => onNavigate?.('today-summary', { planId, returnTo })} />
+            ) : (
+              <div className="flex justify-end">
+                <Button size="lg" onClick={back}>
+                  完成
+                </Button>
               </div>
-            )}
-          </div>
-          <div className="flex gap-2">
-            <Button variant="outline" onClick={load}>
-              {mode === 'listening' ? <Headphones /> : <BookOpen />}
-              {mode === 'listening' ? '再听一次' : '再做一次'}
-            </Button>
-            <Button onClick={back}>{returnTo === 'plan-detail' && planId ? '返回计划' : '完成'}</Button>
-          </div>
-        </Card>
+            )
+          }
+        />
       )}
 
-      {listeningOnly ? (
+      {mode === 'vocab' ? (
+        // 词汇理解：像答卷一样所有题一页，全英文，交卷后看对错与中文
+        <div className="mx-auto w-full max-w-2xl">
+          <VocabPractice
+            questions={otherQuestions}
+            forms={vocabForms}
+            answers={answers}
+            onAnswer={setAnswer}
+            finished={finished}
+            givenOf={(id) => resultOf(id)?.given ?? ''}
+            wrongOnly={wrongOnly}
+            isMissing={isMissing}
+            domId={questionDomId}
+            answered={answered}
+            total={total}
+            submitting={submitting}
+            submitError={submitError}
+            onSubmit={() => void submit()}
+          />
+        </div>
+      ) : listeningOnly ? (
         // 听力作答：单栏居中，播放条吸顶（随时能听），下沿是题号（已答点亮，点击跳到该题）
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
           <div className="sticky top-0 z-10 space-y-3 rounded-xl border bg-card/95 p-3 shadow-sm backdrop-blur">
@@ -810,6 +866,8 @@ export const PassagePracticePage: React.FC<PassagePracticePageProps> = ({ setId,
         {questionsSection}
       </div>
       )}
+
+      {finished && teacherOpen && <AiTeacherPanel word={`「${passage.title}」的${MODE_LABEL[mode]}`} wordId={attemptChatId(attempt.id)} review onClose={() => setTeacherOpen(false)} />}
 
       <AlertDialog open={confirmExit} onOpenChange={setConfirmExit}>
         <AlertDialogContent>

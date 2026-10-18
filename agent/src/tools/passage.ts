@@ -1,4 +1,4 @@
-// 短文库的工具：submit_passage（写短文）、submit_questions（出一套阅读理解题）、submit_grade（开放题评分）、submit_translation（导入材料逐句翻译）。
+// 短文库的工具：submit_passage（写短文）、submit_questions（出一套阅读理解题）、submit_vocab_questions（出一套词汇理解题）、submit_grade（开放题评分）、submit_translation（导入材料逐句翻译）。
 // 校验不通过时抛错，模型看到问题列表后只改被指出的地方再重交；Rust 侧（services::passage_rules）会按请求再校验一次。
 
 import { defineTool } from "@earendil-works/pi-coding-agent";
@@ -272,6 +272,108 @@ export const submitQuestionsTool = defineTool({
   parameters: QuestionParams,
   async execute(_toolCallId, params) {
     const problems = questionProblems(params);
+    if (problems.length > 0) fail(problems);
+    return { content: [{ type: "text", text: "Accepted." }], details: params, terminate: true };
+  },
+});
+
+// ==================== submit_vocab_questions ====================
+
+/** 词汇理解的题型（D66）：看词选英文释义 / 这句里是什么意思 / 哪个可以替换它 */
+export const VOCAB_KINDS = ["word_meaning", "word_context", "word_synonym", "word_fill"] as const;
+
+const VocabQuestionParams = Type.Object({
+  expected: Type.Object(
+    {
+      word_meaning: Type.Integer(),
+      word_context: Type.Integer(),
+      word_synonym: Type.Integer(),
+      word_fill: Type.Integer(),
+      word_match: Type.Integer({ description: "number of matching groups" }),
+    },
+    { description: "copy of the requested question counts from the user message" },
+  ),
+  questions: Type.Array(
+    Type.Object({
+      kind: Type.Union([Type.Literal("word_meaning"), Type.Literal("word_context"), Type.Literal("word_synonym"), Type.Literal("word_fill")]),
+      word: Type.String({ description: "the target word or phrase, exactly as listed in the user message" }),
+      sentence: Type.String({ description: "one natural English sentence that uses the word (an inflected form is fine); for word_context prefer a sentence copied exactly from the passage; for word_fill write ___ where the word goes and do not write the word itself" }),
+      options: Type.Array(Type.String(), { description: "exactly 4 options in English: definitions (word_meaning / word_context), words / phrases that could replace it (word_synonym), or words that could fill the blank, the correct one being the word in the right form (word_fill)" }),
+      answer: Type.Integer({ description: "index of the only correct option, starting at 0" }),
+      sentence_zh: Type.String({ description: "Chinese translation of the sentence" }),
+      meaning_zh: Type.String({ description: "Chinese meaning of the word as used in this sentence" }),
+      explanation: Type.String({ description: "1-2 short Chinese sentences: why the answer is right and why the tempting wrong options are wrong" }),
+    }),
+  ),
+  match_groups: Type.Array(
+    Type.Object({
+      items: Type.Array(
+        Type.Object({
+          word: Type.String({ description: "the target word, exactly as listed" }),
+          definition: Type.String({ description: "a short English definition in simple words, without the word itself" }),
+          meaning_zh: Type.String({ description: "Chinese meaning" }),
+        }),
+        { description: "4-8 different words of the vocabulary list" },
+      ),
+      extra_definitions: Type.Array(Type.String(), { description: "0-2 extra definitions that match none of the words" }),
+    }),
+    { description: "word_match groups; empty when word_match is 0" },
+  ),
+});
+export type VocabQuestionSubmission = Static<typeof VocabQuestionParams>;
+
+export function vocabQuestionProblems(q: VocabQuestionSubmission): string[] {
+  const problems: string[] = [];
+  for (const kind of VOCAB_KINDS) {
+    const got = q.questions.filter((x) => x.kind === kind).length;
+    if (got !== q.expected[kind]) problems.push(`${kind} 需要 ${q.expected[kind]} 道（当前 ${got} 道）`);
+  }
+  if (q.match_groups.length !== q.expected.word_match) problems.push(`match_groups 需要 ${q.expected.word_match} 组（当前 ${q.match_groups.length} 组）`);
+  q.match_groups.forEach((g, gi) => {
+    const where = `match_groups[${gi + 1}]`;
+    if (g.items.length < 4 || g.items.length > 8) problems.push(`${where} 需要 4–8 个词`);
+    const words = g.items.map((it) => it.word.trim().toLowerCase());
+    if (new Set(words).size !== words.length) problems.push(`${where} 里的词不能重复`);
+    const defs = [...g.items.map((it) => it.definition), ...g.extra_definitions].map((d) => d.trim().toLowerCase());
+    if (defs.some((d) => !d) || new Set(defs).size !== defs.length) problems.push(`${where} 的定义不能为空或重复`);
+    if (g.extra_definitions.length > 2) problems.push(`${where}.extra_definitions 最多 2 条`);
+    g.items.forEach((it) => {
+      if (usesWord(wordsOf(it.definition), it.word.trim())) problems.push(`${where} 里「${it.word}」的定义不能出现这个词本身`);
+      if (!it.meaning_zh.trim()) problems.push(`${where} 里「${it.word}」需要 meaning_zh`);
+    });
+  });
+  const seen = new Set<string>();
+  q.questions.forEach((x, i) => {
+    const where = `questions[${i + 1}]（${x.kind} · ${x.word}）`;
+    const key = `${x.kind}|${x.word.trim().toLowerCase()}|${x.sentence.trim().toLowerCase()}`;
+    if (seen.has(key)) problems.push(`${where} 和前面的题重复了`);
+    seen.add(key);
+    const fill = x.kind === "word_fill";
+    if (fill && !x.sentence.includes("___")) problems.push(`${where}.sentence 要用 ___ 留出这个词的位置`);
+    if (fill && usesWord(wordsOf(x.sentence), x.word.trim())) problems.push(`${where}.sentence 里不要写出这个词，用 ___ 代替`);
+    if (!fill && !usesWord(wordsOf(x.sentence), x.word.trim())) problems.push(`${where}.sentence 里要用到这个词（可以是变形）`);
+    const options = x.options.map((o) => o.trim().toLowerCase());
+    if (options.length !== 4) problems.push(`${where} 需要正好 4 个选项`);
+    if (options.some((o) => !o) || new Set(options).size !== options.length) problems.push(`${where} 选项不能为空或重复`);
+    if (!(x.answer >= 0 && x.answer < x.options.length)) problems.push(`${where}.answer 应是正确选项的下标（从 0 开始）`);
+    const correct = x.options[x.answer] ?? "";
+    // 释义不能用这个词本身来解释；替换词不能就是它
+    if (fill && !usesWord(wordsOf(correct), x.word.trim())) problems.push(`${where} 正确的选项应是「${x.word}」（可以是变形）`);
+    if (!fill && x.kind !== "word_synonym" && usesWord(wordsOf(correct), x.word.trim())) problems.push(`${where} 正确的释义里不能出现「${x.word}」本身或它的变形`);
+    if (x.kind === "word_synonym" && x.options.some((o) => o.trim().toLowerCase() === x.word.trim().toLowerCase())) problems.push(`${where} 选项里不能有「${x.word}」本身`);
+    if (!x.sentence_zh.trim() || !x.meaning_zh.trim() || !x.explanation.trim()) problems.push(`${where} 需要 sentence_zh、meaning_zh 和 explanation`);
+  });
+  return problems;
+}
+
+export const submitVocabQuestionsTool = defineTool({
+  name: "submit_vocab_questions",
+  label: "提交词汇理解题",
+  description:
+    "Submit ALL vocabulary questions of the set in one call. The submission is validated; if it returns errors, fix only the listed problems and call again.",
+  parameters: VocabQuestionParams,
+  async execute(_toolCallId, params) {
+    const problems = vocabQuestionProblems(params);
     if (problems.length > 0) fail(problems);
     return { content: [{ type: "text", text: "Accepted." }], details: params, terminate: true };
   },

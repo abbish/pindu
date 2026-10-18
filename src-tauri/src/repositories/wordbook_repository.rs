@@ -52,8 +52,10 @@ impl WordBookRepository {
             SELECT
                 wb.id, wb.title, wb.description, wb.icon, wb.icon_color,
                 (SELECT COUNT(*) FROM words w WHERE w.word_book_id = wb.id) AS total_words,
-                (SELECT COUNT(DISTINCT spw.plan_id) FROM study_plan_words spw
-                 JOIN words w ON w.id = spw.word_id WHERE w.word_book_id = wb.id) AS linked_plans,
+                (SELECT COUNT(*) FROM (SELECT spw.plan_id FROM study_plan_words spw
+                 JOIN words w ON w.id = spw.word_id WHERE w.word_book_id = wb.id
+                 UNION SELECT pp.plan_id FROM study_plan_passages pp
+                 JOIN passages p ON p.id = pp.passage_id WHERE p.word_book_id = wb.id)) AS linked_plans,
                 wb.created_at, wb.updated_at, wb.last_used, wb.status, wb.deleted_at
             FROM word_books wb
             WHERE wb.id = ? AND wb.deleted_at IS NULL
@@ -95,8 +97,10 @@ impl WordBookRepository {
             SELECT
                 wb.id, wb.title, wb.description, wb.icon, wb.icon_color,
                 (SELECT COUNT(*) FROM words w WHERE w.word_book_id = wb.id) AS total_words,
-                (SELECT COUNT(DISTINCT spw.plan_id) FROM study_plan_words spw
-                 JOIN words w ON w.id = spw.word_id WHERE w.word_book_id = wb.id) AS linked_plans,
+                (SELECT COUNT(*) FROM (SELECT spw.plan_id FROM study_plan_words spw
+                 JOIN words w ON w.id = spw.word_id WHERE w.word_book_id = wb.id
+                 UNION SELECT pp.plan_id FROM study_plan_passages pp
+                 JOIN passages p ON p.id = pp.passage_id WHERE p.word_book_id = wb.id)) AS linked_plans,
                 wb.created_at, wb.updated_at, wb.last_used, wb.status, wb.deleted_at
             FROM word_books wb
             WHERE 1 = 1
@@ -112,6 +116,8 @@ impl WordBookRepository {
             None => sql.push_str(" AND wb.deleted_at IS NULL"),
         }
 
+        // 学习计划的内部词表（素材里的词，D69）不在词汇本列表里
+        sql.push_str(" AND COALESCE(wb.status, '') != 'hidden'");
         sql.push_str(" ORDER BY wb.updated_at DESC");
 
         let mut query = sqlx::query(&sql);
@@ -414,6 +420,26 @@ impl WordBookRepository {
         Ok(())
     }
 
+    /// 没删除的词汇本的标题
+    pub async fn active_title(&self, id: Id) -> AppResult<Option<String>> {
+        Ok(
+            sqlx::query_scalar("SELECT title FROM word_books WHERE id = ? AND deleted_at IS NULL")
+                .bind(id)
+                .fetch_optional(self.pool.as_ref())
+                .await?,
+        )
+    }
+
+    /// 词汇本里的词数（实时数，不读 total_words 缓存）
+    pub async fn count_words(&self, id: Id) -> AppResult<i64> {
+        Ok(
+            sqlx::query_scalar("SELECT COUNT(*) FROM words WHERE word_book_id = ?")
+                .bind(id)
+                .fetch_one(self.pool.as_ref())
+                .await?,
+        )
+    }
+
     /// 更新词汇本的统计信息（单词数量、最后使用时间等）
     pub async fn update_statistics(&self, id: Id) -> AppResult<()> {
         let update_query = r#"
@@ -494,11 +520,14 @@ impl WordBookRepository {
     /// 用到这个词汇本的单词、且还没结束（草稿 / 待开始 / 进行中 / 已暂停）的计划名称
     pub async fn unfinished_plan_names(&self, id: Id) -> AppResult<Vec<String>> {
         Ok(sqlx::query_scalar(
+            // 计划用到这个词汇本：练它的词，或做它的词汇理解题（练习载体上的任务，D69；与 linked_plans 同一口径）
             "SELECT DISTINCT sp.name FROM study_plans sp
-             JOIN study_plan_words spw ON spw.plan_id = sp.id
-             JOIN words w ON w.id = spw.word_id
-             WHERE w.word_book_id = ? AND sp.deleted_at IS NULL
+             WHERE sp.deleted_at IS NULL
                AND sp.unified_status IN ('Draft', 'Pending', 'Active', 'Paused')
+               AND (sp.id IN (SELECT spw.plan_id FROM study_plan_words spw
+                              JOIN words w ON w.id = spw.word_id WHERE w.word_book_id = ?1)
+                    OR sp.id IN (SELECT pp.plan_id FROM study_plan_passages pp
+                                 JOIN passages p ON p.id = pp.passage_id WHERE p.word_book_id = ?1))
              ORDER BY sp.name",
         )
         .bind(id)

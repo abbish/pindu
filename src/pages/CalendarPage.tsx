@@ -213,7 +213,7 @@ export const CalendarPage: React.FC<CalendarPageProps> = ({ onNavigate }) => {
                           <div className="flex flex-wrap gap-1 text-[11px] leading-tight">
                             {day.newWords > 0 && <span className="rounded bg-accent px-1 text-accent-foreground">新{day.newWords}</span>}
                             {day.reviewWords > 0 && <span className="rounded bg-secondary px-1 text-secondary-foreground">复{day.reviewWords}</span>}
-                            {day.passages > 0 && <span className="rounded border px-1 text-foreground">文{day.passages}</span>}
+                            {day.passages > 0 && <span className="rounded border px-1 text-foreground">练{day.passages}</span>}
                           </div>
                           <div className="mt-auto h-1 overflow-hidden rounded-full bg-muted">
                             <div
@@ -231,7 +231,7 @@ export const CalendarPage: React.FC<CalendarPageProps> = ({ onNavigate }) => {
                       <TooltipContent className="max-w-60">
                         <div className="font-medium">{day.month}月{day.dayOfMonth}日 · {STATUS_STYLE[day.status].label}</div>
                         {day.target > 0 && <div>新学 {day.newWords} · 复习 {day.reviewWords} · 已练 {day.learned}/{day.target}</div>}
-                        {day.passages > 0 && <div>短文 {day.passages} 篇 · 已完成 {day.passagesDone}</div>}
+                        {day.passages > 0 && <div>做题与朗读 {day.passages} 项 · 已完成 {day.passagesDone}</div>}
                         {day.plans.length > 0 && <div className="opacity-80">{day.plans.join('、')}</div>}
                       </TooltipContent>
                     </Tooltip>
@@ -256,7 +256,7 @@ export const CalendarPage: React.FC<CalendarPageProps> = ({ onNavigate }) => {
             <span className="inline-flex items-center gap-1.5">
               <span className="rounded bg-accent px-1 text-accent-foreground">新</span>新学
               <span className="rounded bg-secondary px-1 text-secondary-foreground">复</span>复习
-              <span className="rounded border px-1 text-foreground">文</span>短文
+              <span className="rounded border px-1 text-foreground">练</span>做题与朗读
             </span>
           </div>
         </Card>
@@ -273,7 +273,7 @@ export const CalendarPage: React.FC<CalendarPageProps> = ({ onNavigate }) => {
               ? onNavigate?.('passage-practice', { setId: t.set_id, mode: t.mode, planId: t.plan_id, returnTo: 'calendar' })
               : onNavigate?.('passage-detail', { passageId: t.passage_id, fromPlan: { planId: t.plan_id, planName: t.plan_name }, returnTo: 'calendar' })
           }
-          onOpenPassage={(t) => onNavigate?.('passage-detail', { passageId: t.passage_id, fromPlan: { planId: t.plan_id, planName: t.plan_name }, returnTo: 'calendar' })}
+          onOpenPassage={(t) => (t.word_book_id ? onNavigate?.('wordbook-detail', { id: t.word_book_id, tab: 'vocab' }) : onNavigate?.('passage-detail', { passageId: t.passage_id, fromPlan: { planId: t.plan_id, planName: t.plan_name }, returnTo: 'calendar' }))}
           onOpenPlan={(planId) => onNavigate?.('plan-detail', { planId })}
         />
       </div>

@@ -131,7 +131,7 @@ impl StatisticsRepository {
                  FROM word_practice_records r
                  JOIN practice_sessions ps ON ps.id = r.session_id
                  JOIN study_plans sp ON sp.id = ps.plan_id
-                 WHERE r.kind = 'learn' AND sp.deleted_at IS NULL
+                 WHERE r.kind IN ('learn', 'skip', 'recognize') AND sp.deleted_at IS NULL
                    AND DATE(r.created_at, 'localtime') >= ?
                  GROUP BY d
              ),
@@ -449,7 +449,7 @@ impl StatisticsRepository {
     /// 获取全局词汇本统计
     pub async fn get_global_word_book_statistics(&self) -> AppResult<WordBookStatistics> {
         // 获取词汇本总数
-        let books_query = "SELECT COUNT(*) as count FROM word_books WHERE deleted_at IS NULL";
+        let books_query = "SELECT COUNT(*) as count FROM word_books WHERE deleted_at IS NULL AND COALESCE(status, '') != 'hidden'";
         let books_row = sqlx::query(books_query)
             .fetch_one(self.pool.as_ref())
             .await
@@ -573,6 +573,7 @@ impl StatisticsRepository {
              SELECT
                  (SELECT COUNT(*) FROM study_plan_words WHERE plan_id = ?1 AND srs_box >= {mastered_box}) AS completed_count,
                  (SELECT COUNT(*) FROM study_plan_words WHERE plan_id = ?1 AND srs_box >= {learned_box}) AS learned_count,
+                 (SELECT COUNT(*) FROM study_plan_words WHERE plan_id = ?1 AND known_at IS NOT NULL) AS skipped_count,
                  COALESCE((SELECT AVG(is_correct) * 100.0 FROM first_learn WHERE plan_id = ?1), 0.0) AS avg_accuracy",
             FIRST_LEARN_CTE,
             MASTERED_CTE,
@@ -586,9 +587,10 @@ impl StatisticsRepository {
             .map_err(db_err)?;
         let completed_words: i64 = summary.get("completed_count");
         let learned_words: i64 = summary.get("learned_count");
+        let skipped_words: i64 = summary.get("skipped_count");
         let avg_accuracy: f64 = summary.get("avg_accuracy");
 
-        // 4. 练习时长（有效时长，不含暂停）与学习天数：单词练习 + 短文（practice_metrics::ACTIVITY_CTE）
+        // 4. 练习时长（有效时长，不含暂停）与学习天数：单词拼读 + 短文（practice_metrics::ACTIVITY_CTE）
         let time_row = sqlx::query(&format!(
             "WITH {}
              SELECT COALESCE(SUM(active_ms), 0) AS active_ms,
@@ -673,6 +675,7 @@ impl StatisticsRepository {
             total_words,
             completed_words,
             learned_words,
+            skipped_words,
             total_active_ms: total_active_time,
         })
     }
@@ -913,7 +916,7 @@ mod tests {
             .execute(pool.as_ref())
             .await
             .unwrap();
-        // 只朗读的短文任务读完了：没有单词练习，也算今天学习过
+        // 只朗读的短文任务读完了：没有单词拼读，也算今天学习过
         sqlx::query("INSERT INTO study_plan_passages (plan_id, passage_id, mode, sort_order, scheduled_date, completed_at, created_at) VALUES (?1, 1, 'reading', 0, '2026-10-06', ?2, ?2)")
             .bind(fx.plan_id)
             .bind(&at)

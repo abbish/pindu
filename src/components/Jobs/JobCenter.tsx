@@ -44,7 +44,8 @@ export const JobCenter: React.FC<{ onNavigate: NavigateFn }> = ({ onNavigate }) 
       const before = lastStatus.current.get(job.id);
       lastStatus.current.set(job.id, job.status);
       if (!before || !isJobActive({ status: before }) || isJobActive(job)) continue;
-      if (!job.detached || isJobWatched(job.id)) continue;
+      // 子任务的结果由它所在的组一起提示（D76）
+      if (!job.detached || job.parent || isJobWatched(job.id)) continue;
       if (job.status === 'succeeded') {
         toast.showToast({
           type: 'success',

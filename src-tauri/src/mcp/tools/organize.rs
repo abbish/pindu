@@ -30,10 +30,10 @@ pub fn page_of(target: &str, id: Option<i64>, mode: Option<&str>) -> Option<(&'s
         "video" => with_id("video-editor", "videoId"),
         "continue_practice" => None, // 需要会话：见 open_page 里的处理
         "passage_practice" => id.map(|id| {
-            let mode = if mode == Some("listening") {
-                "listening"
-            } else {
-                "reading"
+            let mode = match mode {
+                Some("listening") => "listening",
+                Some("vocab") => "vocab",
+                _ => "reading",
             };
             ("passage-practice", json!({ "setId": id, "mode": mode }))
         }),

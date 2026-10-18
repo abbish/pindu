@@ -42,6 +42,8 @@ export interface PracticeWordData {
 export type PracticeStage = 'look' | 'write' | 'feedback' | 'correction';
 
 export interface PracticeWordCardProps {
+  /** 底部主按钮右边的操作（如「我已掌握」，D70） */
+  sideAction?: React.ReactNode;
   /** 单词数据 */
   word: PracticeWordData;
   /** 当前环节 */
@@ -133,7 +135,7 @@ const InfoRow: React.FC<{ label: string; wide?: boolean; children: React.ReactNo
 );
 
 /**
- * 单词练习卡片：按「看-说-盖-写-查」组织；版面在各环节保持一致，只改变每项信息给多少。
+ * 单词拼读卡片：按「看-说-盖-写-查」组织；版面在各环节保持一致，只改变每项信息给多少。
  */
 export const PracticeWordCard: React.FC<PracticeWordCardProps> = ({
   word,
@@ -154,6 +156,7 @@ export const PracticeWordCard: React.FC<PracticeWordCardProps> = ({
   sayStages = ['look'],
   segmentMarks,
   disabled = false,
+  sideAction,
 }) => {
   const inputRef = useRef<HTMLInputElement>(null);
   /** 输入法选词时的回车不提交 */
@@ -252,7 +255,9 @@ export const PracticeWordCard: React.FC<PracticeWordCardProps> = ({
       {/* 标题 + 「看-说-盖-写-查」环节条 */}
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0">
-          <h3 className="text-lg font-semibold">{stepTitle}</h3>
+          <div className="flex items-center gap-2">
+            <h3 className="text-lg font-semibold">{stepTitle}</h3>
+          </div>
           {stepDescription && <p className="text-sm text-muted-foreground">{stepDescription}</p>}
         </div>
         <ol className="flex shrink-0 gap-1.5" aria-label="看-说-盖-写-查">
@@ -386,7 +391,10 @@ export const PracticeWordCard: React.FC<PracticeWordCardProps> = ({
 
       {/* 输入区域：输入框与操作按钮同一行（看 · 说开了跟读时是跟读框） */}
       {sayBar ? (
-        <div className="border-t pt-5">{sayBar}</div>
+        <div className="flex items-center gap-3 border-t pt-5">
+          <div className="min-w-0 flex-1">{sayBar}</div>
+          {sideAction}
+        </div>
       ) : (
       <div className="space-y-2 border-t pt-5">
         <div className="flex items-center gap-3">
@@ -433,6 +441,7 @@ export const PracticeWordCard: React.FC<PracticeWordCardProps> = ({
               {stage === 'correction' ? '改正' : '确认'}
             </Button>
           )}
+          {sideAction}
         </div>
         {imeWarning && (
           <span className="inline-flex items-center gap-1 text-xs font-medium text-warning" role="alert">

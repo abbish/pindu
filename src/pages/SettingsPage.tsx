@@ -45,7 +45,7 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
         key: 'materials',
         label: '素材与计划',
         icon: Library,
-        keywords: ['词汇本', '短文', '视频', '学习计划', '默认', '篇幅', '选词', '拆篇', '阅读理解', '字幕', '每段时长', '每天新词', '间隔'],
+        keywords: ['词汇本', '短文', '视频', '学习计划', '默认', '篇幅', '选词', '拆篇', '阅读理解', '字幕', '每段时长', '学习顺序'],
       },
       { key: 'tutor', label: 'AI 老师', icon: GraduationCap, keywords: ['人设', '名字', '称呼', '风格', '性格', '幽默', '小问题', '对话', '权限', '删除', '只查看', '推荐'] },
     ],

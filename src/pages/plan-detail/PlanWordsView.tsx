@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { BookOpen, Loader2, Search, Trash2 } from 'lucide-react';
+import { BookOpen, Check, Loader2, Search, Trash2, Undo2 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -37,9 +37,11 @@ export interface PlanWordsViewProps {
   speakWord: (word: string) => { status: SpeakStatus; onClick: () => void };
   /** 从计划移除选中的单词（不传则不能勾选，如已结束的计划）；失败时返回错误文案 */
   onRemoveWords?: (wordIds: number[]) => Promise<string | null>;
+  /** 我已掌握（跳过）/ 取消跳过（D70）；失败时返回错误文案 */
+  onSetKnown?: (wordIds: number[], known: boolean) => Promise<string | null>;
 }
 
-type Filter = 'all' | MemoryStage | 'tricky';
+type Filter = 'all' | MemoryStage | 'tricky' | 'known';
 
 const STAGE_BADGE: Record<MemoryStage, string> = {
   new: 'bg-secondary text-secondary-foreground',
@@ -48,13 +50,14 @@ const STAGE_BADGE: Record<MemoryStage, string> = {
 };
 
 /** 单词列表：每个词的学习状态（记忆等级、下次复习、答错次数），可按状态筛选与搜索 */
-export const PlanWordsView: React.FC<PlanWordsViewProps> = ({ planWords, loading, today, speakWord, onRemoveWords }) => {
+export const PlanWordsView: React.FC<PlanWordsViewProps> = ({ planWords, loading, today, speakWord, onRemoveWords, onSetKnown }) => {
   const [filter, setFilter] = useState<Filter>('all');
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [confirming, setConfirming] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [removeError, setRemoveError] = useState<string | null>(null);
+  const [settingKnown, setSettingKnown] = useState(false);
   const selectable = Boolean(onRemoveWords);
   // 单词列表刷新（如移除后）时清掉已不存在的勾选
   useEffect(() => {
@@ -81,11 +84,22 @@ export const PlanWordsView: React.FC<PlanWordsViewProps> = ({ planWords, loading
     setSelected(new Set());
     setConfirming(false);
   };
+  const setKnown = async (known: boolean) => {
+    if (!onSetKnown) return;
+    const ids = planWords.filter((w) => selected.has(w.id) && w.known !== known).map((w) => w.id);
+    if (ids.length === 0) return;
+    setSettingKnown(true);
+    const error = await onSetKnown(ids, known);
+    setSettingKnown(false);
+    if (!error) setSelected(new Set());
+  };
 
   const counts = useMemo(() => {
-    const c = { all: planWords.length, new: 0, learning: 0, mastered: 0, tricky: 0 };
+    const c = { all: planWords.length, new: 0, learning: 0, mastered: 0, tricky: 0, known: 0 };
     for (const w of planWords) {
       c[memoryStage(w.memory_box)] += 1;
+      // 跳过的词（我已掌握）算已掌握，另外单独可筛
+      if (w.known) c.known += 1;
       if (w.lapses > 0) c.tricky += 1;
     }
     return c;
@@ -96,6 +110,7 @@ export const PlanWordsView: React.FC<PlanWordsViewProps> = ({ planWords, loading
     return planWords
       .filter((w) => {
         if (filter === 'tricky') return w.lapses > 0;
+        if (filter === 'known') return w.known;
         if (filter !== 'all') return memoryStage(w.memory_box) === filter;
         return true;
       })
@@ -118,11 +133,14 @@ export const PlanWordsView: React.FC<PlanWordsViewProps> = ({ planWords, loading
     { key: 'learning', label: MEMORY_STAGE_LABEL.learning, count: counts.learning },
     { key: 'mastered', label: MEMORY_STAGE_LABEL.mastered, count: counts.mastered },
     { key: 'tricky', label: '易错', count: counts.tricky },
+    ...(counts.known > 0 ? [{ key: 'known' as const, label: '跳过', count: counts.known }] : []),
   ];
 
   const visibleIds = rows.map((w) => w.id);
   const allVisibleSelected = visibleIds.length > 0 && visibleIds.every((id) => selected.has(id));
   const selectedLearned = planWords.filter((w) => selected.has(w.id) && memoryStage(w.memory_box) !== 'new').length;
+  const selectedKnown = planWords.filter((w) => selected.has(w.id) && w.known).length;
+  const selectedOther = selected.size - selectedKnown;
 
   return (
     <div className="flex flex-col gap-3">
@@ -133,6 +151,18 @@ export const PlanWordsView: React.FC<PlanWordsViewProps> = ({ planWords, loading
             清除选择
           </Button>
           <div className="flex-1" />
+          {onSetKnown && selectedOther > 0 && (
+            <Button variant="ghost" size="sm" onClick={() => void setKnown(true)} disabled={settingKnown}>
+              <Check />
+              我已掌握
+            </Button>
+          )}
+          {onSetKnown && selectedKnown > 0 && (
+            <Button variant="ghost" size="sm" onClick={() => void setKnown(false)} disabled={settingKnown}>
+              <Undo2 />
+              取消跳过
+            </Button>
+          )}
           <Button
             variant="ghost"
             size="sm"
@@ -162,9 +192,11 @@ export const PlanWordsView: React.FC<PlanWordsViewProps> = ({ planWords, loading
             </Button>
           ))}
         </div>
+        <div className="flex items-center gap-2">
         <div className="relative w-56">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索单词或释义" className="h-8 pl-8" />
+        </div>
         </div>
       </div>
 
@@ -230,15 +262,15 @@ export const PlanWordsView: React.FC<PlanWordsViewProps> = ({ planWords, loading
                       <Tooltip>
                         <TooltipTrigger asChild>
                           <Badge variant="outline" className={cn('border-transparent', STAGE_BADGE[stage])}>
-                            {MEMORY_STAGE_LABEL[stage]}
-                            {stage !== 'new' && <span className="tabular-nums opacity-70">· {w.memory_box}</span>}
+                            {w.known ? '跳过' : MEMORY_STAGE_LABEL[stage]}
+                            {stage !== 'new' && !w.known && <span className="tabular-nums opacity-70">· {w.memory_box}</span>}
                           </Badge>
                         </TooltipTrigger>
-                        <TooltipContent>{memoryBoxLabel(w.memory_box)}</TooltipContent>
+                        <TooltipContent>{w.known ? '点了「我已掌握」跳过：算已掌握，不再安排' : memoryBoxLabel(w.memory_box)}</TooltipContent>
                       </Tooltip>
                     </TableCell>
                     <TableCell className={cn('tabular-nums', dueText === '今天' || dueText.startsWith('已到期') ? 'font-medium text-warning' : 'text-muted-foreground')}>
-                      {dueText}
+                      {w.known ? '—' : dueText}
                     </TableCell>
                     <TableCell className={cn('text-right tabular-nums', w.lapses > 0 ? 'text-destructive' : 'text-muted-foreground')}>
                       {w.lapses > 0 ? `${w.lapses} 次` : '—'}

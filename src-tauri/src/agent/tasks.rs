@@ -1048,6 +1048,334 @@ pub fn passage_tutor_message(
 /// 整篇答疑时台词最多带这么多字（太长的视频片段截断，免得上下文过长）
 const MAX_PASSAGE_TUTOR_CHARS: usize = 12_000;
 
+/// 题型的中文名（点评消息里用）
+fn question_kind_label(kind: &str) -> &'static str {
+    match kind {
+        "cloze" => "选词填空",
+        "choice" => "选择",
+        "true_false" => "判断",
+        "open" => "开放题",
+        "word_meaning" => "看词选释义",
+        "word_context" => "语境义",
+        "word_synonym" => "近义替换",
+        "word_fill" => "选词完成句子",
+        "word_match" => "词义配对",
+        _ => "题目",
+    }
+}
+
+/// 选项下标（"0"、"1"…）写成「B. 选项内容」；不是下标时原样返回
+fn option_text(options: &[String], value: &str) -> String {
+    match value
+        .trim()
+        .parse::<usize>()
+        .ok()
+        .and_then(|i| options.get(i).map(|o| (i, o)))
+    {
+        Some((i, o)) => format!("{}. {}", (b'A' + i as u8) as char, o.trim()),
+        None => value.trim().to_string(),
+    }
+}
+
+/// 一次作答的逐题记录：题目、正确答案、学生的答案、对错、讲解（开放题是得分与评语）
+pub fn attempt_review_text(
+    passage: &crate::types::passage::Passage,
+    set: &crate::types::passage::QuestionSet,
+    attempt: &crate::types::passage::PassageAttempt,
+) -> String {
+    let mut blocks = Vec::new();
+    let blank = |v: &str| {
+        if v.trim().is_empty() {
+            "（没答）".to_string()
+        } else {
+            v.trim().to_string()
+        }
+    };
+    for (n, q) in set.questions.iter().enumerate() {
+        let mut lines = Vec::new();
+        let label = question_kind_label(&q.kind);
+        match q.kind.as_str() {
+            "cloze" => {
+                let r = attempt.cloze_results.iter().find(|r| r.question_id == q.id);
+                let (given, correct) = r
+                    .map(|r| (r.given.as_str(), r.correct))
+                    .unwrap_or(("", false));
+                lines.push(format!(
+                    "第 {} 题（{}）{}",
+                    n + 1,
+                    label,
+                    if correct { "✓" } else { "✗" }
+                ));
+                if let Some(sentence) = q
+                    .sentence_index
+                    .and_then(|i| passage.sentences.get(i as usize))
+                {
+                    lines.push(format!("所在句子：{}", sentence.en.trim()));
+                }
+                lines.push(format!(
+                    "正确答案：{}",
+                    q.answer.as_deref().unwrap_or("").trim()
+                ));
+                lines.push(format!("学生填的：{}", blank(given)));
+            }
+            _ => {
+                let r = attempt
+                    .question_results
+                    .iter()
+                    .find(|r| r.question_id == q.id);
+                let given = r.map(|r| r.given.as_str()).unwrap_or("");
+                let mark = match r.and_then(|r| r.correct) {
+                    Some(true) => " ✓",
+                    Some(false) => " ✗",
+                    None => "",
+                };
+                lines.push(format!("第 {} 题（{}）{}", n + 1, label, mark));
+                if q.kind == "open" {
+                    lines.push(format!("题目：{}", q.stem.trim()));
+                    lines.push(format!("学生的回答：{}", blank(given)));
+                    if let Some(r) = r {
+                        if let Some(score) = r.score {
+                            lines.push(format!(
+                                "得分：{}/{}",
+                                score,
+                                passage_rules::OPEN_MAX_SCORE
+                            ));
+                        }
+                        if let Some(feedback) =
+                            r.feedback.as_deref().filter(|f| !f.trim().is_empty())
+                        {
+                            lines.push(format!("评语：{}", feedback.trim()));
+                        }
+                    }
+                    if let Some(reference) = q
+                        .reference_answer
+                        .as_deref()
+                        .filter(|f| !f.trim().is_empty())
+                    {
+                        lines.push(format!("参考答案：{}", reference.trim()));
+                    }
+                } else if q.kind == "true_false" {
+                    let tf = |v: &str| match v.trim() {
+                        "true" => "对".to_string(),
+                        "false" => "错".to_string(),
+                        other => blank(other),
+                    };
+                    lines.push(format!("题目：{}", q.stem.trim()));
+                    lines.push(format!(
+                        "正确答案：{}",
+                        tf(q.answer.as_deref().unwrap_or(""))
+                    ));
+                    lines.push(format!("学生答：{}", tf(given)));
+                } else if q.kind == "word_match" {
+                    // 配对：每个词一道，定义列表同组共用，只写这个词的正确定义与学生配的
+                    lines.push(format!(
+                        "词：{}",
+                        q.word.as_deref().unwrap_or(&q.stem).trim()
+                    ));
+                    lines.push(format!(
+                        "正确定义：{}",
+                        option_text(&q.options, q.answer.as_deref().unwrap_or(""))
+                    ));
+                    lines.push(format!(
+                        "学生配的：{}",
+                        if given.trim().is_empty() {
+                            "（没答）".to_string()
+                        } else {
+                            option_text(&q.options, given)
+                        }
+                    ));
+                } else {
+                    if let Some(word) = q.word.as_deref().filter(|w| !w.trim().is_empty()) {
+                        lines.push(format!("练的词：{}", word.trim()));
+                    }
+                    lines.push(format!("题目：{}", q.stem.trim()));
+                    let options: Vec<String> = (0..q.options.len())
+                        .map(|i| option_text(&q.options, &i.to_string()))
+                        .collect();
+                    if !options.is_empty() {
+                        lines.push(format!("选项：{}", options.join(" / ")));
+                    }
+                    lines.push(format!(
+                        "正确答案：{}",
+                        option_text(&q.options, q.answer.as_deref().unwrap_or(""))
+                    ));
+                    lines.push(format!(
+                        "学生选的：{}",
+                        if given.trim().is_empty() {
+                            "（没答）".to_string()
+                        } else {
+                            option_text(&q.options, given)
+                        }
+                    ));
+                }
+            }
+        }
+        if let Some(explanation) = q.explanation.as_deref().filter(|e| !e.trim().is_empty()) {
+            lines.push(format!("题目讲解：{}", explanation.trim()));
+        }
+        blocks.push(lines.join("\n"));
+    }
+    blocks.join("\n\n")
+}
+
+/// 点评一次练习的消息：短文原文（截断）、练习方式与成绩、逐题作答、最近对话、这次的问题
+pub fn attempt_tutor_message(
+    passage: &crate::types::passage::Passage,
+    set: &crate::types::passage::QuestionSet,
+    attempt: &crate::types::passage::PassageAttempt,
+    history: &[ChatTurn],
+    question: &str,
+) -> String {
+    let mut text = String::new();
+    for (i, s) in passage.sentences.iter().enumerate() {
+        let line = if s.zh.trim().is_empty() {
+            format!("{}. {}\n", i + 1, s.en.trim())
+        } else {
+            format!("{}. {}（{}）\n", i + 1, s.en.trim(), s.zh.trim())
+        };
+        if text.chars().count() + line.chars().count() > MAX_ATTEMPT_PASSAGE_CHARS {
+            text.push_str("……（后面还有，略）\n");
+            break;
+        }
+        text.push_str(&line);
+    }
+    let mode = match attempt.mode.as_str() {
+        "listening" => "听力（先听后答，答题时看不到原文）",
+        "vocab" => "词汇理解（全英文的词义理解题）",
+        _ => "阅读理解",
+    };
+    let mut score = Vec::new();
+    if attempt.objective_total > 0 {
+        score.push(format!(
+            "客观题答对 {}/{}",
+            attempt.objective_correct, attempt.objective_total
+        ));
+    }
+    if let (Some(got), Some(total)) = (attempt.open_score, attempt.open_total) {
+        score.push(format!("开放题 {}/{}", got, total));
+    }
+    prompts::message(
+        MessageTemplate::AttemptTutor,
+        &[
+            ("title", passage.title.trim()),
+            ("mode", mode),
+            ("score", &score.join("，")),
+            ("lines", text.trim_end()),
+            ("questions", &attempt_review_text(passage, set, attempt)),
+            ("history", &tutor_history(history)),
+            ("question", question.trim()),
+        ],
+    )
+}
+
+/// 计划某一天的全部练习（今天的学习总结点评，D80）：单词逐个的检查点、每套题的逐题作答、朗读
+#[allow(clippy::too_many_arguments)]
+pub fn day_tutor_message(
+    plan: &str,
+    method: &str,
+    summary: &str,
+    words: &[crate::types::study::WordPracticeState],
+    sets: &[(String, String)],
+    reads: &[String],
+    history: &[ChatTurn],
+    question: &str,
+) -> String {
+    let mark = |r: Option<bool>| match r {
+        Some(true) => "✓",
+        Some(false) => "✗",
+        None => "—",
+    };
+    let word_lines: Vec<String> = words
+        .iter()
+        .map(|w| {
+            let head = format!("{}（{}）", w.word_info.word, w.word_info.meaning);
+            if w.known && w.step_attempts.iter().all(|a| *a == 0) {
+                return format!("{head}：点了「我已掌握」跳过");
+            }
+            let step = |i: usize| {
+                (w.step_attempts.get(i).copied().unwrap_or(0) > 0)
+                    .then(|| w.step_results.get(i).copied().unwrap_or(false))
+            };
+            if w.is_review {
+                let how = if w.review_mode == "recognize" {
+                    "认读（看英文选意思）"
+                } else {
+                    "听写"
+                };
+                format!("{head}：复习，{how} {}", mark(step(2)))
+            } else {
+                format!(
+                    "{head}：刚学写 {} 隔词写 {} 听写 {} 小测 {}{}",
+                    mark(step(0)),
+                    mark(step(1)),
+                    mark(step(2)),
+                    mark(w.review_correct),
+                    if w.known {
+                        "（点了「我已掌握」）"
+                    } else {
+                        ""
+                    }
+                )
+            }
+        })
+        .collect();
+    // 词多时（突击一天几百个）只逐个列没通过的、跳过的，通过的只给个数；题组总长封顶（每次追问都整段重发）
+    let word_lines = if word_lines.len() > MAX_DAY_WORD_LINES {
+        let notable: Vec<String> = words
+            .iter()
+            .zip(word_lines)
+            .filter(|(w, _)| !(w.passed && w.review_correct != Some(false)) || w.known)
+            .map(|(_, line)| line)
+            .collect();
+        let passed = words.len() - notable.len();
+        let more = notable.len().saturating_sub(MAX_DAY_WORD_LINES);
+        let mut kept: Vec<String> = notable.into_iter().take(MAX_DAY_WORD_LINES).collect();
+        kept.push(if more > 0 {
+            format!("（另有 {more} 个没通过或跳过的词、{passed} 个通过的词，不逐个列出）")
+        } else {
+            format!("（其余 {passed} 个词都通过了，不逐个列出）")
+        });
+        kept
+    } else {
+        word_lines
+    };
+    let mut set_text = String::new();
+    for (title, questions) in sets {
+        let block = format!("■ {title}\n{questions}");
+        if !set_text.is_empty()
+            && set_text.chars().count() + block.chars().count() > MAX_DAY_SETS_CHARS
+        {
+            set_text.push_str(&format!("\n\n■ {title}（题目太多，这一套不逐题列出）"));
+            continue;
+        }
+        if !set_text.is_empty() {
+            set_text.push_str("\n\n");
+        }
+        set_text.push_str(&block);
+    }
+    prompts::message(
+        MessageTemplate::DayTutor,
+        &[
+            ("plan", plan),
+            ("method", method),
+            ("summary", summary),
+            ("words", &word_lines.join("\n")),
+            ("sets", &set_text),
+            ("reads", &reads.join("\n")),
+            ("history", &tutor_history(history)),
+            ("question", question.trim()),
+        ],
+    )
+}
+
+/// 一天的点评最多逐个列这么多个词
+const MAX_DAY_WORD_LINES: usize = 80;
+/// 一天的点评里各套题的逐题作答最多这么多字
+const MAX_DAY_SETS_CHARS: usize = 24_000;
+
+/// 点评练习时原文最多带这么多字（题目本身更重要）
+const MAX_ATTEMPT_PASSAGE_CHARS: usize = 8_000;
+
 pub fn word_tutor_message(
     word: &Word,
     scene: &str,
@@ -1230,6 +1558,17 @@ pub fn passage_questions_task(profile: &PromptProfile) -> AgentTask {
         system_prompt: prompts::system_prompt(PromptTask::PassageQuestions, profile, &[]),
         tools: &["submit_questions"],
         default_thinking: "low",
+    }
+}
+
+/// 词汇理解出题（D66）：结构化结果经 submit_vocab_questions 交付
+pub fn vocab_questions_task(profile: &PromptProfile) -> AgentTask {
+    AgentTask {
+        name: "vocab-questions",
+        system_prompt: prompts::system_prompt(PromptTask::VocabQuestions, profile, &[]),
+        tools: &["submit_vocab_questions"],
+        // 释义难度、干扰项只有一个正确都要想清楚
+        default_thinking: "medium",
     }
 }
 
@@ -1454,10 +1793,10 @@ pub async fn generate_passage(
     Ok(passage)
 }
 
-/// 一套阅读理解题的要求
+/// 一套题的要求（阅读理解、听力、词汇理解共用）
 pub struct QuestionsSpec<'a> {
     pub title: &'a str,
-    /// reading / listening
+    /// reading / listening / vocab
     pub mode: &'a str,
     pub sentences: &'a [PassageSentence],
     pub targets: &'a [PassageTargetWord],
@@ -1531,6 +1870,99 @@ pub async fn generate_questions(
         "PASSAGE",
         &format!(
             "passage-questions 完成：model={} 题目 {} 用时 {:.1}s tokens={} retries={}",
+            model.model_id,
+            set.questions.len(),
+            run.elapsed.as_secs_f64(),
+            run.stats["tokens"]["total"],
+            run.outcome.retries
+        ),
+    );
+    Ok(set)
+}
+
+/// 词汇理解的出题消息：要练的词（带中文意思）、原文里用到它们的句子、各题型数量与难度
+pub fn vocab_questions_message(q: &QuestionsSpec) -> String {
+    let words: Vec<String> = q
+        .targets
+        .iter()
+        .map(|t| {
+            match t
+                .meaning
+                .as_deref()
+                .map(str::trim)
+                .filter(|m| !m.is_empty())
+            {
+                Some(m) => format!("- {}（{}）", t.word, m),
+                None => format!("- {}", t.word),
+            }
+        })
+        .collect();
+    // 只给用到这些词的原句（语境义题优先照抄）
+    let sentences: Vec<String> = q
+        .sentences
+        .iter()
+        .filter(|s| {
+            q.targets
+                .iter()
+                .any(|t| crate::services::passage_rules::text_uses_forms(&s.en, &t.word, &t.forms))
+        })
+        .map(|s| format!("- {}", s.en.trim()))
+        .collect();
+    let difficulty = match q.spec.difficulty.as_str() {
+        "basic" => "basic（基础）",
+        "advanced" => "advanced（提高）",
+        _ => "standard（标准）",
+    };
+    prompts::message(
+        MessageTemplate::VocabQuestions,
+        &[
+            ("title", q.title),
+            ("words", &words.join("\n")),
+            ("sentences", &sentences.join("\n")),
+            ("word_meaning", &q.spec.word_meaning.to_string()),
+            ("word_context", &q.spec.word_context.to_string()),
+            ("word_synonym", &q.spec.word_synonym.to_string()),
+            ("word_fill", &q.spec.word_fill.to_string()),
+            ("word_match", &q.spec.word_match.to_string()),
+            ("difficulty", difficulty),
+        ],
+    )
+}
+
+/// 出一套词汇理解题（Rust 再校验：词是这篇的词汇、句子用到它、四个选项、正确释义不用这个词本身）
+pub async fn generate_vocab_questions(
+    paths: &AgentPaths,
+    model: &AIModelConfig,
+    profile: &PromptProfile,
+    q: &QuestionsSpec<'_>,
+    logger: &Logger,
+    cancelled: impl Fn() -> bool,
+) -> AppResult<GeneratedQuestionSet> {
+    let run = run_task_cancellable(
+        paths,
+        &vocab_questions_task(profile),
+        model,
+        &vocab_questions_message(q),
+        logger,
+        cancelled,
+        |_| {},
+    )
+    .await?;
+    let submission = run
+        .outcome
+        .last_successful_call("submit_vocab_questions")
+        .ok_or_else(|| AppError::ExternalServiceError("题目没有出好，请再试一次".to_string()))?;
+    let set = passage_rules::vocab_questions_from_submission(
+        &submission.details,
+        q.targets,
+        q.sentences,
+        q.spec,
+    )
+    .map_err(|e| AppError::ExternalServiceError(format!("生成的题目不合格：{}，请再试一次", e)))?;
+    logger.info(
+        "PASSAGE",
+        &format!(
+            "vocab-questions 完成：model={} 题目 {} 用时 {:.1}s tokens={} retries={}",
             model.model_id,
             set.questions.len(),
             run.elapsed.as_secs_f64(),
@@ -2407,6 +2839,57 @@ pub async fn test_model(
 #[cfg(test)]
 mod tests {
     #[test]
+    fn attempt_message_lists_each_question_with_given_and_correct_answers() {
+        use crate::types::passage::{Passage, PassageAttempt, QuestionSet};
+        let passage: Passage = serde_json::from_value(serde_json::json!({
+            "id": 1, "title": "A Rainy Day", "targetWords": [], "scene": null, "sources": [],
+            "level": "a2", "wordCount": 12, "modelName": null, "createdAt": "", "questionSets": [],
+            "origin": "generated", "sourceLabel": null, "tags": [],
+            "sentences": [
+                { "en": "It rained all day.", "zh": "下了一整天雨。" },
+                { "en": "We stayed inside and read.", "zh": "我们待在屋里看书。" }
+            ]
+        }))
+        .unwrap();
+        let q = |id: i64, kind: &str, stem: &str, options: &[&str], answer: &str| {
+            serde_json::json!({ "id": id, "kind": kind, "stem": stem, "options": options, "answer": answer,
+                "explanation": "看第二句。", "referenceAnswer": null, "rubric": [], "sentenceIndex": 1, "word": null, "stemZh": null })
+        };
+        let set: QuestionSet = serde_json::from_value(serde_json::json!({
+            "id": 1, "passageId": 1, "name": "", "mode": "reading", "modelName": null, "createdAt": "", "clozeBank": [],
+            "spec": { "cloze": 1, "choice": 1, "trueFalse": 1, "open": 0, "difficulty": "standard" },
+            "questions": [
+                q(10, "cloze", "inside", &[], "inside"),
+                q(11, "choice", "What did they do?", &["Played outside", "Read books", "Slept"], "1"),
+                q(12, "true_false", "It was sunny.", &[], "false")
+            ]
+        }))
+        .unwrap();
+        let attempt: PassageAttempt = serde_json::from_value(serde_json::json!({
+            "id": 5, "setId": 1, "passageId": 1, "planId": null, "scheduleId": null, "mode": "reading", "status": "completed",
+            "clozeResults": [{ "questionId": 10, "answer": "inside", "given": "outside", "correct": false }],
+            "questionResults": [
+                { "questionId": 11, "given": "0", "correct": false, "score": null, "feedback": null, "suggestion": null },
+                { "questionId": 12, "given": "false", "correct": true, "score": null, "feedback": null, "suggestion": null }
+            ],
+            "objectiveCorrect": 1, "objectiveTotal": 3, "openScore": null, "openTotal": null, "gradingError": null,
+            "activeTime": 0, "startedAt": "", "completedAt": null
+        }))
+        .unwrap();
+        let text = super::attempt_tutor_message(&passage, &set, &attempt, &[], "点评一下");
+        assert!(text.contains("客观题答对 1/3"));
+        assert!(text.contains("第 1 题（选词填空）✗"));
+        assert!(text.contains("所在句子：We stayed inside and read."));
+        assert!(text.contains("学生填的：outside"));
+        assert!(text.contains("正确答案：B. Read books"));
+        assert!(text.contains("学生选的：A. Played outside"));
+        assert!(text.contains("第 3 题（判断） ✓"));
+        assert!(text.contains("学生答：错"));
+        assert!(text.contains("题目讲解：看第二句。"));
+        assert!(!text.contains("{{"));
+    }
+
+    #[test]
     fn generated_words_keep_new_words_and_phrases() {
         let details = serde_json::json!({ "words": [
             { "word": "climate", "pos": "n.", "translation": "气候" },
@@ -3121,6 +3604,11 @@ mod tests {
             choice: 2,
             true_false: 2,
             open: 1,
+            word_meaning: 0,
+            word_context: 0,
+            word_synonym: 0,
+            word_match: 0,
+            word_fill: 0,
             difficulty: "standard".into(),
         };
         let started = Instant::now();
@@ -3423,5 +3911,117 @@ mod tests {
         let task = plan_order_task(&PromptProfile::default());
         assert_eq!(task.tools, &["submit_learning_order"]);
         assert!(task.system_prompt.contains("小学生"));
+    }
+}
+
+// ==================== 学习计划：起名字和说明（D78） ====================
+
+pub fn plan_name_task(profile: &PromptProfile) -> AgentTask {
+    AgentTask {
+        name: "plan-name",
+        system_prompt: prompts::system_prompt(PromptTask::PlanName, profile, &[]),
+        tools: &[],
+        // 一个名字一句话：不必多想
+        default_thinking: "low",
+    }
+}
+
+/// 从回复里取「名称：…」「说明：…」两行；名字不合格时为 None（说明可以没有）
+pub fn plan_name_from_reply(text: &str) -> Option<(String, String)> {
+    let field = |label: &str| {
+        text.lines()
+            .map(str::trim)
+            .find_map(|l| {
+                l.strip_prefix(label)
+                    .or_else(|| l.strip_prefix(&label.replace('：', ":")))
+            })
+            .map(|v| {
+                v.trim()
+                    .trim_matches(['「', '」', '“', '”', '"', '《', '》'])
+                    .trim()
+                    .to_string()
+            })
+            .filter(|v| !v.is_empty())
+    };
+    let name = field("名称：")?;
+    let count = name.chars().count();
+    if !(2..=20).contains(&count) {
+        return None;
+    }
+    let description: String = field("说明：")
+        .unwrap_or_default()
+        .chars()
+        .take(80)
+        .collect();
+    Some((name, description))
+}
+
+/// 给计划起名字和写一句说明
+pub async fn plan_name(
+    paths: &AgentPaths,
+    model: &AIModelConfig,
+    profile: &PromptProfile,
+    message: &str,
+    logger: &Logger,
+) -> AppResult<(String, String)> {
+    let run = run_task(
+        paths,
+        &plan_name_task(profile),
+        model,
+        message,
+        logger,
+        |_| {},
+    )
+    .await?;
+    plan_name_from_reply(&run.outcome.text).ok_or_else(|| {
+        logger.warn(
+            "PLAN_NAME",
+            "计划名字不合格，没有采用",
+            Some(&run.outcome.text.chars().take(200).collect::<String>()),
+        );
+        AppError::ExternalServiceError("没能起好名字，计划沿用原来的名字".to_string())
+    })
+}
+
+#[cfg(test)]
+mod plan_name_tests {
+    use super::plan_name_from_reply;
+
+    /// 今天的学习总结点评（D80）：没有单词时不出单词那段，做题与朗读照写，模板没有残留
+    #[test]
+    fn day_tutor_message_lists_sets_and_reads() {
+        let text = super::day_tutor_message(
+            "环保词汇",
+            "标准",
+            "做题答对 5/16",
+            &[],
+            &[(
+                "词汇理解《日常生活环保》：答对 5/16".to_string(),
+                "1. plastic ✗".to_string(),
+            )],
+            &["朗读《A Gift》：读完了".to_string()],
+            &[],
+            "点评一下今天的练习",
+        );
+        assert!(text.contains("■ 词汇理解《日常生活环保》"));
+        assert!(text.contains("朗读《A Gift》"));
+        assert!(!text.contains("【单词拼读】"));
+        assert!(!text.contains("{{"));
+    }
+
+    #[test]
+    fn reads_name_and_description_lines() {
+        assert_eq!(
+            plan_name_from_reply("名称：「旅行英语一周突击」\n说明：把机场和酒店的常用词记牢"),
+            Some((
+                "旅行英语一周突击".to_string(),
+                "把机场和酒店的常用词记牢".to_string()
+            ))
+        );
+        assert_eq!(
+            plan_name_from_reply("名称: 环保词汇").map(|r| r.1),
+            Some(String::new())
+        );
+        assert_eq!(plan_name_from_reply("好的，这是名字"), None);
     }
 }

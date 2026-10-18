@@ -160,6 +160,37 @@ async fn import_inner(
     let mut words: HashMap<&str, NewWordInfo> = HashMap::new();
     let mut books: HashMap<&str, Id> = HashMap::new();
     for b in &pkg.word_books {
+        // 别的电脑学习计划的内部词表（D69）：收进本机的内部词表，同一个词用本机已有的，不新建看得见的词汇本
+        if b.internal {
+            let book_id =
+                crate::repositories::material_word_repository::material_book_conn(&mut tx).await?;
+            books.insert(b.ref_.as_str(), book_id);
+            for w in &b.words {
+                let key = w.word.trim().to_lowercase();
+                let existing = crate::repositories::material_word_repository::find_in_book_conn(
+                    &mut tx, book_id, &key,
+                )
+                .await?;
+                let id = match existing {
+                    Some(id) => id,
+                    None => {
+                        word_repo
+                            .create_batch(&mut tx, &[word_of(w, book_id)])
+                            .await?[0]
+                    }
+                };
+                words.insert(
+                    w.ref_.as_str(),
+                    NewWordInfo {
+                        id,
+                        word: w.word.trim().to_string(),
+                        meaning: w.meaning.clone(),
+                        book_id,
+                    },
+                );
+            }
+            continue;
+        }
         let icon = if b.icon.is_empty() { "book" } else { &b.icon };
         let color = if b.icon_color.is_empty() {
             "blue"
@@ -180,35 +211,7 @@ async fn import_inner(
             .add_tags_conn(&mut tx, book_id, &tag_ids(&b.tags))
             .await?;
         books.insert(b.ref_.as_str(), book_id);
-        let rows: Vec<Word> = b
-            .words
-            .iter()
-            .map(|w| Word {
-                id: 0,
-                word: w.word.trim().to_string(),
-                meaning: w.meaning.clone(),
-                description: w.description.clone(),
-                ipa: w.ipa.clone(),
-                syllables: w.syllables.clone(),
-                phonics_segments: w.phonics_segments.clone(),
-                image_path: None,
-                audio_path: None,
-                part_of_speech: w.part_of_speech.clone(),
-                category_id: None,
-                word_book_id: Some(book_id),
-                pos_abbreviation: w.pos_abbreviation.clone(),
-                pos_english: w.pos_english.clone(),
-                pos_chinese: w.pos_chinese.clone(),
-                phonics_rule: w.phonics_rule.clone(),
-                analysis_explanation: w.analysis_explanation.clone(),
-                examples: w.examples.clone(),
-                kind: crate::types::wordbook::vocab_kind(&w.word).to_string(),
-                phrase_type: w.phrase_type.clone(),
-                separable: w.separable,
-                created_at: String::new(),
-                updated_at: String::new(),
-            })
-            .collect();
+        let rows: Vec<Word> = b.words.iter().map(|w| word_of(w, book_id)).collect();
         let ids = word_repo.create_batch(&mut tx, &rows).await?;
         for (w, id) in b.words.iter().zip(ids) {
             words.insert(
@@ -302,6 +305,8 @@ async fn import_inner(
                         reference_answer: q.reference_answer.clone(),
                         rubric: q.rubric.clone(),
                         sentence_index: q.sentence_index,
+                        word: q.word.clone(),
+                        stem_zh: q.stem_zh.clone(),
                     })
                     .collect(),
                 cloze_distractors: qs.cloze_distractors.clone(),
@@ -484,6 +489,7 @@ async fn import_inner(
                     passage_id: passages[t.passage_ref.as_str()],
                     set_id: t.set_ref.as_deref().and_then(|r| sets.get(r).copied()),
                     mode: t.mode.clone(),
+                    pending: false,
                 })
                 .collect(),
             passage_interval_days: Some(p.passage_interval_days.max(1)),
@@ -777,6 +783,35 @@ fn move_file(from: &Path, to: &Path) -> AppResult<()> {
         .map_err(|e| AppError::InternalError(format!("无法保存收到的文件：{e}")))?;
     let _ = std::fs::remove_file(from);
     Ok(())
+}
+
+/// 包里的一个词 → 要写进词汇本 `book_id` 的单词
+fn word_of(w: &crate::lan::package::PkgWord, book_id: Id) -> Word {
+    Word {
+        id: 0,
+        word: w.word.trim().to_string(),
+        meaning: w.meaning.clone(),
+        description: w.description.clone(),
+        ipa: w.ipa.clone(),
+        syllables: w.syllables.clone(),
+        phonics_segments: w.phonics_segments.clone(),
+        image_path: None,
+        audio_path: None,
+        part_of_speech: w.part_of_speech.clone(),
+        category_id: None,
+        word_book_id: Some(book_id),
+        pos_abbreviation: w.pos_abbreviation.clone(),
+        pos_english: w.pos_english.clone(),
+        pos_chinese: w.pos_chinese.clone(),
+        phonics_rule: w.phonics_rule.clone(),
+        analysis_explanation: w.analysis_explanation.clone(),
+        examples: w.examples.clone(),
+        kind: crate::types::wordbook::vocab_kind(&w.word).to_string(),
+        phrase_type: w.phrase_type.clone(),
+        separable: w.separable,
+        created_at: String::new(),
+        updated_at: String::new(),
+    }
 }
 
 #[cfg(test)]

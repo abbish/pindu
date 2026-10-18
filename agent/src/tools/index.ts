@@ -2,7 +2,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { submitExamplesTool } from "./examples.ts";
 import { MATERIAL_TOOLS } from "./material.ts";
-import { submitGradeTool, submitPassagePlanTool, submitPassageTool, submitQuestionsTool, submitTargetWordsTool, submitTranslationTool } from "./passage.ts";
+import { submitGradeTool, submitPassagePlanTool, submitPassageTool, submitQuestionsTool, submitTargetWordsTool, submitTranslationTool, submitVocabQuestionsTool } from "./passage.ts";
 import { submitPhonicsTool } from "./phonics.ts";
 import { submitSentenceAnalysisTool } from "./sentence.ts";
 import { submitPlanSuggestionsTool, submitSubtitlesTool, submitVideoPlanTool } from "./video.ts";
@@ -11,7 +11,7 @@ import { askUserTool, registerPindu } from "./tutor.ts";
 import { registerSkillRead } from "./skillRead.ts";
 import { submitGeneratedWordsTool, submitTopicSuggestionsTool, submitWordsTool, tokenizeTextTool } from "./words.ts";
 
-export const REDLARK_TOOLS = [tokenizeTextTool, submitWordsTool, submitGeneratedWordsTool, submitPhonicsTool, submitLearningOrderTool, submitExamplesTool, submitPassagePlanTool, submitPassageTool, submitQuestionsTool, submitGradeTool, submitTranslationTool, submitVideoPlanTool, submitPlanSuggestionsTool, submitSubtitlesTool, submitSentenceAnalysisTool, submitTopicSuggestionsTool, submitTargetWordsTool, ...MATERIAL_TOOLS, askUserTool];
+export const REDLARK_TOOLS = [tokenizeTextTool, submitWordsTool, submitGeneratedWordsTool, submitPhonicsTool, submitLearningOrderTool, submitExamplesTool, submitPassagePlanTool, submitPassageTool, submitQuestionsTool, submitVocabQuestionsTool, submitGradeTool, submitTranslationTool, submitVideoPlanTool, submitPlanSuggestionsTool, submitSubtitlesTool, submitSentenceAnalysisTool, submitTopicSuggestionsTool, submitTargetWordsTool, ...MATERIAL_TOOLS, askUserTool];
 
 export default function redlarkTools(pi: ExtensionAPI) {
   for (const tool of REDLARK_TOOLS) pi.registerTool(tool);

@@ -37,7 +37,114 @@ pub fn length_range(level: &str, length: &str) -> (usize, usize) {
     }
 }
 
-/// 题组参数是否合法；不合法返回原因
+/// 词汇理解的题型（都是四选一，代码判分）
+pub const VOCAB_KINDS: [&str; 5] = [
+    "word_match",
+    "word_meaning",
+    "word_context",
+    "word_synonym",
+    "word_fill",
+];
+
+/// 词汇题的数量（配对按组算）
+fn vocab_total(spec: &QuestionSetSpec) -> i64 {
+    spec.word_meaning + spec.word_context + spec.word_synonym + spec.word_fill + spec.word_match
+}
+
+/// 按练习方式检查题组参数：词汇理解只用词汇题型，阅读 / 听力只用原来的四种
+pub fn validate_spec_for(mode: &str, spec: &QuestionSetSpec) -> Result<(), String> {
+    if mode == "vocab" {
+        let check = |name: &str, n: i64| {
+            if (0..=10).contains(&n) {
+                Ok(())
+            } else {
+                Err(format!("{} 的数量应在 0–10 之间", name))
+            }
+        };
+        check("看词选释义", spec.word_meaning)?;
+        check("语境义", spec.word_context)?;
+        check("近义替换", spec.word_synonym)?;
+        check("选词完成句子", spec.word_fill)?;
+        if !(0..=3).contains(&spec.word_match) {
+            return Err("词义配对应在 0–3 组之间".into());
+        }
+        if spec.cloze + spec.choice + spec.true_false + spec.open != 0 {
+            return Err("词汇理解只能出词汇题".into());
+        }
+        if vocab_total(spec) == 0 {
+            return Err("至少要有一道题".into());
+        }
+        return validate_difficulty(spec);
+    }
+    if vocab_total(spec) != 0 {
+        return Err("阅读理解和听力不出词汇题".into());
+    }
+    validate_spec(spec)
+}
+/// 不经过出题弹窗时的默认题量（计划里缺题的练习自动出题用，D71），与 QuestionSetDialog 的默认一致：
+/// 阅读 / 听力按短文水平；词汇理解固定一套（词汇不到 4 个时不出词义配对）。`difficulty` 为「设置 → 素材与计划」的出题难度（auto = 按水平）
+pub fn default_spec(
+    mode: &str,
+    level: &str,
+    difficulty: &str,
+    vocab_count: usize,
+) -> QuestionSetSpec {
+    let difficulty = if difficulty.is_empty() || difficulty == "auto" {
+        if level == "a1" {
+            "basic"
+        } else {
+            "standard"
+        }
+    } else {
+        difficulty
+    };
+    let empty = QuestionSetSpec {
+        cloze: 0,
+        choice: 0,
+        true_false: 0,
+        open: 0,
+        word_meaning: 0,
+        word_context: 0,
+        word_synonym: 0,
+        word_match: 0,
+        word_fill: 0,
+        difficulty: difficulty.to_string(),
+    };
+    if mode == "vocab" {
+        return QuestionSetSpec {
+            word_match: i64::from(vocab_count >= 4),
+            word_meaning: 3,
+            word_context: 3,
+            word_synonym: 2,
+            word_fill: 2,
+            ..empty
+        };
+    }
+    let (cloze, choice, true_false) = match level {
+        "a1" => (4, 2, 3),
+        "a2" => (5, 3, 2),
+        _ => (6, 4, 2),
+    };
+    QuestionSetSpec {
+        cloze,
+        choice,
+        true_false,
+        open: 1,
+        ..empty
+    }
+}
+
+fn validate_difficulty(spec: &QuestionSetSpec) -> Result<(), String> {
+    if !matches!(spec.difficulty.as_str(), "basic" | "standard" | "advanced") {
+        return Err(format!(
+            "难度应为 basic / standard / advanced，收到 {}",
+            spec.difficulty
+        ));
+    }
+    Ok(())
+}
+
+/// 题组参数是否合法（阅读 / 听力）；不合法返回原因
 pub fn validate_spec(spec: &QuestionSetSpec) -> Result<(), String> {
     let check = |name: &str, n: i64, max: i64| {
         if (0..=max).contains(&n) {
@@ -167,7 +274,8 @@ pub fn grade_cloze(answer: &str, given: &str) -> bool {
 /// 客观题是否答对（开放题返回 None；选词填空单独判）
 pub fn grade_objective(question: &PassageQuestion, given: &str) -> Option<bool> {
     match question.kind.as_str() {
-        "choice" | "true_false" | "cloze" => Some(
+        "choice" | "true_false" | "cloze" | "word_meaning" | "word_context" | "word_synonym"
+        | "word_fill" | "word_match" => Some(
             question
                 .answer
                 .as_deref()
@@ -315,6 +423,14 @@ pub fn valid_vocab(text: &str) -> bool {
 }
 
 // ==================== 模型提交的二次校验 ====================
+
+/// 提交里的一个数组字段（没有或不是数组时为空）
+fn list(v: &Value, key: &str) -> Vec<Value> {
+    v.get(key)
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+}
 
 fn text(v: &Value, key: &str) -> String {
     v.get(key)
@@ -575,6 +691,9 @@ pub struct NewQuestion {
     pub reference_answer: Option<String>,
     pub rubric: Vec<String>,
     pub sentence_index: Option<i64>,
+    /// 词汇理解：练的是哪个词、题干句子的中文
+    pub word: Option<String>,
+    pub stem_zh: Option<String>,
 }
 
 /// 校验后的题组（尚未入库）
@@ -614,6 +733,213 @@ fn token_in_sentence<'a>(sentence: &'a str, word: &str) -> Option<&'a str> {
             })
         }
     }
+}
+
+/// `submit_vocab_questions` 的参数 → 合格的词汇理解题组（D66）。不合格的题目丢弃：
+/// 词不是这篇的词汇、句子没用到这个词、不是正好 4 个不重复的选项、答案下标不对、正确的释义里用了这个词本身、中文缺失。
+/// 各题型最多取 `spec` 的数量；用的是原文句子时记下句子序号；一道都不剩时报错
+pub fn vocab_questions_from_submission(
+    details: &Value,
+    targets: &[crate::types::passage::PassageTargetWord],
+    sentences: &[crate::types::passage::PassageSentence],
+    spec: &QuestionSetSpec,
+) -> Result<GeneratedQuestionSet, String> {
+    let want = |kind: &str| match kind {
+        "word_meaning" => spec.word_meaning,
+        "word_context" => spec.word_context,
+        "word_synonym" => spec.word_synonym,
+        "word_fill" => spec.word_fill,
+        _ => 0,
+    };
+    let normalize = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut questions: Vec<NewQuestion> = Vec::new();
+    let mut seen: Vec<(String, String, String)> = Vec::new();
+    for q in list(details, "questions") {
+        let kind = text(&q, "kind");
+        if !VOCAB_KINDS.contains(&kind.as_str())
+            || questions.iter().filter(|x| x.kind == kind).count() as i64 >= want(&kind)
+        {
+            continue;
+        }
+        let Some(target) = targets
+            .iter()
+            .find(|t| t.word.eq_ignore_ascii_case(text(&q, "word").trim()))
+        else {
+            continue;
+        };
+        let sentence = normalize(&text(&q, "sentence"));
+        // 选词完成句子：句子里留一个空（___），不写出这个词；其他题型：句子里要用到这个词
+        let fill = kind == "word_fill";
+        let has_blank = sentence.matches("___").count() >= 1;
+        if sentence.is_empty()
+            || (fill && !has_blank)
+            || (!fill
+                && !text_uses_forms(&sentence, &target.word, &target.forms)
+                && !text_uses(&sentence, &target.word))
+        {
+            continue;
+        }
+        let options: Vec<String> = list(&q, "options")
+            .iter()
+            .filter_map(|o| o.as_str().map(normalize))
+            .collect();
+        let mut lower: Vec<String> = options.iter().map(|o| o.to_lowercase()).collect();
+        lower.sort();
+        lower.dedup();
+        if options.len() != 4 || lower.len() != 4 || options.iter().any(|o| o.is_empty()) {
+            continue;
+        }
+        let Some(answer) = q
+            .get("answer")
+            .and_then(Value::as_i64)
+            .filter(|a| (0..4).contains(a))
+        else {
+            continue;
+        };
+        let correct = &options[answer as usize];
+        if kind == "word_synonym" {
+            if options.iter().any(|o| o.eq_ignore_ascii_case(&target.word)) {
+                continue;
+            }
+        } else if fill {
+            // 正确的那个就是这个词（可以是变形）
+            if !text_uses(correct, &target.word) {
+                continue;
+            }
+        } else if text_uses(correct, &target.word) {
+            continue;
+        }
+        let (sentence_zh, meaning_zh, explanation) = (
+            text(&q, "sentence_zh"),
+            text(&q, "meaning_zh"),
+            text(&q, "explanation"),
+        );
+        if sentence_zh.is_empty() || meaning_zh.is_empty() || explanation.is_empty() {
+            continue;
+        }
+        let key = (
+            kind.clone(),
+            target.word.to_lowercase(),
+            sentence.to_lowercase(),
+        );
+        if seen.contains(&key) {
+            continue;
+        }
+        seen.push(key);
+        let sentence_index = sentences
+            .iter()
+            .position(|s| normalize(&s.en).eq_ignore_ascii_case(&sentence))
+            .map(|i| i as i64);
+        questions.push(NewQuestion {
+            kind,
+            stem: sentence,
+            options,
+            answer: Some(answer.to_string()),
+            explanation: Some(format!(
+                "「{}」在这里是「{}」。{}",
+                target.word, meaning_zh, explanation
+            )),
+            reference_answer: None,
+            rubric: Vec::new(),
+            sentence_index,
+            word: Some(target.word.clone()),
+            stem_zh: Some(sentence_zh),
+        });
+    }
+    questions.extend(match_groups(details, targets, spec.word_match));
+    if questions.is_empty() {
+        return Err("没有合格的题目".into());
+    }
+    // 按题型排好（看词选释义 → 语境义 → 近义替换），同一题型里保持 AI 给的顺序
+    questions.sort_by_key(|q| VOCAB_KINDS.iter().position(|k| *k == q.kind));
+    Ok(GeneratedQuestionSet {
+        questions,
+        cloze_distractors: Vec::new(),
+    })
+}
+
+/// 词义配对（`match_groups`）→ 每个词一道题：同一组共用一份打乱的定义列表（词条的定义 + 0–2 条干扰定义），answer 是它的定义下标。
+/// 一组至少 4 个合格的词才要（词是这篇的词汇、不重复、定义不空且不出现这个词本身）；定义不能重复；最多 `groups` 组
+fn match_groups(
+    details: &Value,
+    targets: &[crate::types::passage::PassageTargetWord],
+    groups: i64,
+) -> Vec<NewQuestion> {
+    let normalize = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut out = Vec::new();
+    for g in list(details, "match_groups")
+        .iter()
+        .take(groups.max(0) as usize)
+    {
+        let mut items: Vec<(String, String, String)> = Vec::new();
+        for item in list(g, "items") {
+            let Some(target) = targets
+                .iter()
+                .find(|t| t.word.eq_ignore_ascii_case(text(&item, "word").trim()))
+            else {
+                continue;
+            };
+            let definition = normalize(&text(&item, "definition"));
+            if definition.is_empty()
+                || text_uses(&definition, &target.word)
+                || items.iter().any(|(w, d, _)| {
+                    w.eq_ignore_ascii_case(&target.word) || d.eq_ignore_ascii_case(&definition)
+                })
+            {
+                continue;
+            }
+            items.push((target.word.clone(), definition, text(&item, "meaning_zh")));
+            if items.len() == 8 {
+                break;
+            }
+        }
+        if items.len() < 4 {
+            continue;
+        }
+        let mut definitions: Vec<String> = items.iter().map(|(_, d, _)| d.clone()).collect();
+        for extra in list(g, "extra_definitions")
+            .iter()
+            .filter_map(Value::as_str)
+            .map(normalize)
+        {
+            if definitions.len() >= items.len() + 2 {
+                break;
+            }
+            if !extra.is_empty()
+                && !definitions.iter().any(|d| d.eq_ignore_ascii_case(&extra))
+                && !items.iter().any(|(w, ..)| text_uses(&extra, w))
+            {
+                definitions.push(extra);
+            }
+        }
+        // 打乱定义：按文字的散列排（同一组每次一样，和词的顺序无关）
+        let hash = |s: &str| {
+            s.bytes().fold(1469598103934665603u64, |h, b| {
+                (h ^ b as u64).wrapping_mul(1099511628211)
+            })
+        };
+        definitions.sort_by_key(|d| hash(d));
+        for (word, definition, meaning_zh) in items {
+            let answer = definitions
+                .iter()
+                .position(|d| *d == definition)
+                .unwrap_or(0);
+            out.push(NewQuestion {
+                kind: "word_match".into(),
+                stem: word.clone(),
+                options: definitions.clone(),
+                answer: Some(answer.to_string()),
+                explanation: (!meaning_zh.is_empty())
+                    .then(|| format!("「{}」是「{}」。", word, meaning_zh)),
+                reference_answer: None,
+                rubric: Vec::new(),
+                sentence_index: None,
+                word: Some(word),
+                stem_zh: None,
+            });
+        }
+    }
+    out
 }
 
 /// `submit_questions` 的参数 → 合格的题组。不合格的题目丢弃；各题型最多取 `spec` 的数量；一道都不剩时报错
@@ -673,6 +999,8 @@ pub fn questions_from_submission(
                 reference_answer: None,
                 rubric: Vec::new(),
                 sentence_index: Some(index),
+                word: None,
+                stem_zh: None,
             },
         ));
     }
@@ -699,6 +1027,8 @@ pub fn questions_from_submission(
                 reference_answer: None,
                 rubric: Vec::new(),
                 sentence_index: None,
+                word: None,
+                stem_zh: None,
             });
         }
     }
@@ -717,6 +1047,8 @@ pub fn questions_from_submission(
                 reference_answer: None,
                 rubric: Vec::new(),
                 sentence_index: None,
+                word: None,
+                stem_zh: None,
             });
         }
     }
@@ -734,6 +1066,8 @@ pub fn questions_from_submission(
                 reference_answer: reference,
                 rubric,
                 sentence_index: None,
+                word: None,
+                stem_zh: None,
             });
         }
     }
@@ -1021,8 +1355,178 @@ mod tests {
             choice,
             true_false,
             open,
+            word_meaning: 0,
+            word_context: 0,
+            word_synonym: 0,
+            word_match: 0,
+            word_fill: 0,
             difficulty: "standard".into(),
         }
+    }
+
+    fn vocab_spec(meaning: i64, context: i64, synonym: i64) -> QuestionSetSpec {
+        QuestionSetSpec {
+            word_meaning: meaning,
+            word_context: context,
+            word_synonym: synonym,
+            word_match: 0,
+            word_fill: 0,
+            ..spec(0, 0, 0, 0)
+        }
+    }
+
+    #[test]
+    fn vocab_spec_only_allows_vocab_kinds() {
+        assert!(validate_spec_for("vocab", &vocab_spec(4, 4, 2)).is_ok());
+        assert!(validate_spec_for("vocab", &vocab_spec(0, 0, 0)).is_err());
+        assert!(validate_spec_for("vocab", &vocab_spec(11, 0, 0)).is_err());
+        assert!(validate_spec_for(
+            "vocab",
+            &QuestionSetSpec {
+                choice: 1,
+                ..vocab_spec(1, 0, 0)
+            }
+        )
+        .is_err());
+        assert!(validate_spec_for("reading", &vocab_spec(1, 0, 0)).is_err());
+        assert!(validate_spec_for("listening", &spec(0, 3, 2, 0)).is_ok());
+    }
+
+    #[test]
+    fn vocab_questions_keep_only_valid_ones() {
+        let target = |w: &str| crate::types::passage::PassageTargetWord {
+            word_id: None,
+            word: w.into(),
+            required: false,
+            meaning: Some("给".into()),
+            forms: vec![],
+        };
+        let targets = vec![target("give"), target("ticket")];
+        let q = |kind: &str, word: &str, sentence: &str, options: [&str; 4], answer: i64| {
+            json!({
+                "kind": kind, "word": word, "sentence": sentence, "options": options, "answer": answer,
+                "sentence_zh": "中文", "meaning_zh": "意思", "explanation": "原因",
+            })
+        };
+        let ok_options = [
+            "to hand something to someone",
+            "to stop trying",
+            "to make a sound",
+            "to break apart",
+        ];
+        let details = json!({ "questions": [
+            // 原文句子：记下句子序号
+            q("word_context", "give", "Tom gave his tickets to Ann.", ok_options, 0),
+            // 不是这篇的词汇：丢掉
+            q("word_meaning", "apple", "I eat an apple.", ok_options, 0),
+            // 句子里没用到这个词：丢掉
+            q("word_meaning", "give", "Thank you very much.", ok_options, 0),
+            // 正确释义里用了这个词本身：丢掉
+            q("word_meaning", "give", "Give me the cup.", ["to give something", "to stop", "to sing", "to run"], 0),
+            // 只有 3 个选项：丢掉（用数组补一个空串会被当成空选项）
+            json!({ "kind": "word_meaning", "word": "give", "sentence": "Give me the cup.", "options": ["a", "b", "c"], "answer": 0,
+                    "sentence_zh": "中", "meaning_zh": "意", "explanation": "解" }),
+            // 近义替换：合格
+            q("word_synonym", "ticket", "I lost my ticket.", ["pass", "ticket stub book", "coin", "letter"], 0),
+            // 超过请求数量的同题型：不要
+            q("word_context", "ticket", "The tickets are cheap.", ["a card that lets you travel", "a coin", "a song", "a road"], 0),
+        ]});
+        let sentences = vec![PassageSentence {
+            en: "Tom gave his tickets to Ann.".into(),
+            zh: String::new(),
+            paragraph: false,
+            start_ms: None,
+            end_ms: None,
+        }];
+        let set =
+            vocab_questions_from_submission(&details, &targets, &sentences, &vocab_spec(1, 1, 1))
+                .unwrap();
+        let kinds: Vec<&str> = set.questions.iter().map(|q| q.kind.as_str()).collect();
+        assert_eq!(kinds, ["word_context", "word_synonym"]);
+        assert_eq!(set.questions[0].sentence_index, Some(0));
+        assert_eq!(set.questions[0].word.as_deref(), Some("give"));
+        assert_eq!(set.questions[0].stem_zh.as_deref(), Some("中文"));
+        assert!(set.questions[0]
+            .explanation
+            .as_deref()
+            .unwrap()
+            .contains("意思"));
+        // 一道都不剩：报错
+        assert!(vocab_questions_from_submission(
+            &json!({ "questions": [] }),
+            &targets,
+            &sentences,
+            &vocab_spec(1, 0, 0)
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn word_fill_and_match_groups() {
+        let target = |w: &str| crate::types::passage::PassageTargetWord {
+            word_id: None,
+            word: w.into(),
+            required: false,
+            meaning: None,
+            forms: vec![],
+        };
+        let targets: Vec<_> = ["variable", "coefficient", "constant", "term", "product"]
+            .iter()
+            .map(|w| target(w))
+            .collect();
+        let spec = QuestionSetSpec {
+            word_fill: 1,
+            word_match: 1,
+            ..vocab_spec(0, 0, 0)
+        };
+        let fill = |sentence: &str, options: [&str; 4], answer: i64| {
+            json!({ "kind": "word_fill", "word": "coefficient", "sentence": sentence, "options": options, "answer": answer,
+                    "sentence_zh": "中", "meaning_zh": "系数", "explanation": "解" })
+        };
+        let item = |w: &str, d: &str| json!({ "word": w, "definition": d, "meaning_zh": "意思" });
+        let details = json!({
+            "questions": [
+                // 没有空：丢掉
+                fill("In 7y, 7 is the coefficient.", ["coefficient", "constant", "term", "variable"], 0),
+                // 正确的不是这个词：丢掉
+                fill("In 7y, 7 is the ___.", ["constant", "coefficient", "term", "variable"], 0),
+                fill("In the term 7y, 7 is the ___.", ["constant", "coefficient", "term", "variable"], 1),
+            ],
+            "match_groups": [{
+                "items": [
+                    item("variable", "A letter used to represent an unknown number."),
+                    item("coefficient", "The number in front of a letter."),
+                    item("constant", "A number that does not change."),
+                    item("term", "Each part of an expression separated by + or - signs."),
+                    // 定义里用了这个词本身：这一条丢掉，其余 4 个够一组
+                    item("product", "The product of two numbers."),
+                ],
+                "extra_definitions": ["The result of dividing one number by another.", "A small raised number."],
+            }],
+        });
+        let set = vocab_questions_from_submission(&details, &targets, &[], &spec).unwrap();
+        let kinds: Vec<&str> = set.questions.iter().map(|q| q.kind.as_str()).collect();
+        assert_eq!(
+            kinds,
+            [
+                "word_match",
+                "word_match",
+                "word_match",
+                "word_match",
+                "word_fill"
+            ]
+        );
+        // 配对：同一份定义（4 + 2 条干扰），每个词的答案指向自己的定义
+        let defs = &set.questions[0].options;
+        assert_eq!(defs.len(), 6);
+        for q in &set.questions[..4] {
+            assert_eq!(&q.options, defs);
+            let i: usize = q.answer.as_deref().unwrap().parse().unwrap();
+            assert!(!defs[i]
+                .to_lowercase()
+                .contains(&q.word.as_deref().unwrap().to_lowercase()));
+        }
+        assert_eq!(set.questions[4].stem, "In the term 7y, 7 is the ___.");
     }
 
     fn sentences() -> Vec<PassageSentence> {
@@ -1101,6 +1605,8 @@ mod tests {
             reference_answer: None,
             rubric: vec![],
             sentence_index: None,
+            word: None,
+            stem_zh: None,
         };
         assert_eq!(grade_objective(&q, "False"), Some(true));
         assert_eq!(grade_objective(&q, "true"), Some(false));

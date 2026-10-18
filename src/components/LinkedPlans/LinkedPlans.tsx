@@ -65,7 +65,7 @@ export const LinkedPlanList: React.FC<{
         const progress = plan.progress_percentage ?? 0;
         const content = [
           plan.total_words > 0 && `${plan.total_words} 个单词`,
-          plan.total_passages > 0 && `${plan.total_passages} 篇短文`,
+          plan.total_passages > 0 && `${plan.total_passages} 个练习素材`,
           plan.study_period_days ? `周期 ${plan.study_period_days} 天` : null,
         ];
         return (

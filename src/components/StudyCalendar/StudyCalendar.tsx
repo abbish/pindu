@@ -120,7 +120,7 @@ export const StudyCalendar: React.FC<StudyCalendarProps> = ({ planId }) => {
                       <div className="flex flex-wrap gap-0.5 text-[10px] leading-tight">
                         {day.new_words_count > 0 && <span className="rounded bg-accent px-1 text-accent-foreground">新{day.new_words_count}</span>}
                         {day.review_words_count > 0 && <span className="rounded bg-secondary px-1 text-secondary-foreground">复{day.review_words_count}</span>}
-                        {day.passage_tasks > 0 && <span className="rounded border px-1 text-foreground">文{day.passage_tasks}</span>}
+                        {day.passage_tasks > 0 && <span className="rounded border px-1 text-foreground">练{day.passage_tasks}</span>}
                       </div>
                       <div className="mt-auto h-1 overflow-hidden rounded-full bg-muted">
                         <div className="h-full rounded-full bg-brand" style={{ width: `${day.progress_percentage || 0}%` }} />
@@ -137,7 +137,7 @@ export const StudyCalendar: React.FC<StudyCalendarProps> = ({ planId }) => {
                     {day.total_words_count > 0 && (
                       <div>新学 {day.new_words_count} · 复习 {day.review_words_count} · 已练 {day.completed_words_count}/{day.total_words_count}</div>
                     )}
-                    {day.passage_tasks > 0 && <div>短文 {day.passage_tasks} 篇 · 已完成 {day.passage_completed}</div>}
+                    {day.passage_tasks > 0 && <div>做题与朗读 {day.passage_tasks} 项 · 已完成 {day.passage_completed}</div>}
                   </TooltipContent>
                 </Tooltip>
               ) : (
@@ -156,7 +156,7 @@ export const StudyCalendar: React.FC<StudyCalendarProps> = ({ planId }) => {
         <span className="inline-flex items-center gap-1.5">
           <span className="rounded bg-accent px-1 text-accent-foreground">新</span>新学
           <span className="rounded bg-secondary px-1 text-secondary-foreground">复</span>复习
-          <span className="rounded border px-1 text-foreground">文</span>短文
+          <span className="rounded border px-1 text-foreground">练</span>做题与朗读
         </span>
       </div>
     </div>

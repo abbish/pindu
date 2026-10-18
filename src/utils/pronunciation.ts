@@ -37,7 +37,7 @@ export function bandOf(score: number, strictness: Strictness): Band {
   return score >= good ? 'good' : score >= close ? 'close' : 'retry';
 }
 
-/** 一次单词练习的跟读汇总 */
+/** 一次单词拼读的跟读汇总 */
 export interface PracticePronunciation {
   /** 跟读过的词数 */
   read: number;

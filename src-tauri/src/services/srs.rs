@@ -17,11 +17,14 @@ pub const MAX_BOX: i32 = INTERVALS.len() as i32;
 /// 掌握等级（与 `practice_metrics::SRS_MASTERED_BOX` 一致）
 pub const MASTERED_BOX: i32 = 4;
 
+/// 计划的练法（D70）
+pub const PRACTICE_MODES: [&str; 3] = ["sprint", "standard", "thorough"];
+
 /// 一个词在一次练习中的结果
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
-    /// 新词学完
-    Learned,
+    /// 新词学完；easy = 每一步第一次就写对、当轮小测也没错
+    Learned { easy: bool },
     /// 复习首次作答
     Reviewed { correct: bool },
 }
@@ -34,10 +37,48 @@ pub struct MemoryState {
     pub lapsed: bool,
 }
 
-/// 下一个记忆状态（纯函数）
+/// 标准练法的复习间隔（D72）：整个计划在用户选的周期里完成，间隔比记忆曲线短
+pub const STANDARD_INTERVALS: [i64; 5] = [1, 2, 4, 7, 14];
+
+/// 按计划练法的下一个记忆状态（D70）：
+/// - 突击：学完直接记为掌握，不再安排复习（突击计划不同步复习）；
+/// - 标准：一次就写对的新词从 2 级开始（跳过第二天那次复习）；
+/// - 扎实：原来的规则。
+pub fn next_state_in(
+    mode: &str,
+    current_box: i32,
+    outcome: Outcome,
+    today: NaiveDate,
+) -> MemoryState {
+    match (mode, outcome) {
+        ("sprint", Outcome::Learned { .. }) => MemoryState {
+            box_level: MASTERED_BOX,
+            due: today + Duration::days(INTERVALS[(MASTERED_BOX - 1) as usize]),
+            lapsed: false,
+        },
+        ("standard", _) => {
+            // 标准：一次就对的新词从 2 级开始；间隔用标准练法的（D72）
+            let state = match outcome {
+                Outcome::Learned { easy: true } => MemoryState {
+                    box_level: 2,
+                    due: today,
+                    lapsed: false,
+                },
+                _ => next_state(current_box, outcome, today),
+            };
+            MemoryState {
+                due: today + Duration::days(STANDARD_INTERVALS[(state.box_level - 1) as usize]),
+                ..state
+            }
+        }
+        _ => next_state(current_box, outcome, today),
+    }
+}
+
+/// 下一个记忆状态（纯函数，扎实练法的规则）
 pub fn next_state(current_box: i32, outcome: Outcome, today: NaiveDate) -> MemoryState {
     let (box_level, lapsed) = match outcome {
-        Outcome::Learned => (1, false),
+        Outcome::Learned { .. } => (1, false),
         Outcome::Reviewed { correct: true } => ((current_box.max(1) + 1).min(MAX_BOX), false),
         Outcome::Reviewed { correct: false } => (1, true),
     };
@@ -60,10 +101,24 @@ pub async fn apply_session_results(
     results: &[(i64, Outcome)],
     today: NaiveDate,
 ) -> AppResult<()> {
+    let mode = SrsRepository::practice_mode_conn(conn, plan_id).await?;
+    // 标准练法（D72）：复习不排到计划结束日之后（到期计划就结束，最后几天把该复习的都复习一遍）
+    let end = if mode == "standard" {
+        SrsRepository::plan_end_date_conn(conn, plan_id)
+            .await?
+            .and_then(|d| crate::time::parse_date(&d))
+            .filter(|end| *end >= today)
+    } else {
+        None
+    };
     for (word_id, outcome) in results {
+        // 熟词（标为「我会了」的）不在结果里改动
         let current = SrsRepository::current_box_conn(conn, plan_id, *word_id).await?;
         let Some(current) = current else { continue };
-        let next = next_state(current, *outcome, today);
+        let mut next = next_state_in(&mode, current, *outcome, today);
+        if let Some(end) = end {
+            next.due = next.due.min(end.max(today + Duration::days(1)));
+        }
         SrsRepository::save_state_conn(
             conn,
             plan_id,
@@ -135,6 +190,52 @@ pub async fn begin_write(pool: &SqlitePool) -> AppResult<Transaction<'static, Sq
     Ok(pool.begin_with("BEGIN IMMEDIATE").await?)
 }
 
+/// 标准练法的计划（D72）过了用户选的周期就结束：进行中的、结束日已过的自动完成（启动时、日历与今日日程前调用）
+pub async fn finish_expired_periods(
+    pool: &std::sync::Arc<SqlitePool>,
+    logger: std::sync::Arc<crate::logger::Logger>,
+) -> AppResult<()> {
+    let today = crate::time::format_date(crate::time::local_today());
+    let plans = crate::repositories::study_plan_repository::StudyPlanRepository::new(
+        pool.clone(),
+        logger.clone(),
+    );
+    for plan_id in SrsRepository::expired_standard_plans(pool, &today).await? {
+        let mut tx = begin_write(pool).await?;
+        // 同时被别处改了状态：跳过，下次再看
+        match plans
+            .transition_conn(
+                &mut tx,
+                plan_id,
+                &["Active"],
+                "Completed",
+                crate::repositories::study_plan_repository::StatusChange {
+                    set_actual_end: true,
+                    ..Default::default()
+                },
+                "完成",
+                "计划周期结束，自动完成",
+            )
+            .await
+        {
+            Ok(_) => {
+                tx.commit().await?;
+                logger.info(
+                    "SRS",
+                    &format!("计划 {plan_id} 的周期到了（{today} 之前结束），自动完成"),
+                );
+            }
+            Err(crate::error::AppError::ValidationError(_)) => {}
+            Err(e) => logger.warn(
+                "SRS",
+                &format!("计划 {plan_id} 的周期到了，但没能自动完成"),
+                Some(&e.to_string()),
+            ),
+        }
+    }
+    Ok(())
+}
+
 /// 所有待开始 / 进行中计划的今日复习同步（启动时、日历与今日日程前调用）
 pub async fn sync_all_today(pool: &SqlitePool) -> AppResult<()> {
     let today = crate::time::local_today();
@@ -158,7 +259,8 @@ pub async fn plan_overview(
         ));
     }
     let today = crate::time::format_date(crate::time::local_today());
-    let (boxes, due_today, next_due_date) = SrsRepository::overview(pool, plan_id, &today).await?;
+    let (boxes, skipped, due_today, next_due_date) =
+        SrsRepository::overview(pool, plan_id, &today).await?;
     let count_of = |b: i32| {
         boxes
             .iter()
@@ -173,6 +275,7 @@ pub async fn plan_overview(
         total,
         not_started,
         learned: total - not_started,
+        skipped,
         mastered: boxes
             .iter()
             .filter(|(b, _)| *b >= MASTERED_BOX)
@@ -205,7 +308,7 @@ mod tests {
     #[test]
     fn leitner_boxes_expand_on_success_and_reset_on_failure() {
         let today = d("2026-10-07");
-        let learned = next_state(0, Outcome::Learned, today);
+        let learned = next_state(0, Outcome::Learned { easy: false }, today);
         assert_eq!((learned.box_level, learned.due), (1, d("2026-10-08")));
         // 1 → 2（3 天）→ 3（7 天）→ 4（14 天，掌握）→ 5（30 天）→ 5
         let mut b = 1;
@@ -226,6 +329,106 @@ mod tests {
             next_state(0, Outcome::Reviewed { correct: true }, today).box_level,
             2
         );
+    }
+
+    #[test]
+    fn learned_state_depends_on_practice_mode() {
+        let today = d("2026-10-07");
+        let easy = Outcome::Learned { easy: true };
+        let hard = Outcome::Learned { easy: false };
+        assert_eq!(next_state_in("thorough", 0, easy, today).box_level, 1);
+        assert_eq!(next_state_in("standard", 0, hard, today).box_level, 1);
+        let s = next_state_in("standard", 0, easy, today);
+        assert_eq!(
+            (s.box_level, s.due),
+            (2, d("2026-10-09")),
+            "标准练法的间隔更短（D72）"
+        );
+        let s = next_state_in("standard", 2, Outcome::Reviewed { correct: true }, today);
+        assert_eq!((s.box_level, s.due), (3, d("2026-10-11")));
+        assert_eq!(
+            next_state_in("sprint", 0, hard, today).box_level,
+            MASTERED_BOX
+        );
+        // 长期记忆（扎实）的复习照记忆曲线
+        assert_eq!(
+            next_state_in("thorough", 2, Outcome::Reviewed { correct: true }, today).due,
+            d("2026-10-14")
+        );
+    }
+
+    /// 标准练法（D72）：复习不排到计划结束日之后；结束日已过的进行中计划自动完成
+    #[tokio::test]
+    async fn standard_reviews_stay_inside_the_period_and_expired_plans_finish() {
+        use crate::test_support::{memory_pool, seed_schedule, test_logger};
+        let pool = memory_pool().await;
+        let fx = seed_schedule(&pool, 1).await;
+        let today = crate::time::local_today();
+        let fmt = |d: NaiveDate| d.format("%Y-%m-%d").to_string();
+        sqlx::query("UPDATE study_plans SET practice_mode = 'standard', end_date = ? WHERE id = ?")
+            .bind(fmt(today + Duration::days(2)))
+            .bind(fx.plan_id)
+            .execute(pool.as_ref())
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO study_plan_words (plan_id, word_id, srs_box) VALUES (?, ?, 3)")
+            .bind(fx.plan_id)
+            .bind(fx.word_ids[0])
+            .execute(pool.as_ref())
+            .await
+            .unwrap();
+        let mut tx = pool.begin().await.unwrap();
+        apply_session_results(
+            &mut tx,
+            fx.plan_id,
+            &[(fx.word_ids[0], Outcome::Reviewed { correct: true })],
+            today,
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let due: String =
+            sqlx::query_scalar("SELECT srs_due FROM study_plan_words WHERE plan_id = ?")
+                .bind(fx.plan_id)
+                .fetch_one(pool.as_ref())
+                .await
+                .unwrap();
+        assert_eq!(
+            due,
+            fmt(today + Duration::days(2)),
+            "4 级本该 7 天后复习，封顶到结束日"
+        );
+
+        // 结束日已过、但还有没练的新词日（漏练了）：不自动结束，留着补
+        sqlx::query("UPDATE study_plans SET end_date = ? WHERE id = ?")
+            .bind(fmt(today - Duration::days(1)))
+            .bind(fx.plan_id)
+            .execute(pool.as_ref())
+            .await
+            .unwrap();
+        finish_expired_periods(&pool, test_logger()).await.unwrap();
+        let status: String =
+            sqlx::query_scalar("SELECT unified_status FROM study_plans WHERE id = ?")
+                .bind(fx.plan_id)
+                .fetch_one(pool.as_ref())
+                .await
+                .unwrap();
+        assert_eq!(status, "Active");
+
+        // 新词日都练完了：到期自动完成
+        sqlx::query("UPDATE study_plan_schedules SET status = 'completed' WHERE plan_id = ?")
+            .bind(fx.plan_id)
+            .execute(pool.as_ref())
+            .await
+            .unwrap();
+        finish_expired_periods(&pool, test_logger()).await.unwrap();
+        let status: String =
+            sqlx::query_scalar("SELECT unified_status FROM study_plans WHERE id = ?")
+                .bind(fx.plan_id)
+                .fetch_one(pool.as_ref())
+                .await
+                .unwrap();
+        assert_eq!(status, "Completed");
     }
 
     #[test]

@@ -63,9 +63,15 @@ pub struct StudyPlanWithProgress {
     /// 练习内容：words / passages / both
     #[serde(default = "default_practice_content")]
     pub practice_content: String,
+    /// 单词拼读的练习方法（D70）：sprint 突击 / standard 标准 / thorough 长期记忆
+    #[serde(default = "thorough_mode")]
+    pub practice_mode: String,
     /// 短文每几天一篇
     #[serde(default = "default_passage_interval")]
     pub passage_interval_days: i64,
+    /// 每个排期日排几项练习（D72）
+    #[serde(default = "one")]
+    pub passage_per_day: i64,
     /// 计划里的短文任务数 / 已完成数
     #[serde(default)]
     pub total_passages: i64,
@@ -112,7 +118,7 @@ pub struct StudyStatistics {
     pub words_mastered: i32,
     /// 一次答对率（%）
     pub average_accuracy: f64,
-    /// 连续学习天数（单词练习 + 短文）
+    /// 连续学习天数（单词拼读 + 短文）
     pub streak_days: i32,
 }
 
@@ -129,9 +135,9 @@ pub struct DailyLearningActivity {
     pub passages: i32,
 }
 
-// ==================== 单词练习相关类型 ====================
+// ==================== 单词拼读相关类型 ====================
 
-/// 单词练习步骤枚举
+/// 单词拼读步骤枚举
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum WordPracticeStep {
     Step1 = 1, // 显示完整信息（单词+音标+中文+音节+拼读）
@@ -177,7 +183,7 @@ pub struct PracticeWordInfo {
     pub examples: Vec<crate::types::wordbook::WordExample>,
 }
 
-/// 单词练习状态
+/// 单词拼读状态
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct WordPracticeState {
     #[serde(rename = "wordId")]
@@ -208,6 +214,12 @@ pub struct WordPracticeState {
     /// 当轮小测结果（没做为 null）
     #[serde(rename = "reviewCorrect", default)]
     pub review_correct: Option<bool>,
+    /// 复习方式（D70）：spell 默写 / recognize 认读（标准练法里等级 1–2、没答错过的复习词）
+    #[serde(rename = "reviewMode", default = "spell_mode")]
+    pub review_mode: String,
+    /// 熟词（标为「我会了」）：练习里不再出题，不计入本次结果
+    #[serde(default)]
+    pub known: bool,
     #[serde(rename = "startTime")]
     pub start_time: String, // 开始时间
     #[serde(rename = "endTime")]
@@ -239,6 +251,9 @@ pub struct PracticeSession {
     pub pause_count: i32, // 暂停次数
     #[serde(rename = "wordStates")]
     pub word_states: Vec<WordPracticeState>,
+    /// 计划的练法（D70）：sprint / standard / thorough；练习页按它决定新词走几步、当轮小测考哪些
+    #[serde(rename = "practiceMode", default = "thorough_mode")]
+    pub practice_mode: String,
     pub completed: bool,
     #[serde(rename = "createdAt")]
     pub created_at: String,
@@ -261,6 +276,12 @@ pub struct PracticeResult {
     pub total_words: i32,
     #[serde(rename = "passedWords")]
     pub passed_words: i32, // 三步全对的单词数
+    /// 这次标为熟词（「我会了」）的词数：不计入总数与通过数
+    #[serde(rename = "knownWords", default)]
+    pub known_words: i32,
+    /// 加练：这个日程之前已经练完过，这次不改记忆等级
+    #[serde(default)]
+    pub extra: bool,
     #[serde(rename = "totalSteps")]
     pub total_steps: i32, // 该考的步骤数（新词 3 步，复习词 1 步）
     #[serde(rename = "correctSteps")]
@@ -494,6 +515,9 @@ pub struct StudyPlanWord {
     /// 记忆等级：0 未学，1–5（≥4 为掌握）
     #[serde(default)]
     pub memory_box: i32,
+    /// 熟词（D70）：学习者标为「我会了」，算掌握、不再复习，可以撤销
+    #[serde(default)]
+    pub known: bool,
     /// 下次复习日期（本地 YYYY-MM-DD）
     #[serde(default)]
     pub next_review_date: Option<String>,
@@ -551,6 +575,11 @@ pub struct CalendarPassageTask {
     pub mode: String,
     /// 视频切片（只读任务即「看视频跟读」）
     pub is_video: bool,
+    /// 词汇本的练习任务（D69）
+    pub word_book_id: Option<Id>,
+    /// 等待出题（D71）
+    #[serde(default)]
+    pub awaiting_set: bool,
     pub completed: bool,
     /// 计划状态（与 CalendarStudyPlan 同一种取值）：只有待开始 / 进行中的计划能练
     pub unified_status: StudyPlanLifecycleStatus,
@@ -607,7 +636,7 @@ pub struct CalendarMonthResponse {
 pub struct CalendarMonthlyStats {
     /// 当月天数
     pub total_days: i32,
-    /// 有学习活动的天数（单词练习 + 短文）
+    /// 有学习活动的天数（单词拼读 + 短文）
     pub study_days: i32,
     /// 练过单词的天数
     pub word_days: i32,
@@ -625,7 +654,7 @@ pub struct StudyPlanStatistics {
     pub actual_progress_percentage: f64,
     /// 一次答对率：每步第一次作答答对的比例（%）
     pub average_accuracy_rate: f64,
-    /// 该计划的连续学习天数（单词练习 + 短文）
+    /// 该计划的连续学习天数（单词拼读 + 短文）
     pub streak_days: i32,
     /// 计划周期（开始到结束的自然日，含巩固期）
     pub total_days: i64,
@@ -638,11 +667,13 @@ pub struct StudyPlanStatistics {
     /// 周期里每天一格（按日期）
     pub days: Vec<PlanDay>,
     pub total_words: i64,
-    /// 已掌握的单词数（记忆等级 ≥ 4）
+    /// 已掌握的单词数（记忆等级 ≥ 4，含跳过的）
     pub completed_words: i64,
-    /// 已学的单词数（完成过一次含该词的练习，记忆等级 ≥ 1）
+    /// 已学的单词数（完成过一次含该词的练习，记忆等级 ≥ 1，含跳过的）
     pub learned_words: i64,
-    /// 累计练习时长（毫秒，不含暂停；单词练习 + 短文作答）
+    /// 其中点了「我已掌握」跳过的单词数（算掌握，另外标出来）
+    pub skipped_words: i64,
+    /// 累计练习时长（毫秒，不含暂停；单词拼读 + 短文作答）
     pub total_active_ms: i64,
 }
 
@@ -763,7 +794,23 @@ pub struct PracticeStepRecord {
 }
 
 /// 作答记录类型
-pub const RECORD_KINDS: [&str; 3] = ["learn", "retry", "review"];
+/// learn 首次作答 / retry 纠正后重考 / review 当轮小测 / skip 一次写对后免做的步骤（算首答对，D70）/
+/// recognize 认读复习的作答（算第三步首答，D70）
+pub const RECORD_KINDS: [&str; 5] = ["learn", "retry", "review", "skip", "recognize"];
+/// 算作首答的记录类型（正确率、本次通过、日程完成数共用）
+pub const FIRST_ANSWER_KINDS: [&str; 3] = ["learn", "skip", "recognize"];
+
+fn spell_mode() -> String {
+    "spell".to_string()
+}
+
+fn one() -> i64 {
+    1
+}
+
+fn thorough_mode() -> String {
+    "thorough".to_string()
+}
 
 /// 一次完成的学习会话（写入 study_sessions）
 #[derive(Debug, Clone)]
@@ -794,6 +841,8 @@ pub struct PlanMemoryOverview {
     pub not_started: i64,
     /// 已学过（等级 ≥ 1）
     pub learned: i64,
+    /// 其中点了「我已掌握」跳过的（算掌握，另外标出来）
+    pub skipped: i64,
     /// 已掌握（等级 ≥ 4）
     pub mastered: i64,
     /// 今天到期（含之前到期未练）的复习数

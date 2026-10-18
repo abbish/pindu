@@ -5,10 +5,8 @@ import { Switch } from '@/components/ui/switch';
 import { PageError } from '@/components/PageError';
 import { useToast } from '@/components/Toast/ToastContainer';
 import { SettingsPanel, SettingsRow, SettingsSection } from '@/components/SettingsLayout/SettingsLayout';
-import { PASSAGE_INTERVAL_OPTIONS, intervalLabel } from '@/components/PlanPassagePicker';
 import { setCachedMaterialSettings } from '@/hooks/useMaterialSettings';
 import { tagService } from '@/services/tagService';
-import { DAILY_NEW_WORDS_OPTIONS } from '@/utils/planParams';
 import { PICK_DIFFICULTY_OPTIONS, PICK_FREQUENCY_OPTIONS } from '@/utils/passage';
 import type { MaterialSettings as Settings } from '@/types/material';
 
@@ -42,7 +40,6 @@ const ORDERS: Option<string>[] = [
   { value: 'easy', label: '从易到难' },
   { value: 'book', label: '按词汇本里的顺序' },
 ];
-const INTERVALS: Option<number>[] = PASSAGE_INTERVAL_OPTIONS.map((d) => ({ value: d, label: intervalLabel(d) }));
 
 /** 下拉选择一行 */
 function Choice<T extends string | number>({ value, options, onChange, label, width = 'w-36' }: { value: T; options: Option<T>[]; onChange: (v: T) => void; label: string; width?: string }) {
@@ -179,12 +176,6 @@ export const MaterialSettings: React.FC = () => {
       </SettingsSection>
 
       <SettingsSection title="学习计划">
-        <SettingsRow label="每天新词数">
-          <Choice label="每天新词数" value={s.planDailyNewWords} options={DAILY_NEW_WORDS_OPTIONS} onChange={(planDailyNewWords) => update({ planDailyNewWords })} />
-        </SettingsRow>
-        <SettingsRow label="短文间隔">
-          <Choice label="短文间隔" value={s.planPassageIntervalDays} options={INTERVALS} onChange={(planPassageIntervalDays) => update({ planPassageIntervalDays })} />
-        </SettingsRow>
         <SettingsRow label="学习顺序">
           <Choice label="学习顺序" value={s.planAiOrder ? 'easy' : 'book'} options={ORDERS} width="w-44" onChange={(v) => update({ planAiOrder: v === 'easy' })} />
         </SettingsRow>

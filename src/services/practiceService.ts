@@ -11,7 +11,7 @@ import {
 } from '../types';
 
 /**
- * 单词练习服务
+ * 单词拼读服务
  */
 export class PracticeService extends BaseService {
 

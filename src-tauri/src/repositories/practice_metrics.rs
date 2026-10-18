@@ -1,6 +1,7 @@
 //! 练习统计的统一口径（所有统计查询共用，避免各处各算各的）。
 //!
-//! - 首答：每个（会话, 单词, 步骤）第一条 `kind = 'learn'` 记录；纠正后重考（retry）与当轮小测（review）不计入正确率。
+//! - 首答：每个（会话, 单词, 步骤）第一条 learn / skip / recognize 记录（skip：一次写对后免做的步骤，算答对；recognize：认读复习，D70）；
+//!   纠正后重考（retry）与当轮小测（review）不计入正确率。
 //! - 本次通过：某个**已完成**会话中该词首答全对——新词三步、复习词只考第三步——且当轮小测第一次没写错
 //!   （与 `StudyScheduleRepository::refresh_completion`、练习结果页一致）。
 //!   用于日程完成数、每日学习量等“当天”的统计。
@@ -8,8 +9,8 @@
 //!   用于已掌握单词数、计划详情的学习进度。
 //! - 已学：`srs_box >= SRS_LEARNED_BOX`（完成过一次含该词的练习），用于学习单词数、首页计划卡进度。
 //! - 日期：练习时间以 UTC 的 RFC3339 存储，统计按**本地日期**（`DATE(x, 'localtime')`）分组。
-//! - 学习活动（`ACTIVITY_CTE`）：单词练习 + 计划里的短文（作答 / 只朗读）；学习日、连续学习、时长、热力图都按它。
-//! - 时长：有效时长（毫秒，不含暂停）：单词练习会话 + 短文作答。
+//! - 学习活动（`ACTIVITY_CTE`）：单词拼读 + 计划里的短文（作答 / 只朗读）；学习日、连续学习、时长、热力图都按它。
+//! - 时长：有效时长（毫秒，不含暂停）：单词拼读会话 + 短文作答。
 
 /// 已完成会话中的首答记录：列 session_id, word_id, step, is_correct, is_review, plan_id, schedule_id, end_time
 pub const FIRST_LEARN_CTE: &str = r#"
@@ -21,7 +22,7 @@ pub const FIRST_LEARN_CTE: &str = r#"
                    ROW_NUMBER() OVER (PARTITION BY r.session_id, r.word_id, r.step
                                       ORDER BY r.created_at, r.id) AS rn
             FROM word_practice_records r
-            WHERE r.kind = 'learn'
+            WHERE r.kind IN ('learn', 'skip', 'recognize')
         ) f
         JOIN practice_sessions ps ON ps.id = f.session_id
         LEFT JOIN study_plan_schedule_words sw ON sw.id = f.plan_word_id
@@ -47,7 +48,7 @@ pub const SRS_MASTERED_BOX: i64 = 4;
 /// 已学（完成过一次含该词的练习）的记忆等级下限：用于学习单词数、首页计划进度
 pub const SRS_LEARNED_BOX: i64 = 1;
 
-/// 学习活动：单词练习完成、计划里的短文作答完成、只朗读的短文任务读完（不含素材上的自由练习）。
+/// 学习活动：单词拼读完成、计划里的短文作答完成、只朗读的短文任务读完（不含素材上的自由练习）。
 /// 列 plan_id, at（完成时刻，UTC）, active_ms（有效时长，只朗读的没有）, kind（words / passage）。
 /// 学习日、连续学习、练习时长、热力图都按它算
 pub const ACTIVITY_CTE: &str = r#"

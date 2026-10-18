@@ -89,6 +89,20 @@ pub struct WordTutorRequest {
     /// 围绕整篇短文 / 场景片段答疑（此时 word_id 为 0、card_word 与 sentence 为空）
     #[serde(default)]
     pub passage_id: Option<Id>,
+    /// 围绕一次完成的练习（作答）点评与答疑（此时 word_id 为 0，其他目标为空）
+    #[serde(default)]
+    pub attempt_id: Option<Id>,
+    /// 围绕计划某一天的全部练习点评与答疑（今天的学习总结，D80；此时 word_id 为 0，其他目标为空）
+    #[serde(default)]
+    pub plan_day: Option<PlanDayRef>,
+}
+
+/// 计划的某一天（本地日期 YYYY-MM-DD）
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanDayRef {
+    pub plan_id: Id,
+    pub date: String,
 }
 
 /// 单词讲解（agent 实时生成的 Markdown，不落库）

@@ -87,3 +87,44 @@ test('复习词只考第三步、不参加当轮小测；恢复时按第三步�
   assert.deepEqual(done.pendingRetrySteps, [3]);
   assert.equal(completedTaskCount([done, { nextStep: 2 }]), 2);
 });
+
+// ==================== 快速走法与熟词（D70） ====================
+import { addLaterSteps, dropWord, hadMistake, quizTasks } from './practiceQueue.ts';
+
+test('快速走法：新词先只排第一步，复习词按认读出题，没有当轮小测', () => {
+  const q = buildQueue(
+    [{ nextStep: 1 }, { nextStep: 1 }, { nextStep: 3, reviewOnly: true, recognize: true }, { nextStep: 1, known: true }],
+    { quick: true }
+  );
+  assert.deepEqual(
+    q.map((t) => [t.wordIndex, t.step, t.kind]),
+    [[0, 1, 'learn'], [1, 1, 'learn'], [2, 3, 'recognize']]
+  );
+});
+
+test('快速走法：第一步写错后补上第二步（本组最后）和第三步（学词任务最后）', () => {
+  const words = Array.from({ length: 6 }, () => ({ nextStep: 1 as const }));
+  const q = buildQueue(words, { quick: true });
+  const next = addLaterSteps(q, 0);
+  const steps = next.map((t) => `${t.wordIndex}-${t.step}`);
+  assert.equal(steps.indexOf('0-2'), 5, '第二步排在第一组（5 个词）之后');
+  assert.equal(steps[steps.length - 1], '0-3');
+  // 再调用不重复补
+  assert.equal(addLaterSteps(next, 0).length, next.length);
+});
+
+test('恢复会话：写过一步、第一步写错的词还要补后两步；写错过的进小测', () => {
+  const q = buildQueue([{ nextStep: 2 }, { nextStep: 4 }], { quick: true });
+  assert.deepEqual(q.map((t) => [t.wordIndex, t.step]), [[0, 2], [0, 3]]);
+  assert.equal(hadMistake({ stepAttempts: [1, 0, 0], stepResults: [false, false, false] }), true);
+  assert.equal(hadMistake({ stepAttempts: [1, 1, 1], stepResults: [true, true, true] }), false);
+  assert.equal(hadMistake({ isReview: true, stepAttempts: [0, 0, 1], stepResults: [false, false, false] }), false);
+  assert.deepEqual(quizTasks([0, 2]).map((t) => [t.wordIndex, t.kind]), [[0, 'review'], [2, 'review']]);
+});
+
+test('熟词：拿掉这个词后面的任务，前面的不动', () => {
+  const q = buildQueue([{ nextStep: 1 }, { nextStep: 1 }]);
+  const dropped = dropWord(q, 0, 0);
+  assert.ok(dropped.every((t, i) => i === 0 || t.wordIndex !== 0));
+  assert.ok(dropped.some((t) => t.wordIndex === 1));
+});

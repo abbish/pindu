@@ -12,6 +12,8 @@ use std::sync::Arc;
 pub struct PlanPassageSettings {
     pub practice_content: String,
     pub interval_days: i64,
+    /// 每个排期日排几项（D72）
+    pub per_day: i64,
     pub start_date: Option<String>,
     pub unified_status: String,
 }
@@ -26,6 +28,8 @@ pub struct PlanPassageRow {
     pub sort_order: i64,
     pub scheduled_date: String,
     pub completed_at: Option<String>,
+    /// 等待出题（D71）
+    pub awaiting_set: bool,
 }
 
 /// 计划详情里的一项短文任务（含短文、题组与完成作答）
@@ -40,6 +44,8 @@ pub struct PlanPassageDetailRow {
     pub attempt: Option<PassageAttemptBrief>,
     /// 视频切片（只读任务即「看视频跟读」）
     pub is_video: bool,
+    /// 词汇本的练习载体对应的词汇本
+    pub word_book_id: Option<Id>,
 }
 
 /// 今天的短文任务
@@ -53,6 +59,7 @@ pub struct TodayPassageRow {
     pub set_name: Option<String>,
     /// 视频切片
     pub is_video: bool,
+    pub word_book_id: Option<Id>,
 }
 
 /// 日历上的一项短文任务
@@ -68,6 +75,8 @@ pub struct CalendarPassageRow {
     pub set_id: Option<Id>,
     pub mode: String,
     pub is_video: bool,
+    pub word_book_id: Option<Id>,
+    pub awaiting_set: bool,
 }
 
 fn item_from_row(r: &SqliteRow) -> PlanPassageRow {
@@ -79,6 +88,7 @@ fn item_from_row(r: &SqliteRow) -> PlanPassageRow {
         sort_order: r.get("sort_order"),
         scheduled_date: r.get("scheduled_date"),
         completed_at: r.get("completed_at"),
+        awaiting_set: r.get::<i64, _>("awaiting_set") != 0,
     }
 }
 
@@ -98,7 +108,7 @@ impl PlanPassageRepository {
         plan_id: Id,
     ) -> AppResult<Option<PlanPassageSettings>> {
         let row = sqlx::query(
-            "SELECT practice_content, passage_interval_days, start_date, unified_status
+            "SELECT practice_content, passage_interval_days, passage_per_day, start_date, unified_status
              FROM study_plans WHERE id = ?",
         )
         .bind(plan_id)
@@ -107,6 +117,7 @@ impl PlanPassageRepository {
         Ok(row.map(|r| PlanPassageSettings {
             practice_content: r.get("practice_content"),
             interval_days: r.get("passage_interval_days"),
+            per_day: r.get("passage_per_day"),
             start_date: r.get("start_date"),
             unified_status: r
                 .get::<Option<String>, _>("unified_status")
@@ -133,15 +144,35 @@ impl PlanPassageRepository {
         Ok(())
     }
 
+    /// 每个排期日排几项（D72，新建计划按「几天学完」算出）
+    pub async fn set_per_day_conn(
+        conn: &mut SqliteConnection,
+        plan_id: Id,
+        per_day: i64,
+    ) -> AppResult<()> {
+        sqlx::query("UPDATE study_plans SET passage_per_day = ? WHERE id = ?")
+            .bind(per_day.clamp(1, 20))
+            .bind(plan_id)
+            .execute(&mut *conn)
+            .await?;
+        Ok(())
+    }
+
     /// 计划结束日（计划里有短文时）：单词结束日 = 最后一个新词日 + 巩固期，与最后一篇短文日期取较晚的；
     /// 只练短文 = 最后一篇短文的日期。没有短文的计划不改（保持单词排程算出的结束日）。
     pub async fn refresh_end_date_conn(conn: &mut SqliteConnection, plan_id: Id) -> AppResult<()> {
         sqlx::query(
-            "UPDATE study_plans SET end_date = COALESCE(NULLIF(MAX(
-                 COALESCE((SELECT DATE(MAX(s.schedule_date), '+' || ?2 || ' days') FROM study_plan_schedules s
-                           WHERE s.plan_id = ?1 AND s.new_words_count > 0), ''),
+            // 标准练法（D72）：结束日是用户选的周期，只在短文排到更晚时延后；长期记忆取选定周期的最后一天、最后一个新词日 + 巩固期与最后一篇中最晚的；突击没有巩固期
+            "UPDATE study_plans SET end_date = CASE WHEN practice_mode = 'standard' THEN
+                 COALESCE(NULLIF(MAX(COALESCE(end_date, ''),
+                     COALESCE((SELECT MAX(scheduled_date) FROM study_plan_passages WHERE plan_id = ?1), '')), ''), end_date)
+               ELSE COALESCE(NULLIF(MAX(
+                 CASE WHEN practice_mode = 'thorough' AND study_period_days > 0 AND start_date IS NOT NULL
+                      THEN DATE(start_date, '+' || (study_period_days - 1) || ' days') ELSE '' END,
+                 COALESCE((SELECT DATE(MAX(s.schedule_date), '+' || (CASE WHEN practice_mode = 'sprint' THEN 0 ELSE ?2 END) || ' days')
+                           FROM study_plan_schedules s WHERE s.plan_id = ?1 AND s.new_words_count > 0), ''),
                  COALESCE((SELECT MAX(scheduled_date) FROM study_plan_passages WHERE plan_id = ?1), '')
-             ), ''), end_date)
+               ), ''), end_date) END
              WHERE id = ?1 AND EXISTS (SELECT 1 FROM study_plan_passages WHERE plan_id = ?1)",
         )
         .bind(plan_id)
@@ -168,7 +199,7 @@ impl PlanPassageRepository {
         plan_id: Id,
     ) -> AppResult<Vec<PlanPassageRow>> {
         let rows = sqlx::query(
-            "SELECT id, passage_id, set_id, mode, sort_order, scheduled_date, completed_at
+            "SELECT id, passage_id, set_id, mode, sort_order, scheduled_date, completed_at, awaiting_set
              FROM study_plan_passages WHERE plan_id = ? ORDER BY sort_order, id",
         )
         .bind(plan_id)
@@ -185,42 +216,23 @@ impl PlanPassageRepository {
         scheduled_date: &str,
     ) -> AppResult<Id> {
         Ok(sqlx::query(
-            "INSERT INTO study_plan_passages (plan_id, passage_id, set_id, mode, sort_order, scheduled_date, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO study_plan_passages (plan_id, passage_id, set_id, mode, sort_order, scheduled_date, created_at, awaiting_set)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(plan_id)
         .bind(input.passage_id)
-        .bind(input.set_id)
+        .bind(input.set_id.filter(|_| !input.pending))
         .bind(&input.mode)
         .bind(sort_order)
         .bind(scheduled_date)
         .bind(crate::time::now_utc())
+        .bind(input.pending)
         .execute(&mut *conn)
         .await?
         .last_insert_rowid())
     }
 
-    /// 改未完成任务的题组、练习方式与顺序
-    pub async fn update_item_conn(
-        conn: &mut SqliteConnection,
-        id: Id,
-        set_id: Option<Id>,
-        mode: &str,
-        sort_order: i64,
-    ) -> AppResult<()> {
-        sqlx::query(
-            "UPDATE study_plan_passages SET set_id = ?, mode = ?, sort_order = ? WHERE id = ?",
-        )
-        .bind(set_id)
-        .bind(mode)
-        .bind(sort_order)
-        .bind(id)
-        .execute(&mut *conn)
-        .await?;
-        Ok(())
-    }
-
-    /// 只改顺序（已完成的任务）
+    /// 改顺序
     pub async fn update_sort_order_conn(
         conn: &mut SqliteConnection,
         id: Id,
@@ -256,18 +268,22 @@ impl PlanPassageRepository {
         Ok(())
     }
 
-    /// 计划里某篇短文的任务
+    /// 计划里某篇短文用某套题的任务（`set_id` 为空：只朗读的任务）
     pub async fn find_item_conn(
         conn: &mut SqliteConnection,
         plan_id: Id,
         passage_id: Id,
+        set_id: Option<Id>,
     ) -> AppResult<Option<PlanPassageRow>> {
         let row = sqlx::query(
-            "SELECT id, passage_id, set_id, mode, sort_order, scheduled_date, completed_at
-             FROM study_plan_passages WHERE plan_id = ? AND passage_id = ?",
+            "SELECT id, passage_id, set_id, mode, sort_order, scheduled_date, completed_at, awaiting_set
+             FROM study_plan_passages
+             WHERE plan_id = ?1 AND passage_id = ?2 AND COALESCE(set_id, 0) = COALESCE(?3, 0)
+               AND (?3 IS NOT NULL OR awaiting_set = 0)",
         )
         .bind(plan_id)
         .bind(passage_id)
+        .bind(set_id)
         .fetch_optional(&mut *conn)
         .await?;
         Ok(row.as_ref().map(item_from_row))
@@ -333,13 +349,14 @@ impl PlanPassageRepository {
     /// 计划详情的短文任务（含短文标题、题组名、完成作答）
     pub async fn details(&self, plan_id: Id) -> AppResult<Vec<PlanPassageDetailRow>> {
         let rows = sqlx::query(
-            "SELECT pp.id, pp.plan_id, pp.passage_id, pp.set_id, pp.mode, pp.sort_order, pp.scheduled_date,
-                    pp.completed_at, p.title, p.level, p.word_count, qs.name AS set_name, EXISTS (SELECT 1 FROM video_clips vc WHERE vc.passage_id = pp.passage_id) AS is_video,
+            "SELECT pp.id, pp.plan_id, pp.passage_id, pp.set_id, pp.mode, pp.sort_order, pp.scheduled_date, pp.awaiting_set,
+                    pp.completed_at, COALESCE(wb.title, p.title) AS title, p.word_count, p.level, p.word_book_id, qs.name AS set_name, EXISTS (SELECT 1 FROM video_clips vc WHERE vc.passage_id = pp.passage_id) AS is_video,
                     a.id AS la_id, a.mode AS la_mode, a.objective_correct AS la_correct,
                     a.objective_total AS la_total, a.open_score AS la_open, a.open_total AS la_open_total,
                     a.completed_at AS la_completed_at
              FROM study_plan_passages pp
              JOIN passages p ON p.id = pp.passage_id
+             LEFT JOIN word_books wb ON wb.id = p.word_book_id
              LEFT JOIN passage_question_sets qs ON qs.id = pp.set_id
              LEFT JOIN passage_attempts a ON a.id = pp.attempt_id
              WHERE pp.plan_id = ?
@@ -360,6 +377,7 @@ impl PlanPassageRepository {
                     word_count: r.get("word_count"),
                     set_name: r.get("set_name"),
                     is_video: r.get("is_video"),
+                    word_book_id: r.get("word_book_id"),
                     attempt: attempt_id.map(|id| PassageAttemptBrief {
                         id,
                         mode: r.get("la_mode"),
@@ -377,12 +395,13 @@ impl PlanPassageRepository {
     /// 今天的短文任务：待开始 / 进行中计划里到期没完成的，加上今天（本地日期）完成的
     pub async fn today(&self, today: &str) -> AppResult<Vec<TodayPassageRow>> {
         let rows = sqlx::query(
-            "SELECT pp.id, pp.plan_id, pp.passage_id, pp.set_id, pp.mode, pp.sort_order, pp.scheduled_date,
-                    pp.completed_at, sp.name AS plan_name, p.title, p.word_count, qs.name AS set_name,
+            "SELECT pp.id, pp.plan_id, pp.passage_id, pp.set_id, pp.mode, pp.sort_order, pp.scheduled_date, pp.awaiting_set,
+                    pp.completed_at, sp.name AS plan_name, COALESCE(wb.title, p.title) AS title, p.word_count, p.word_book_id, qs.name AS set_name,
                     EXISTS (SELECT 1 FROM video_clips vc WHERE vc.passage_id = pp.passage_id) AS is_video
              FROM study_plan_passages pp
              JOIN study_plans sp ON sp.id = pp.plan_id
              JOIN passages p ON p.id = pp.passage_id
+             LEFT JOIN word_books wb ON wb.id = p.word_book_id
              LEFT JOIN passage_question_sets qs ON qs.id = pp.set_id
              WHERE sp.deleted_at IS NULL AND sp.unified_status IN ('Pending', 'Active')
                AND ((pp.completed_at IS NULL AND pp.scheduled_date <= ?1)
@@ -402,6 +421,7 @@ impl PlanPassageRepository {
                 word_count: r.get("word_count"),
                 set_name: r.get("set_name"),
                 is_video: r.get("is_video"),
+                word_book_id: r.get("word_book_id"),
             })
             .collect())
     }
@@ -415,11 +435,12 @@ impl PlanPassageRepository {
     ) -> AppResult<Vec<CalendarPassageRow>> {
         let rows = sqlx::query(
             "SELECT pp.scheduled_date, pp.completed_at IS NOT NULL AS completed, sp.unified_status,
-                    pp.plan_id, sp.name AS plan_name, pp.passage_id, p.title, pp.set_id, pp.mode,
+                    pp.plan_id, sp.name AS plan_name, pp.passage_id, COALESCE(wb.title, p.title) AS title, pp.set_id, pp.mode, p.word_book_id, pp.awaiting_set,
                     EXISTS (SELECT 1 FROM video_clips vc WHERE vc.passage_id = pp.passage_id) AS is_video
              FROM study_plan_passages pp
              JOIN study_plans sp ON sp.id = pp.plan_id
              JOIN passages p ON p.id = pp.passage_id
+             LEFT JOIN word_books wb ON wb.id = p.word_book_id
              WHERE sp.deleted_at IS NULL AND pp.scheduled_date BETWEEN ?1 AND ?2
                AND (?3 IS NULL OR pp.plan_id = ?3)
              ORDER BY pp.scheduled_date, pp.plan_id, pp.sort_order",
@@ -443,7 +464,9 @@ impl PlanPassageRepository {
                 title: r.get("title"),
                 set_id: r.get("set_id"),
                 mode: r.get("mode"),
+                awaiting_set: r.get::<i64, _>("awaiting_set") != 0,
                 is_video: r.get("is_video"),
+                word_book_id: r.get("word_book_id"),
             })
             .collect())
     }
@@ -496,6 +519,42 @@ impl PlanPassageRepository {
             "SELECT w.id FROM words w WHERE w.word_book_id IN (SELECT value FROM json_each(?))",
         )
         .bind(ids)
+        .fetch_all(self.pool.as_ref())
+        .await?)
+    }
+}
+
+// ==================== 等待出题（D71） ====================
+
+impl PlanPassageRepository {
+    /// 出好了这篇这种方式的一套题：所有在等这篇这种方式的计划任务都挂上它（同一计划里已有这套题的不重复挂）
+    pub async fn attach_set_conn(
+        conn: &mut SqliteConnection,
+        passage_id: Id,
+        mode: &str,
+        set_id: Id,
+    ) -> AppResult<u64> {
+        Ok(sqlx::query(
+            "UPDATE study_plan_passages SET set_id = ?3, awaiting_set = 0
+             WHERE passage_id = ?1 AND mode = ?2 AND awaiting_set = 1
+               AND NOT EXISTS (SELECT 1 FROM study_plan_passages o
+                               WHERE o.plan_id = study_plan_passages.plan_id AND o.passage_id = ?1 AND o.set_id = ?3)",
+        )
+        .bind(passage_id)
+        .bind(mode)
+        .bind(set_id)
+        .execute(&mut *conn)
+        .await?
+        .rows_affected())
+    }
+
+    /// 计划里在等题的（短文, 方式），去重
+    pub async fn awaiting(&self, plan_id: Id) -> AppResult<Vec<(Id, String)>> {
+        Ok(sqlx::query_as(
+            "SELECT DISTINCT passage_id, mode FROM study_plan_passages
+             WHERE plan_id = ? AND awaiting_set = 1 AND completed_at IS NULL ORDER BY passage_id, mode",
+        )
+        .bind(plan_id)
         .fetch_all(self.pool.as_ref())
         .await?)
     }

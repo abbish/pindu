@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { BookOpen, CalendarCheck, Clock, Headphones, Info, Target, Timer } from 'lucide-react';
+import { BookA, BookOpen, CalendarCheck, Clock, Headphones, Info, Target, Timer } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { Card } from '@/components/ui/card';
 import { MetricCard } from '@/components/MetricCard/MetricCard';
@@ -9,6 +9,8 @@ import { memoryBoxLabel } from '@/utils/memoryLevel';
 import { passageService } from '@/services/passageService';
 import type { PassageStatistics } from '@/types/passage';
 import type { StudyPlanStatistics, StudyPlanWord } from '@/types';
+import type { PracticeMode } from '@/types/study';
+import { masteryNote } from '@/utils/planMethod';
 import { PlanPronunciationView } from './PlanPronunciationView';
 
 export interface PlanStatisticsViewProps {
@@ -27,9 +29,11 @@ export interface PlanStatisticsViewProps {
   /** 计划里完成的短文 / 全部短文 */
   completedPassages: number;
   totalPassages: number;
+  /** 练习方法：掌握与周期的说明按它写 */
+  practiceMode: PracticeMode;
 }
 
-const KIND_LABEL: Record<string, string> = { cloze: '选词填空', choice: '选择', true_false: '判断', open: '开放题' };
+const KIND_LABEL: Record<string, string> = { cloze: '选词填空', choice: '选择', true_false: '判断', open: '开放题', word_meaning: '看词选释义', word_context: '语境义', word_synonym: '近义替换', word_fill: '选词完成句子', word_match: '词义配对' };
 
 /** 一条进度对比条 */
 const ProgressRow: React.FC<{ label: string; value: number; barClass: string; tip?: string }> = ({ label, value, barClass, tip }) => (
@@ -60,7 +64,7 @@ const percent = (v: number | null | undefined) => (v == null ? '—' : Math.roun
  * 统计分析：学习投入、进度对比，然后按能力分三块——拼写（一次答对率、需要加强的单词、词性构成）、
  * 发音（跟读）、阅读和听力（计划里的短文作答，按题型）。没有对应内容的块不显示。
  */
-export const PlanStatisticsView: React.FC<PlanStatisticsViewProps> = ({ planId, statistics, planWords, partOfSpeechStats, timeProgress, withWords, withPassages, completedPassages, totalPassages }) => {
+export const PlanStatisticsView: React.FC<PlanStatisticsViewProps> = ({ planId, statistics, planWords, partOfSpeechStats, timeProgress, withWords, withPassages, completedPassages, totalPassages, practiceMode }) => {
   const s = statistics;
   const [passageStats, setPassageStats] = useState<PassageStatistics | null>(null);
   useEffect(() => {
@@ -89,14 +93,14 @@ export const PlanStatisticsView: React.FC<PlanStatisticsViewProps> = ({ planId, 
       <section className="space-y-3">
         <h3 className="text-base font-semibold">学习投入</h3>
         <div className="grid grid-cols-3 gap-3">
-          <MetricCard label="累计练习时长" value={formatDuration(s?.total_active_ms || 0)} icon={Timer} tip="单词练习和短文作答，不含暂停的时间" />
+          <MetricCard label="累计练习时长" value={formatDuration(s?.total_active_ms || 0)} icon={Timer} tip="单词拼读、做题与朗读，不含暂停的时间" />
           <MetricCard label="平均每个学习日" value={formatDuration(s?.average_daily_active_ms || 0)} icon={Clock} />
           <MetricCard
             label="练完的日子"
             value={`${s?.completed_days || 0} / ${s?.task_days || 0}`}
             unit="天"
             icon={CalendarCheck}
-            tip="有任务的日子里，当天的单词和短文都完成的天数；巩固期的复习到当天才安排"
+            tip={`有任务的日子里，当天的单词与练习都完成的天数${practiceMode === 'sprint' ? '' : '；周期最后的复习到当天才安排'}`}
             hint={s && s.overdue_days > 0 ? <span className="text-warning">没练 {s.overdue_days} 天</span> : undefined}
           />
         </div>
@@ -105,13 +109,13 @@ export const PlanStatisticsView: React.FC<PlanStatisticsViewProps> = ({ planId, 
       <section className="space-y-3">
         <h3 className="text-base font-semibold">进度对比</h3>
         <Card className="gap-5 p-5">
-          <ProgressRow label="时间进度" value={timeProgress} barClass="bg-muted-foreground/40" tip="计划周期（含巩固期）已经过去的比例" />
+          <ProgressRow label="时间进度" value={timeProgress} barClass="bg-muted-foreground/40" tip="计划周期已经过去的比例" />
           {withWords && <ProgressRow label="已学" value={learnedPct} barClass="bg-brand/40" tip="练过一次的单词占比" />}
-          {withWords && <ProgressRow label="已掌握" value={masteredPct} barClass="bg-brand" tip="间隔 7 天后仍能写对的单词占比；全部掌握后计划自动完成" />}
+          {withWords && <ProgressRow label="已掌握" value={masteredPct} barClass="bg-brand" tip={`已掌握的单词占比（含点了「我已掌握」的）。${masteryNote(practiceMode)}`} />}
           {withPassages && (
-            <ProgressRow label="短文" value={totalPassages > 0 ? (completedPassages / totalPassages) * 100 : 0} barClass="bg-chart-2" tip="完成的短文占比" />
+            <ProgressRow label="素材" value={totalPassages > 0 ? (completedPassages / totalPassages) * 100 : 0} barClass="bg-chart-2" tip="练完的素材占比" />
           )}
-          {withWords && timeProgress >= 100 && masteredPct < 100 ? <p className="text-sm text-warning">计划周期已结束，还有单词没掌握</p> : null}
+          {withWords && practiceMode === 'thorough' && timeProgress >= 100 && masteredPct < 100 ? <p className="text-sm text-warning">计划周期已结束，还有单词没掌握</p> : null}
         </Card>
       </section>
 
@@ -175,14 +179,15 @@ export const PlanStatisticsView: React.FC<PlanStatisticsViewProps> = ({ planId, 
 
       <PlanPronunciationView planId={planId} />
 
-      {withPassages && passageStats && passageStats.reading.attempts + passageStats.listening.attempts > 0 && (
+      {withPassages && passageStats && passageStats.reading.attempts + passageStats.listening.attempts + passageStats.vocab.attempts > 0 && (
         <section className="space-y-3">
-          <h3 className="text-base font-semibold">阅读和听力</h3>
-          <div className="grid grid-cols-2 gap-3">
+          <h3 className="text-base font-semibold">阅读、听力与词汇理解</h3>
+          <div className="grid grid-cols-3 gap-3">
             {(
               [
                 ['阅读', BookOpen, passageStats.reading],
                 ['听力', Headphones, passageStats.listening],
+                ['词汇理解', BookA, passageStats.vocab],
               ] as const
             ).map(([label, icon, m]) => (
               <MetricCard

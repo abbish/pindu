@@ -115,20 +115,135 @@ pub fn build_schedule(
     params: &PlanParams,
     ordered: &[(PlanWord, WordAssessment)],
 ) -> AppResult<StudyPlanAIResult> {
-    let start = NaiveDate::parse_from_str(params.start_date.trim(), "%Y-%m-%d").map_err(|_| {
-        AppError::ValidationError(format!("开始日期格式不正确：{}", params.start_date))
-    })?;
     if !DAILY_NEW_WORDS_RANGE.contains(&params.daily_new_words) {
         return Err(AppError::ValidationError(
             "每天新词数需在 1–50 之间".to_string(),
         ));
     }
+    schedule_with(params, ordered, CONSOLIDATION_DAYS)
+}
+
+/// 标准练法（D72）：整个计划在用户选的天数里完成，最后约两成的天数只复习不学新词（最多 7 天；3 天以内不留）
+pub fn standard_review_tail(total_days: i64) -> i64 {
+    if total_days <= 3 {
+        0
+    } else {
+        ((total_days as f64 * 0.2).round() as i64).clamp(1, 7)
+    }
+}
+
+/// 长期记忆可选的周期（3 周 / 1 个月 / 2 个月 / 3 个月；最后 11 天巩固，D72）
+pub const THOROUGH_DAYS: [i64; 4] = [21, 30, 60, 90];
+
+/// 标准练法可选的天数范围
+pub const STANDARD_DAYS_RANGE: std::ops::RangeInclusive<i64> = 1..=365;
+
+/// 按练习方法与计划天数排单词日程（D72）：
+/// - 突击：这些天里学完，没有复习期；
+/// - 标准：整个计划就是这些天：前面学新词，最后几天只复习，结束日 = 开始日 + 天数 - 1（每天新词数不设 50 的上限）；
+/// - 长期记忆：这是整个周期，减去巩固期就是学新词的天数（每天最多 50 个，超了周期变长）。
+pub fn build_period_schedule(
+    start_date: &str,
+    ordered: &[(PlanWord, WordAssessment)],
+    mode: &str,
+    total_days: i64,
+) -> AppResult<StudyPlanAIResult> {
+    match mode {
+        "sprint" => build_sprint_schedule(start_date, ordered, total_days),
+        "standard" => {
+            if !STANDARD_DAYS_RANGE.contains(&total_days) {
+                return Err(AppError::ValidationError(format!(
+                    "计划天数需在 {}–{} 天之间",
+                    STANDARD_DAYS_RANGE.start(),
+                    STANDARD_DAYS_RANGE.end()
+                )));
+            }
+            let learning = (total_days - standard_review_tail(total_days)).max(1) as usize;
+            let daily = ordered.len().div_ceil(learning).max(1) as i32;
+            let mut result = schedule_with(
+                &PlanParams {
+                    daily_new_words: daily,
+                    start_date: start_date.to_string(),
+                },
+                ordered,
+                0,
+            )?;
+            let start = NaiveDate::parse_from_str(start_date.trim(), "%Y-%m-%d")
+                .map_err(|_| AppError::ValidationError("开始日期格式不正确".to_string()))?;
+            result.plan_metadata.study_period_days = total_days as i32;
+            result.plan_metadata.end_date = (start + Duration::days(total_days - 1))
+                .format("%Y-%m-%d")
+                .to_string();
+            result.plan_metadata.plan_type =
+                format!("标准 · {} 天 · 每天 {} 个新词", total_days, daily);
+            Ok(result)
+        }
+        _ => {
+            let learning = (total_days - CONSOLIDATION_DAYS as i64).max(1) as usize;
+            let daily = ordered.len().div_ceil(learning).clamp(1, 50) as i32;
+            let mut result = build_schedule(
+                &PlanParams {
+                    daily_new_words: daily,
+                    start_date: start_date.to_string(),
+                },
+                ordered,
+            )?;
+            // 长期记忆的周期是选定的（D72）：记下选的天数，结束日不早于周期最后一天（词多、每天封顶 50 时往后延）
+            let start = NaiveDate::parse_from_str(start_date.trim(), "%Y-%m-%d")
+                .map_err(|_| AppError::ValidationError("开始日期格式不正确".to_string()))?;
+            let chosen = (start + Duration::days(total_days - 1))
+                .format("%Y-%m-%d")
+                .to_string();
+            result.plan_metadata.study_period_days = total_days as i32;
+            if chosen > result.plan_metadata.end_date {
+                result.plan_metadata.end_date = chosen;
+            }
+            Ok(result)
+        }
+    }
+}
+
+/// 突击练法（D70）的突击天数范围
+pub const SPRINT_DAYS_RANGE: std::ops::RangeInclusive<i64> = 1..=7;
+
+/// 突击练法：`days` 天内学完全部词（每天词数 = 总数 / 天数，不受 50 的上限），没有巩固期
+pub fn build_sprint_schedule(
+    start_date: &str,
+    ordered: &[(PlanWord, WordAssessment)],
+    days: i64,
+) -> AppResult<StudyPlanAIResult> {
+    if !SPRINT_DAYS_RANGE.contains(&days) {
+        return Err(AppError::ValidationError(format!(
+            "突击天数需在 {}–{} 天之间",
+            SPRINT_DAYS_RANGE.start(),
+            SPRINT_DAYS_RANGE.end()
+        )));
+    }
+    let daily = ordered.len().div_ceil(days.max(1) as usize).max(1) as i32;
+    schedule_with(
+        &PlanParams {
+            daily_new_words: daily,
+            start_date: start_date.to_string(),
+        },
+        ordered,
+        0,
+    )
+}
+
+fn schedule_with(
+    params: &PlanParams,
+    ordered: &[(PlanWord, WordAssessment)],
+    consolidation_days: usize,
+) -> AppResult<StudyPlanAIResult> {
+    let start = NaiveDate::parse_from_str(params.start_date.trim(), "%Y-%m-%d").map_err(|_| {
+        AppError::ValidationError(format!("开始日期格式不正确：{}", params.start_date))
+    })?;
     if ordered.is_empty() {
         return Err(AppError::ValidationError("计划中没有单词".to_string()));
     }
     let total = ordered.len();
     let days = learning_days(params.daily_new_words, total);
-    let period = days + CONSOLIDATION_DAYS;
+    let period = days + consolidation_days;
 
     let (base, extra) = (total / days, total % days);
     let mut cursor = 0;
@@ -164,10 +279,17 @@ pub fn build_schedule(
             study_period_days: period as i32,
             intensity_level: intensity.to_string(),
             review_frequency: 0,
-            plan_type: format!(
-                "每天 {} 个新词 · {} 天学完 · 自适应复习（{}）",
-                params.daily_new_words, days, label
-            ),
+            plan_type: if consolidation_days == 0 {
+                format!(
+                    "突击 · {} 天学完 · 每天 {} 个新词",
+                    days, params.daily_new_words
+                )
+            } else {
+                format!(
+                    "每天 {} 个新词 · {} 天学完 · 自适应复习（{}）",
+                    params.daily_new_words, days, label
+                )
+            },
             start_date: start.format("%Y-%m-%d").to_string(),
             end_date: (start + Duration::days(period as i64 - 1))
                 .format("%Y-%m-%d")
@@ -181,6 +303,66 @@ pub fn build_schedule(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn period_words(n: usize) -> Vec<(PlanWord, WordAssessment)> {
+        let list: Vec<PlanWord> = (0..n)
+            .map(|i| PlanWord {
+                word_id: i as i64 + 1,
+                word: format!("w{i}"),
+                wordbook_id: 1,
+                meaning: None,
+            })
+            .collect();
+        normalize_order(&list, &[])
+    }
+
+    /// 练习方法 + 计划天数（D72）：标准整个计划就是这些天、最后几天只复习；长期记忆是固定周期减去巩固期；突击没有复习
+    #[test]
+    fn period_schedule_by_practice_mode() {
+        let standard =
+            build_period_schedule("2026-10-01", &period_words(30), "standard", 14).unwrap();
+        assert_eq!(standard_review_tail(14), 3);
+        assert!(standard.daily_plans.len() <= 11, "最后 3 天只复习不学新词");
+        assert_eq!(
+            standard.daily_plans[0].words.len(),
+            3,
+            "30 个词分到 11 天：每天 3 个"
+        );
+        assert_eq!(standard.plan_metadata.end_date, "2026-10-14");
+        assert_eq!(standard.plan_metadata.study_period_days, 14);
+        // 词多：标准不受每天 50 个的上限，仍在这些天里学完
+        let many = build_period_schedule("2026-10-01", &period_words(200), "standard", 3).unwrap();
+        assert_eq!(
+            (many.daily_plans.len(), many.plan_metadata.end_date.as_str()),
+            (3, "2026-10-03")
+        );
+        let thorough =
+            build_period_schedule("2026-10-01", &period_words(30), "thorough", 21).unwrap();
+        assert_eq!(
+            thorough.daily_plans.len(),
+            10,
+            "21 天周期：10 天学新词 + 11 天巩固"
+        );
+        assert_eq!(thorough.plan_metadata.end_date, "2026-10-21");
+        let sprint = build_period_schedule("2026-10-01", &period_words(30), "sprint", 2).unwrap();
+        assert_eq!(
+            (
+                sprint.daily_plans.len(),
+                sprint.plan_metadata.end_date.as_str()
+            ),
+            (2, "2026-10-02")
+        );
+        assert!(build_period_schedule("2026-10-01", &period_words(3), "standard", 0).is_err());
+        assert_eq!(
+            (
+                standard_review_tail(3),
+                standard_review_tail(7),
+                standard_review_tail(60)
+            ),
+            (0, 1, 7)
+        );
+    }
+
     use std::collections::HashMap;
 
     fn words(n: usize) -> Vec<PlanWord> {

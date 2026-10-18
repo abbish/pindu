@@ -93,11 +93,25 @@ export interface QuestionSetSpec {
   choice: number;
   trueFalse: number;
   open: number;
+  /** 词汇理解（D66）：看词选英文释义 */
+  wordMeaning?: number;
+  /** 词汇理解：这个词在这句里是什么意思 */
+  wordContext?: number;
+  /** 词汇理解：哪个词 / 短语可以替换它 */
+  wordSynonym?: number;
+  /** 词汇理解：选词完成句子 */
+  wordFill?: number;
+  /** 词汇理解：词义配对的组数 */
+  wordMatch?: number;
   difficulty: QuestionDifficulty;
 }
 
+/** 词汇理解的题型（都是四选一） */
+/** 词汇理解的题型：四选一；word_match 词义配对（一组里每个词一道题，共用同一份定义列表） */
+export type VocabQuestionKind = 'word_meaning' | 'word_context' | 'word_synonym' | 'word_fill' | 'word_match';
+
 /** 题型 */
-export type QuestionKind = 'cloze' | 'choice' | 'true_false' | 'open';
+export type QuestionKind = 'cloze' | 'choice' | 'true_false' | 'open' | VocabQuestionKind;
 
 /** 题目 */
 export interface PassageQuestion {
@@ -116,10 +130,14 @@ export interface PassageQuestion {
   rubric: string[];
   /** cloze：空位所在句子（从 0 开始） */
   sentenceIndex: number | null;
+  /** 词汇理解：练的是哪个词 */
+  word?: string | null;
+  /** 词汇理解：题干句子的中文（答完才显示） */
+  stemZh?: string | null;
 }
 
-/** 练习模式：reading 阅读 / listening 听力 */
-export type PassageMode = 'reading' | 'listening';
+/** 练习模式：reading 阅读 / listening 听力 / vocab 词汇理解（全英文的词义理解，D66） */
+export type PassageMode = 'reading' | 'listening' | 'vocab';
 
 /** 一次完成的作答（列表用） */
 export interface PassageAttemptBrief {
@@ -182,6 +200,8 @@ export interface Passage {
   /** 导入材料的来源说明（文件名或「粘贴的文本」） */
   sourceLabel: string | null;
   tags: Tag[];
+  /** 词汇本的练习载体（D69）：这篇只挂这个词汇本的词汇理解题，不在短文库里显示 */
+  wordBookId?: number | null;
 }
 
 /** 短文列表项 */
@@ -368,7 +388,7 @@ export interface PassageModeStatistics {
   totalTime: number;
 }
 
-/** 短文练习统计（与单词练习口径独立） */
+/** 短文练习统计（与单词拼读口径独立） */
 export interface PassageStatistics {
   /** 短文总数 */
   totalPassages: number;
@@ -378,10 +398,13 @@ export interface PassageStatistics {
   readingSets: number;
   /** 其中听力题组 */
   listeningSets: number;
+  /** 其中词汇理解题组 */
+  vocabSets: number;
   /** 练过的短文篇数 */
   passages: number;
   reading: PassageModeStatistics;
   listening: PassageModeStatistics;
+  vocab: PassageModeStatistics;
   /** 各题型的答对情况（只在按计划统计时给出） */
   byKind: PassageKindStatistics[];
 }
@@ -405,6 +428,8 @@ export interface PlanPassageInput {
   setId?: number | null;
   /** 练习方式（默认 reading） */
   mode?: PassageMode;
+  /** 等待出题（D71）：还没有这种方式的题，先排上，创建后自动出题、出好自动挂上 */
+  pending?: boolean;
 }
 
 /** 修改计划的练习内容与短文（顺序即排期顺序） */
@@ -414,8 +439,8 @@ export interface SetPlanPassagesRequest {
   practiceContent: 'words' | 'passages' | 'both';
   /** 完整顺序：已完成的短文必须包含在内（其日期、题组、方式锁定） */
   passages: PlanPassageInput[];
-  /** 每几天一篇（1–30） */
-  intervalDays: number;
+  /** 每几天一项（1–30）：只给没记计划天数的旧计划用；有计划天数时按剩下的天数自动分（D77） */
+  intervalDays?: number;
 }
 
 /** 短文任务状态：已完成 / 今天 / 逾期 / 之后 */
@@ -442,6 +467,10 @@ export interface PlanPassage {
   attempt: PassageAttemptBrief | null;
   /** 视频切片：只读任务即「看视频跟读」 */
   isVideo: boolean;
+  /** 词汇本的练习任务（D69）：标题是词汇本名，打开去词汇本 */
+  wordBookId: number | null;
+  /** 等待出题（D71）：题还在后台出，出好自动挂上；这时不能练 */
+  awaitingSet: boolean;
 }
 
 /** 今天的短文任务（到期没完成的 + 今天完成的） */
@@ -457,6 +486,10 @@ export interface TodayPassageTask {
   mode: PassageMode;
   /** 视频切片 */
   isVideo: boolean;
+  /** 词汇本的练习任务（D69）：标题是词汇本名，打开去词汇本 */
+  wordBookId: number | null;
+  /** 等待出题（D71）：题还在后台出，出好自动挂上；这时不能练 */
+  awaitingSet: boolean;
   scheduledDate: string;
   status: Exclude<PlanPassageStatus, 'upcoming'>;
 }
@@ -476,6 +509,61 @@ export interface PlanPassageCandidate {
   sets: QuestionSetSummary[];
   /** 加进计划时默认用的题组：最早生成的一套；没有题组为空（只朗读） */
   defaultSetId: number | null;
+}
+
+/** 计划可选的词汇本（D69）：单词拼读用它的词，词汇理解用它的题组 */
+export interface PlanWordBookCandidate {
+  id: number;
+  title: string;
+  description: string;
+  icon: string;
+  iconColor: string;
+  wordCount: number;
+  tags: Tag[];
+  /** 练习载体（还没出过题时为空） */
+  carrierId: number | null;
+  /** 题组（新到旧；词汇本只有词汇理解题） */
+  sets: QuestionSetSummary[];
+}
+
+/** 新建 / 调整计划时可选的全部素材（D69） */
+export interface PlanMaterialCandidates {
+  wordBooks: PlanWordBookCandidate[];
+  /** 短文与场景片段（按与所选词汇本的相关度排序） */
+  passages: PlanPassageCandidate[];
+}
+
+/** 词汇本的题组（D69）：还没出过题时载体为空 */
+export interface WordBookPractice {
+  passageId: number | null;
+  sets: QuestionSetSummary[];
+}
+
+/** 单词拼读的词从哪些素材来（顺序即学习顺序） */
+export interface PlanWordSources {
+  bookIds: number[];
+  /** 短文与场景片段 */
+  passageIds: number[];
+}
+
+/** 从素材新建计划（D69） */
+export interface CreatePlanFromMaterialsRequest {
+  name: string;
+  description: string;
+  /** 单词拼读的词从哪些素材来；为空 = 不练单词拼读 */
+  wordSources: PlanWordSources;
+  dailyNewWords: number;
+  /** 短文练习任务（顺序即排期顺序） */
+  passages: PlanPassageInput[];
+  passageIntervalDays?: number;
+  /** 练法（D70）：sprint / standard / thorough */
+  practiceMode?: 'sprint' | 'standard' | 'thorough';
+  /** 突击练法：几天学完（1–7） */
+  sprintDays?: number;
+  /** 几天学完新内容（D72）：每天新词数、做题与朗读的排法都由它算出 */
+  planDays?: number;
+  /** 从哪天开始（YYYY-MM-DD，默认今天；D78） */
+  startDate?: string;
 }
 
 // ==================== 导入材料（passage-import） ====================

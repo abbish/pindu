@@ -34,8 +34,9 @@ impl SrsRepository {
         plan_id: i64,
         word_id: i64,
     ) -> AppResult<Option<i32>> {
+        // 熟词（D70）不再随练习改动记忆等级
         Ok(sqlx::query_scalar(
-            "SELECT srs_box FROM study_plan_words WHERE plan_id = ? AND word_id = ?",
+            "SELECT srs_box FROM study_plan_words WHERE plan_id = ? AND word_id = ? AND known_at IS NULL",
         )
         .bind(plan_id)
         .bind(word_id)
@@ -76,7 +77,8 @@ impl SrsRepository {
     ) -> AppResult<Option<SyncPlan>> {
         let row = sqlx::query(
             "SELECT daily_new_words, start_date FROM study_plans
-             WHERE id = ? AND deleted_at IS NULL AND unified_status IN ('Pending', 'Active')",
+             WHERE id = ? AND deleted_at IS NULL AND unified_status IN ('Pending', 'Active')
+               AND practice_mode != 'sprint'",
         )
         .bind(plan_id)
         .fetch_optional(&mut *conn)
@@ -87,10 +89,62 @@ impl SrsRepository {
         }))
     }
 
-    /// 待同步的计划 id（待开始 / 进行中）
+    /// 计划的结束日（本地 YYYY-MM-DD）
+    pub async fn plan_end_date_conn(
+        conn: &mut SqliteConnection,
+        plan_id: i64,
+    ) -> AppResult<Option<String>> {
+        Ok(
+            sqlx::query_scalar::<_, Option<String>>(
+                "SELECT end_date FROM study_plans WHERE id = ?",
+            )
+            .bind(plan_id)
+            .fetch_optional(&mut *conn)
+            .await?
+            .flatten(),
+        )
+    }
+
+    /// 结束日已过、还在进行中、而且没有没练的新词日与没完成的短文的标准练法计划（D72）；
+    /// 还有没练的（漏了几天）就不自动结束，留着补
+    pub async fn expired_standard_plans(
+        pool: &sqlx::SqlitePool,
+        today: &str,
+    ) -> AppResult<Vec<i64>> {
+        Ok(sqlx::query_scalar(
+            "SELECT id FROM study_plans WHERE deleted_at IS NULL AND unified_status = 'Active'
+               AND practice_mode = 'standard' AND end_date IS NOT NULL AND end_date < ?
+               AND NOT EXISTS (SELECT 1 FROM study_plan_schedules s
+                               WHERE s.plan_id = study_plans.id AND COALESCE(s.status, '') != 'completed'
+                                 AND EXISTS (SELECT 1 FROM study_plan_schedule_words sw
+                                             WHERE sw.schedule_id = s.id AND sw.is_review = FALSE))
+               AND NOT EXISTS (SELECT 1 FROM study_plan_passages p
+                               WHERE p.plan_id = study_plans.id AND p.completed_at IS NULL)",
+        )
+        .bind(today)
+        .fetch_all(pool)
+        .await?)
+    }
+
+    /// 计划的练法（D70）：sprint / standard / thorough
+    pub async fn practice_mode_conn(
+        conn: &mut SqliteConnection,
+        plan_id: i64,
+    ) -> AppResult<String> {
+        Ok(
+            sqlx::query_scalar::<_, String>("SELECT practice_mode FROM study_plans WHERE id = ?")
+                .bind(plan_id)
+                .fetch_optional(&mut *conn)
+                .await?
+                .unwrap_or_else(|| "thorough".to_string()),
+        )
+    }
+
+    /// 待同步的计划 id（待开始 / 进行中；突击计划不安排复习，不同步）
     pub async fn syncable_plan_ids(pool: &sqlx::SqlitePool) -> AppResult<Vec<i64>> {
         Ok(sqlx::query_scalar(
-            "SELECT id FROM study_plans WHERE deleted_at IS NULL AND unified_status IN ('Pending', 'Active')",
+            "SELECT id FROM study_plans WHERE deleted_at IS NULL AND unified_status IN ('Pending', 'Active')
+               AND practice_mode != 'sprint'",
         )
         .fetch_all(pool)
         .await?)
@@ -274,12 +328,12 @@ impl SrsRepository {
         .await?)
     }
 
-    /// 计划的记忆概况：(等级, 词数) 列表、今天到期数、下一次到期日期
+    /// 计划的记忆概况：(等级, 词数) 列表、其中点了「我已掌握」跳过的词数、今天到期数、下一次到期日期
     pub async fn overview(
         pool: &sqlx::SqlitePool,
         plan_id: i64,
         today: &str,
-    ) -> AppResult<(Vec<(i32, i64)>, i64, Option<String>)> {
+    ) -> AppResult<(Vec<(i32, i64)>, i64, i64, Option<String>)> {
         let boxes = sqlx::query(
             "SELECT srs_box, COUNT(*) AS n FROM study_plan_words WHERE plan_id = ? GROUP BY srs_box",
         )
@@ -299,10 +353,17 @@ impl SrsRepository {
         .bind(today)
         .fetch_one(pool)
         .await?;
+        let skipped: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM study_plan_words WHERE plan_id = ? AND known_at IS NOT NULL",
+        )
+        .bind(plan_id)
+        .fetch_one(pool)
+        .await?;
         let due: i64 = row.get("due");
         let next_due: Option<String> = row.get("next_due");
         Ok((
             boxes,
+            skipped,
             due,
             if due > 0 {
                 Some(today.to_string())

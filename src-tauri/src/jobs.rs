@@ -5,6 +5,8 @@
 //! - 两条队列：agent（AI 任务）与 media（ffmpeg），各自限制同时运行的数量，其余排队。
 //! - `detached`：结果由后端写库、离开发起页面后继续的任务；为 false 的任务结果只给发起页面用（如计划 AI 排序），页面离开时自行取消。
 //! - 取消只是设标志，由任务在检查点停下；停下前已完成的部分可以作为结果返回（状态为 cancelled）。
+//! - 任务组（D76）：一件事由几个任务完成时（如建计划后的排学习顺序与出题），先建一个组任务（[`Lane::Group`]，不占队列），
+//!   子任务用 [`Jobs::set_parent`] 挂上去；组任务汇总子任务的进度，子任务都结束时结束，取消组任务会取消全部子任务。界面只列组任务。
 
 use crate::error::{AppError, AppResult};
 use futures::FutureExt;
@@ -60,6 +62,8 @@ pub enum Lane {
     Receive,
     /// 本机模型下载（发音评估、语音输入、字幕识别）
     Download,
+    /// 任务组：不占队列，只等子任务（[`Jobs::spawn_group`]）
+    Group,
 }
 
 /// 任务属于哪个模块：序列化为侧边栏一级页面键，菜单上显示这个模块进行中的任务
@@ -115,6 +119,8 @@ pub struct Job {
     pub created_at: String,
     pub started_at: Option<String>,
     pub finished_at: Option<String>,
+    /// 所属任务组（子任务在界面上收在组任务里，不单独列出）
+    pub parent: Option<String>,
 }
 
 /// 提交任务时的描述
@@ -149,8 +155,11 @@ pub struct Jobs {
     transfer: Arc<Semaphore>,
     receive: Arc<Semaphore>,
     download: Arc<Semaphore>,
+    group: Arc<Semaphore>,
     /// `spawn_unique` 的检查与提交在这把锁里，两次几乎同时的点击不会建出两个任务
     unique: Arc<Mutex<()>>,
+    /// 已经决定结束的任务组（子任务都结束了、正在收尾）：不再往里挂子任务
+    closed_groups: Arc<Mutex<std::collections::HashSet<String>>>,
     seq: Arc<AtomicU64>,
 }
 
@@ -166,7 +175,9 @@ impl Jobs {
             transfer: Arc::new(Semaphore::new(TRANSFER_SLOTS)),
             receive: Arc::new(Semaphore::new(1)),
             download: Arc::new(Semaphore::new(DOWNLOAD_SLOTS)),
+            group: Arc::new(Semaphore::new(Semaphore::MAX_PERMITS)),
             unique: Arc::new(Mutex::new(())),
+            closed_groups: Arc::new(Mutex::new(std::collections::HashSet::new())),
             seq: Arc::new(AtomicU64::new(0)),
         }
     }
@@ -230,6 +241,7 @@ impl Jobs {
             created_at: crate::time::now_utc(),
             started_at: None,
             finished_at: None,
+            parent: None,
         };
         {
             let mut entries = self.entries.lock().unwrap();
@@ -250,6 +262,7 @@ impl Jobs {
             Lane::Transfer => self.transfer.clone(),
             Lane::Receive => self.receive.clone(),
             Lane::Download => self.download.clone(),
+            Lane::Group => self.group.clone(),
         };
         let job_id = id.clone();
         tauri::async_runtime::spawn(async move {
@@ -293,6 +306,84 @@ impl Jobs {
         id
     }
 
+    /// 把已提交的任务挂到同一 kind、同一 link 参数（如 planId）的进行中的组任务下；没有就新建一个，返回组的 id。
+    /// 找组与挂上在同一把锁里，组在同一把锁里确认没有新子任务才结束，所以子任务不会挂到已经结束的组上。
+    /// 组任务每半秒汇总一次子任务：进度 = 结束的子任务 / 全部，detail.steps 是各子任务的标题与状态；
+    /// 子任务都结束时结束（有失败的算失败）
+    pub fn join_group(&self, child: &str, spec: JobSpec, key: &str, value: i64) -> String {
+        let _guard = self.unique.lock().unwrap();
+        let group = self.group_locked(spec, key, value);
+        let parent = group.clone();
+        self.update(child, true, |job| job.parent = Some(parent));
+        group
+    }
+
+    /// 同一 kind、同一 link 参数的进行中（且没在收尾）的组任务；没有就新建。调用方持有 `unique` 锁
+    fn group_locked(&self, spec: JobSpec, key: &str, value: i64) -> String {
+        let closed = self.closed_groups.lock().unwrap().clone();
+        let existing = self
+            .entries
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|e| {
+                e.job.kind == spec.kind
+                    && e.job.status.is_active()
+                    && !closed.contains(&e.job.id)
+                    && e.job
+                        .link
+                        .as_ref()
+                        .and_then(|l| l.params.get(key))
+                        .and_then(Value::as_i64)
+                        == Some(value)
+            })
+            .map(|e| e.job.id.clone());
+        if let Some(id) = existing {
+            return id;
+        }
+        let jobs = self.clone();
+        self.spawn(
+            JobSpec {
+                lane: Lane::Group,
+                ..spec
+            },
+            move |ctx| async move {
+                let children_of = |jobs: &Jobs| -> Vec<Job> {
+                    jobs.list()
+                        .into_iter()
+                        .rev()
+                        .filter(|j| j.parent.as_deref() == Some(ctx.id.as_str()))
+                        .collect()
+                };
+                loop {
+                    let children = children_of(&jobs);
+                    let done = children.iter().filter(|j| !j.status.is_active()).count();
+                    ctx.progress(done as u64, children.len() as u64);
+                    ctx.detail(serde_json::json!({
+                        "steps": children
+                            .iter()
+                            .map(|j| serde_json::json!({ "id": j.id, "kind": j.kind, "title": j.title, "status": j.status, "stage": j.stage }))
+                            .collect::<Vec<_>>()
+                    }));
+                    if ctx.is_cancelled() || done == children.len() {
+                        // 在挂子任务的那把锁里再看一次：没有新挂上的才收尾
+                        let _guard = jobs.unique.lock().unwrap();
+                        let children = children_of(&jobs);
+                        if ctx.is_cancelled() || children.iter().all(|j| !j.status.is_active()) {
+                            jobs.closed_groups.lock().unwrap().insert(ctx.id.clone());
+                            let failed = children.iter().filter(|j| j.status == JobStatus::Failed).count();
+                            if failed > 0 && !ctx.is_cancelled() {
+                                return Err(AppError::ValidationError(format!("有 {failed} 项没有完成")));
+                            }
+                            return Ok(Value::Null);
+                        }
+                    }
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                }
+            },
+        )
+    }
+
     /// 全部任务，最新的在前
     /// 提交后补上任务明细（排队时就要显示的信息，如要生成的题组的题量）
     pub fn set_detail(&self, id: &str, detail: Value) {
@@ -315,6 +406,18 @@ impl Jobs {
 
     /// 请求取消；排队中的任务立即结束，运行中的在下一个检查点停下。任务不存在或已结束时返回 false
     pub fn cancel(&self, id: &str) -> bool {
+        // 取消组任务：子任务一起取消
+        let children: Vec<String> = self
+            .entries
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|e| e.job.parent.as_deref() == Some(id) && e.job.status.is_active())
+            .map(|e| e.job.id.clone())
+            .collect();
+        for child in children {
+            self.cancel(&child);
+        }
         let queued = {
             let entries = self.entries.lock().unwrap();
             match entries.iter().find(|e| e.job.id == id) {
@@ -537,6 +640,86 @@ mod tests {
         panic!("任务没有结束");
     }
 
+    fn group_spec() -> JobSpec {
+        JobSpec {
+            kind: "group",
+            module: None,
+            title: "准备".to_string(),
+            lane: Lane::Group,
+            detached: true,
+            link: Some(JobLink::new("plan-detail", json!({ "planId": 7 }))),
+        }
+    }
+
+    /// 任务组（D76）：同一个计划只建一个组；子任务都结束时组结束，进度与步骤汇总子任务；有失败的组算失败
+    #[tokio::test]
+    async fn group_follows_its_children() {
+        let (jobs, _) = collecting();
+        let a = jobs.spawn(spec(Lane::Agent), |_| async { Ok(json!(null)) });
+        let group = jobs.join_group(&a, group_spec(), "planId", 7);
+        let b = jobs.spawn(spec(Lane::Agent), |_| async {
+            Err(AppError::ValidationError("出题失败".to_string()))
+        });
+        assert_eq!(jobs.join_group(&b, group_spec(), "planId", 7), group);
+        let done = wait_done(&jobs, &group).await;
+        assert_eq!(done.status, JobStatus::Failed);
+        assert_eq!((done.current, done.total), (2, 2));
+        assert_eq!(done.detail.unwrap()["steps"].as_array().unwrap().len(), 2);
+    }
+
+    /// 取消组任务：排队的子任务一起取消
+    #[tokio::test]
+    async fn cancelling_a_group_cancels_its_children() {
+        let (jobs, _) = collecting();
+        // 占满两个 AI 空位，子任务只能排队
+        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        let (tx2, rx2) = tokio::sync::oneshot::channel::<()>();
+        let blocker = jobs.spawn(spec(Lane::Agent), |_| async move {
+            let _ = rx.await;
+            Ok(json!(null))
+        });
+        let blocker2 = jobs.spawn(spec(Lane::Agent), |_| async move {
+            let _ = rx2.await;
+            Ok(json!(null))
+        });
+        // 等两个占位任务真的占上空位（任务在另一个运行时里启动），子任务才一定在排队
+        for _ in 0..200 {
+            if [&blocker, &blocker2]
+                .iter()
+                .all(|id| jobs.get(id).unwrap().status == JobStatus::Running)
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let child = jobs.spawn(spec(Lane::Agent), |_| async { Ok(json!(null)) });
+        let group = jobs.join_group(&child, group_spec(), "planId", 7);
+        assert!(jobs.cancel(&group));
+        assert_eq!(wait_done(&jobs, &child).await.status, JobStatus::Cancelled);
+        assert_eq!(wait_done(&jobs, &group).await.status, JobStatus::Cancelled);
+        let _ = tx.send(());
+        let _ = tx2.send(());
+        wait_done(&jobs, &blocker).await;
+        wait_done(&jobs, &blocker2).await;
+    }
+
+    /// 组的子任务都结束、组已经收尾后再提交的子任务：另起一个组，不挂到结束的组上（回归）
+    #[tokio::test]
+    async fn late_child_starts_a_new_group() {
+        let (jobs, _) = collecting();
+        let a = jobs.spawn(spec(Lane::Agent), |_| async { Ok(json!(null)) });
+        let first = jobs.join_group(&a, group_spec(), "planId", 7);
+        assert_eq!(wait_done(&jobs, &first).await.status, JobStatus::Succeeded);
+        let b = jobs.spawn(spec(Lane::Agent), |_| async { Ok(json!(null)) });
+        let second = jobs.join_group(&b, group_spec(), "planId", 7);
+        assert_ne!(second, first);
+        assert_eq!(
+            jobs.get(&b).unwrap().parent.as_deref(),
+            Some(second.as_str())
+        );
+        assert_eq!(wait_done(&jobs, &second).await.status, JobStatus::Succeeded);
+    }
+
     #[tokio::test]
     async fn agent_slots_can_grow_and_shrink() {
         let (jobs, _) = collecting();
@@ -736,6 +919,7 @@ mod tests {
                     created_at: String::new(),
                     started_at: None,
                     finished_at: None,
+                    parent: None,
                 },
                 cancel: Arc::new(AtomicBool::new(false)),
                 last_emit: None,
@@ -792,6 +976,7 @@ mod tests {
                     created_at: String::new(),
                     started_at: None,
                     finished_at: None,
+                    parent: None,
                 },
                 cancel: Arc::new(AtomicBool::new(false)),
                 last_emit: None,

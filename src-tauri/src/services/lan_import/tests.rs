@@ -166,6 +166,11 @@ pub(crate) async fn seed() -> Source {
                 choice: 1,
                 true_false: 1,
                 open: 0,
+                word_meaning: 0,
+                word_context: 0,
+                word_synonym: 0,
+                word_match: 0,
+                word_fill: 0,
                 difficulty: "basic".into(),
             },
             model_name: None,
@@ -182,6 +187,8 @@ pub(crate) async fn seed() -> Source {
                     reference_answer: None,
                     rubric: vec![],
                     sentence_index: Some(1),
+                    word: None,
+                    stem_zh: None,
                 },
                 NewQuestion {
                     kind: "true_false".into(),
@@ -192,6 +199,8 @@ pub(crate) async fn seed() -> Source {
                     reference_answer: None,
                     rubric: vec![],
                     sentence_index: Some(0),
+                    word: None,
+                    stem_zh: None,
                 },
             ],
             cloze_distractors: vec![],
@@ -352,11 +361,13 @@ pub(crate) async fn seed() -> Source {
                     passage_id: text,
                     set_id: Some(set),
                     mode: "reading".into(),
+                    pending: false,
                 },
                 PlanPassageInput {
                     passage_id: clip_passages[1],
                     set_id: None,
                     mode: "reading".into(),
+                    pending: false,
                 },
             ],
             passage_interval_days: Some(3),
@@ -1055,4 +1066,70 @@ async fn assert_records_point_to_their_schedule(pool: &SqlitePool, plan: Id, exp
         rows.iter().map(|r| (r.0, r.1)).collect::<Vec<_>>(),
         [(1, false), (1, false), (2, true)]
     );
+}
+
+/// 计划的词来自内部词表「素材里的词」（D69）：只带计划用到的词，对方收进自己的内部词表，不多出一本看得见的词汇本（审查回归）
+#[tokio::test]
+async fn plan_words_from_the_internal_list_stay_internal() {
+    let src = seed().await;
+    let book: Id = sqlx::query_scalar(
+        "SELECT w.word_book_id FROM study_plan_words pw JOIN words w ON w.id = pw.word_id WHERE pw.plan_id = ? LIMIT 1",
+    )
+    .bind(src.plan_id)
+    .fetch_one(src.pool.as_ref())
+    .await
+    .unwrap();
+    sqlx::query("UPDATE word_books SET status = 'hidden' WHERE id = ?")
+        .bind(book)
+        .execute(src.pool.as_ref())
+        .await
+        .unwrap();
+    // 别的计划收进内部词表的词：不该跟着发出去
+    sqlx::query("INSERT INTO words (word, meaning, word_book_id) VALUES ('other', '别的', ?)")
+        .bind(book)
+        .execute(src.pool.as_ref())
+        .await
+        .unwrap();
+    let items = vec![ExportItem {
+        kind: "plan".into(),
+        id: src.plan_id,
+    }];
+    let exported = export(
+        src.pool.clone(),
+        &src.dir,
+        &items,
+        &ExportOptions::default(),
+        "0.0.0",
+    )
+    .await
+    .unwrap();
+    let pkg = &exported.package;
+    assert!(pkg.word_books[0].internal);
+    assert_eq!(pkg.word_books[0].words.len(), 3);
+
+    let dst = memory_pool().await;
+    let visible = "SELECT COUNT(*) FROM word_books WHERE status != 'hidden'";
+    let before: i64 = sqlx::query_scalar(visible)
+        .fetch_one(dst.as_ref())
+        .await
+        .unwrap();
+    let dst_dir = temp_dir("dst-internal");
+    let incoming = deliver(&exported);
+    let result = import(dst.clone(), test_logger(), &dst_dir, pkg, &incoming)
+        .await
+        .unwrap();
+    assert!(result.word_books.is_empty());
+    let after: i64 = sqlx::query_scalar(visible)
+        .fetch_one(dst.as_ref())
+        .await
+        .unwrap();
+    assert_eq!(after, before);
+    let internal_words: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM words w JOIN word_books b ON b.id = w.word_book_id WHERE b.status = 'hidden'",
+    )
+    .fetch_one(dst.as_ref())
+    .await
+    .unwrap();
+    assert_eq!(internal_words, 3);
+    assert_eq!(plan_order(&dst, result.plans[0].id).await.len(), 3);
 }

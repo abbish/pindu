@@ -8,7 +8,7 @@ import { useJobs } from '@/hooks/useJobs';
 import { markNavSeen, NAV_SEEN_SINCE, useNavSeen } from '@/hooks/useNavSeen';
 import { isJobUnseen, JOBS_PAGE } from '@/utils/jobSeen';
 import type { NavigateFn } from '@/navigation';
-import { isJobActive, type Job, type JobModule } from '@/types/job';
+import { isJobActive, topLevelJobs, type Job, type JobModule } from '@/types/job';
 import { JobItem } from './JobItem';
 import { actionProps, useJobActions } from './useJobActions';
 
@@ -68,7 +68,7 @@ export const ModuleJobBadge: React.FC<{ module: JobModule; label: string; active
   activePage,
   onNavigate,
 }) => {
-  const jobs = useJobs().filter((j) => j.module === module);
+  const jobs = topLevelJobs(useJobs()).filter((j) => j.module === module);
   const seen = useNavSeen();
   const [open, setOpen] = useState(false);
 
@@ -123,7 +123,7 @@ export const ModuleJobBadge: React.FC<{ module: JobModule; label: string; active
  * 有进行中的任务时右侧显示数量（不呼吸，与模块上的标记区分）；有没看过的失败时图标带红点，进入任务页后消失。
  */
 export const JobsNavItem: React.FC<{ activePage: string; onNavigate: NavigateFn }> = ({ activePage, onNavigate }) => {
-  const jobs = useJobs();
+  const jobs = topLevelJobs(useJobs());
   const seen = useNavSeen();
   const current = activePage === JOBS_PAGE;
   const active = jobs.filter(isJobActive).length;
@@ -147,7 +147,7 @@ export const JobsNavItem: React.FC<{ activePage: string; onNavigate: NavigateFn 
  * 整窗页面（没有侧边栏，如剪辑编辑器）工具栏上的任务按钮：有进行中的任务时显示数量，点开是全部任务的浮层。
  */
 export const JobsButton: React.FC<{ onNavigate: NavigateFn }> = ({ onNavigate }) => {
-  const jobs = useJobs();
+  const jobs = topLevelJobs(useJobs());
   const [open, setOpen] = useState(false);
   const active = jobs.filter(isJobActive).length;
   if (active === 0 && !open) return null;

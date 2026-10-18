@@ -98,6 +98,11 @@ fn parse_spec(raw: String) -> QuestionSetSpec {
         choice: 0,
         true_false: 0,
         open: 0,
+        word_meaning: 0,
+        word_context: 0,
+        word_synonym: 0,
+        word_match: 0,
+        word_fill: 0,
         difficulty: "standard".into(),
     })
 }
@@ -235,7 +240,8 @@ impl PassageRepository {
     pub async fn find(&self, id: Id) -> AppResult<Option<Passage>> {
         let Some(r) = sqlx::query(
             "SELECT p.id, p.title, p.sentences, p.target_words, p.scene, p.level, p.word_count, p.model_name,
-                    p.created_at, CASE WHEN EXISTS (SELECT 1 FROM video_clips vc WHERE vc.passage_id = p.id) THEN 'video' ELSE p.origin END AS origin, p.source_label
+                    p.created_at, CASE WHEN EXISTS (SELECT 1 FROM video_clips vc WHERE vc.passage_id = p.id) THEN 'video' ELSE p.origin END AS origin, p.source_label,
+                    p.word_book_id
              FROM passages p WHERE p.id = ?",
         )
         .bind(id)
@@ -265,6 +271,7 @@ impl PassageRepository {
             tags: TagRepository::new(self.pool.clone())
                 .tags_of(MaterialKind::Passage, id)
                 .await?,
+            word_book_id: r.get("word_book_id"),
         }))
     }
 
@@ -346,6 +353,7 @@ impl PassageRepository {
                         WHERE s.passage_id = p.id AND s.kind = 'plan' AND s.ref_id = ?2))
                AND (?4 OR COALESCE(?3 = 'video', 0) = EXISTS (SELECT 1 FROM video_clips vc WHERE vc.passage_id = p.id))
                AND (?3 IS NULL OR ?3 = 'video' OR p.origin = ?3)
+               AND p.word_book_id IS NULL
              ORDER BY p.created_at DESC, p.id DESC",
         )
         .bind(book_id)
@@ -381,6 +389,59 @@ impl PassageRepository {
                 }
             })
             .collect())
+    }
+
+    // ==================== 词汇本的练习载体（D69） ====================
+
+    /// 词汇本的练习载体（还没出过题时为 None）
+    pub async fn word_book_carrier(&self, book_id: Id) -> AppResult<Option<Id>> {
+        Ok(
+            sqlx::query_scalar("SELECT id FROM passages WHERE word_book_id = ?")
+                .bind(book_id)
+                .fetch_optional(self.pool.as_ref())
+                .await?,
+        )
+    }
+
+    /// 载体已有题目考过的词（小写，一题一条，用来统计每个词出过几次）
+    pub async fn question_words(&self, passage_id: Id) -> AppResult<Vec<String>> {
+        Ok(sqlx::query_scalar(
+            "SELECT LOWER(q.word) FROM passage_questions q
+             JOIN passage_question_sets qs ON qs.id = q.set_id
+             WHERE qs.passage_id = ? AND q.word IS NOT NULL",
+        )
+        .bind(passage_id)
+        .fetch_all(self.pool.as_ref())
+        .await?)
+    }
+
+    /// 建词汇本的练习载体：没有句子与目标词（出题时从词汇本取材料），不进词索引；已有时返回已有的。
+    /// 来源沿用 generated（passages.origin 有取值约束），是不是载体只看 word_book_id
+    pub async fn ensure_word_book_carrier_conn(
+        conn: &mut SqliteConnection,
+        book_id: Id,
+        title: &str,
+    ) -> AppResult<Id> {
+        let now = crate::time::now_utc();
+        sqlx::query(
+            "INSERT INTO passages (title, sentences, target_words, level, word_count, origin,
+                 word_book_id, created_at, updated_at)
+             VALUES (?, '[]', '[]', 'b1', 0, 'generated', ?, ?, ?)
+             ON CONFLICT (word_book_id) WHERE word_book_id IS NOT NULL
+             DO UPDATE SET title = excluded.title, updated_at = excluded.updated_at",
+        )
+        .bind(title)
+        .bind(book_id)
+        .bind(&now)
+        .bind(&now)
+        .execute(&mut *conn)
+        .await?;
+        Ok(
+            sqlx::query_scalar("SELECT id FROM passages WHERE word_book_id = ?")
+                .bind(book_id)
+                .fetch_one(&mut *conn)
+                .await?,
+        )
     }
 
     pub async fn delete(&self, id: Id) -> AppResult<bool> {
@@ -428,8 +489,8 @@ impl PassageRepository {
         for (i, q) in set.questions.iter().enumerate() {
             sqlx::query(
                 "INSERT INTO passage_questions (set_id, sort_order, kind, stem, options, answer,
-                     explanation, reference_answer, rubric, sentence_index)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                     explanation, reference_answer, rubric, sentence_index, word, stem_zh)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             )
             .bind(id)
             .bind(i as i64)
@@ -449,6 +510,8 @@ impl PassageRepository {
                     .transpose()?,
             )
             .bind(q.sentence_index)
+            .bind(&q.word)
+            .bind(&q.stem_zh)
             .execute(&mut *conn)
             .await?;
         }
@@ -456,7 +519,7 @@ impl PassageRepository {
     }
 
     /// 某篇短文的题组数（给新题组起默认名）
-    async fn set_summaries(&self, passage_id: Id) -> AppResult<Vec<QuestionSetSummary>> {
+    pub async fn set_summaries(&self, passage_id: Id) -> AppResult<Vec<QuestionSetSummary>> {
         let rows = sqlx::query(&format!(
             "{SET_SUMMARY_SELECT} WHERE qs.passage_id = ? ORDER BY qs.created_at DESC, qs.id DESC"
         ))
@@ -514,7 +577,7 @@ impl PassageRepository {
             return Ok(None);
         };
         let rows = sqlx::query(
-            "SELECT id, kind, stem, options, answer, explanation, reference_answer, rubric, sentence_index
+            "SELECT id, kind, stem, options, answer, explanation, reference_answer, rubric, sentence_index, word, stem_zh
              FROM passage_questions WHERE set_id = ? ORDER BY sort_order",
         )
         .bind(id)
@@ -532,6 +595,8 @@ impl PassageRepository {
                 reference_answer: r.get("reference_answer"),
                 rubric: parse(r.get("rubric")),
                 sentence_index: r.get("sentence_index"),
+                word: r.get("word"),
+                stem_zh: r.get("stem_zh"),
             })
             .collect();
         let answers: Vec<String> = questions
@@ -787,10 +852,10 @@ impl PassageRepository {
                     (SELECT COUNT(*) FROM word_practice_records r
                      JOIN practice_sessions ps ON ps.id = r.session_id
                      WHERE ps.plan_id = spw.plan_id AND r.word_id = spw.word_id
-                       AND r.kind IN ('learn', 'review') AND r.is_correct = 0) AS wrong,
+                       AND r.kind IN ('learn', 'recognize', 'review') AND r.is_correct = 0) AS wrong,
                     (SELECT MIN(r.created_at) FROM word_practice_records r
                      JOIN practice_sessions ps ON ps.id = r.session_id
-                     WHERE ps.plan_id = spw.plan_id AND r.word_id = spw.word_id AND r.kind = 'learn') AS first_learned
+                     WHERE ps.plan_id = spw.plan_id AND r.word_id = spw.word_id AND r.kind IN ('learn', 'skip', 'recognize')) AS first_learned
              FROM study_plan_words spw
              JOIN words w ON w.id = spw.word_id
              JOIN study_plans sp ON sp.id = spw.plan_id
@@ -985,18 +1050,22 @@ impl PassageRepository {
              FROM passage_attempts
              WHERE status = 'completed' AND (?1 IS NULL OR plan_id = ?1)
                AND (?1 IS NOT NULL OR passage_id NOT IN (SELECT passage_id FROM video_clips))
+               AND (?1 IS NOT NULL OR passage_id NOT IN (SELECT id FROM passages WHERE word_book_id IS NOT NULL))
              GROUP BY mode",
         )
         .bind(plan_id)
         .fetch_all(self.pool.as_ref())
         .await?;
-        let (total_passages, total_sets, reading_sets): (i64, i64, i64) = sqlx::query_as(
+        let (total_passages, total_sets, reading_sets, vocab_sets): (i64, i64, i64, i64) = sqlx::query_as(
             "SELECT COUNT(*),
                     COALESCE(SUM((SELECT COUNT(*) FROM passage_question_sets qs WHERE qs.passage_id = p.id)), 0),
                     COALESCE(SUM((SELECT COUNT(*) FROM passage_question_sets qs
-                                  WHERE qs.passage_id = p.id AND qs.mode = 'reading')), 0)
+                                  WHERE qs.passage_id = p.id AND qs.mode = 'reading')), 0),
+                    COALESCE(SUM((SELECT COUNT(*) FROM passage_question_sets qs
+                                  WHERE qs.passage_id = p.id AND qs.mode = 'vocab')), 0)
              FROM passages p
-             WHERE (?1 IS NULL AND NOT EXISTS (SELECT 1 FROM video_clips vc WHERE vc.passage_id = p.id))
+             WHERE (?1 IS NULL AND p.word_book_id IS NULL
+                    AND NOT EXISTS (SELECT 1 FROM video_clips vc WHERE vc.passage_id = p.id))
                 OR EXISTS (SELECT 1 FROM passage_sources s
                        WHERE s.passage_id = p.id AND s.kind = 'plan' AND s.ref_id = ?1)",
         )
@@ -1007,7 +1076,8 @@ impl PassageRepository {
             total_passages,
             total_sets,
             reading_sets,
-            listening_sets: total_sets - reading_sets,
+            listening_sets: total_sets - reading_sets - vocab_sets,
+            vocab_sets,
             passages,
             ..Default::default()
         };
@@ -1021,6 +1091,7 @@ impl PassageRepository {
             };
             match r.get::<String, _>("mode").as_str() {
                 "listening" => stats.listening = mode_stats,
+                "vocab" => stats.vocab = mode_stats,
                 _ => stats.reading = mode_stats,
             }
         }
@@ -1085,7 +1156,17 @@ impl PassageRepository {
                 None => by_kind.push((kind.clone(), 1, got, full)),
             }
         }
-        const ORDER: [&str; 4] = ["cloze", "choice", "true_false", "open"];
+        const ORDER: [&str; 9] = [
+            "cloze",
+            "choice",
+            "true_false",
+            "open",
+            "word_match",
+            "word_meaning",
+            "word_context",
+            "word_synonym",
+            "word_fill",
+        ];
         by_kind.sort_by_key(|(k, ..)| ORDER.iter().position(|o| o == k).unwrap_or(ORDER.len()));
         Ok(by_kind
             .into_iter()

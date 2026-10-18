@@ -1,16 +1,18 @@
 /**
  * 计划卡上的「今天」（纯逻辑，首页与学习计划列表共用）：
  * - 今天要做什么：单词日程（含过期待补）+ 到期没完成的短文任务，合成计划卡日程栏的一行小字；
- * - 「继续学习」先去哪：今天的单词没练完 → 单词练习；单词练完（或只练短文）且有到期短文 → 那篇短文；
+ * - 「继续学习」先去哪：今天的单词没练完 → 单词拼读；单词练完（或只练短文）且有到期短文 → 那篇短文；
  *   都没有 → 原来的行为（单词计划按 pickPracticeSchedule 选日程，只练短文的计划打开详情）。
  */
 import type { PracticeContent, TodayStudySchedule } from '../types/study';
 import type { TodayPassageTask } from '../types/passage';
+import { practiceKindLabel } from './planMethod.ts';
 
 /** 到期没完成的短文任务（最早到期的在前） */
 function pendingOf(tasks: TodayPassageTask[]): TodayPassageTask[] {
   return tasks
-    .filter((t) => t.status !== 'completed')
+    // 等待出题的（D71）还不能练
+    .filter((t) => t.status !== 'completed' && !t.awaitingSet)
     .sort((a, b) => a.scheduledDate.localeCompare(b.scheduledDate) || a.itemId - b.itemId);
 }
 
@@ -51,7 +53,8 @@ export function todayLine(
   }
   if (pendingPassages.length > 0) {
     if (pendingPassages.some((t) => t.status === 'overdue')) warning = true;
-    parts.push(pendingPassages.length === 1 ? `短文《${pendingPassages[0].title}》` : `短文 ${pendingPassages.length} 篇`);
+    const first = pendingPassages[0];
+    parts.push(pendingPassages.length === 1 ? `${practiceKindLabel(first.mode, first.setId)}《${first.title}》` : `练习 ${pendingPassages.length} 项`);
   }
   if (parts.length > 0) return { text: `今天：${parts.join(' · ')}`, warning };
   // 今天有过任务且都做完了

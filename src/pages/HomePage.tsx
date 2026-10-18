@@ -58,7 +58,7 @@ async function loadHomeData() {
     ['今天的日程', todaySchedules],
     ['学习统计', statistics],
     ['学习热力图', activity],
-    ['今天的短文', passageTasks],
+    ['今天的做题与朗读', passageTasks],
   ] as const;
   return {
     studyPlans: studyPlans.success ? studyPlans.data : [],
@@ -159,7 +159,7 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
 
   const stats = [
     { label: '已学单词', value: String(statistics.total_words_learned || 0), unit: '个', icon: CircleCheckBig, tip: '练过一次的单词' },
-    { label: '已掌握单词', value: String(statistics.words_mastered || 0), unit: '个', icon: Trophy, tip: '隔 7 天还能写对的单词' },
+    { label: '已掌握单词', value: String(statistics.words_mastered || 0), unit: '个', icon: Trophy, tip: '已经掌握的单词（含点了「我已掌握」的）' },
     { label: '一次答对率', value: (statistics.average_accuracy || 0).toFixed(0), unit: '%', icon: Target, tip: '每一步第一次作答就写对的比例' },
     { label: '连续学习', value: String(statistics.streak_days || 0), unit: '天', icon: Flame },
   ];

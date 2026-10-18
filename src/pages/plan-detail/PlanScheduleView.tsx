@@ -9,7 +9,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { EmptyState } from '@/components/EmptyState/EmptyState';
 import { cn } from '@/lib/utils';
-import { formatDate, formatDuration, formatWeekday } from '@/utils/datetime';
+import { formatDate, formatDuration, formatWeekday, localDateOf } from '@/utils/datetime';
 import type { PlanScheduleSummary, PracticeSession } from '@/types';
 
 export interface PlanScheduleViewProps {
@@ -25,13 +25,15 @@ export interface PlanScheduleViewProps {
   canPractice: boolean;
   /** 练习某个日程 */
   onStartPractice: (scheduleId: number) => void;
+  /** 回看练完那天的结果（那天的学习总结，D80） */
+  onViewResult?: (date: string) => void;
 }
 
 /**
  * 日程安排：每天新学 / 复习 / 练习情况，可展开当天的单词。
  * 新词日在创建计划时排好；复习按记忆等级到期当天自动加入（今天之后的日子只显示新词）。
  */
-export const PlanScheduleView: React.FC<PlanScheduleViewProps> = ({ schedules, loading, sessions, today, canPractice, onStartPractice }) => {
+export const PlanScheduleView: React.FC<PlanScheduleViewProps> = ({ schedules, loading, sessions, today, canPractice, onStartPractice, onViewResult }) => {
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
 
   const sessionsBySchedule = useMemo(() => {
@@ -81,7 +83,7 @@ export const PlanScheduleView: React.FC<PlanScheduleViewProps> = ({ schedules, l
                   <TooltipTrigger className="inline-flex items-center gap-1">
                     复习 <Info className="size-3.5 text-muted-foreground" />
                   </TooltipTrigger>
-                  <TooltipContent>到期当天才加入，未来的日子只显示新词</TooltipContent>
+                  <TooltipContent>复习到期当天才加入，未来的日子只显示新词；突击计划不安排复习</TooltipContent>
                 </Tooltip>
               </TableHead>
               <TableHead className="w-48">
@@ -89,7 +91,7 @@ export const PlanScheduleView: React.FC<PlanScheduleViewProps> = ({ schedules, l
                   <TooltipTrigger className="inline-flex items-center gap-1">
                     一次答对 <Info className="size-3.5 text-muted-foreground" />
                   </TooltipTrigger>
-                  <TooltipContent>第一次作答就答对的单词数（新词三步都对、复习词听写对）</TooltipContent>
+                  <TooltipContent>第一次作答就答对的单词数（点了「我已掌握」的按答对算）</TooltipContent>
                 </Tooltip>
               </TableHead>
               <TableHead>练习</TableHead>
@@ -152,7 +154,20 @@ export const PlanScheduleView: React.FC<PlanScheduleViewProps> = ({ schedules, l
                         </span>
                       )}
                     </TableCell>
-                    <TableCell className="text-right">
+                    <TableCell className="space-x-2 text-right whitespace-nowrap">
+                      {s.completed && onViewResult && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => {
+                            // 练完那天：第一次练完的日子（补练的是补练那天）
+                            const finished = sessions.filter((x) => x.scheduleId === s.id && x.completed && x.endTime).map((x) => localDateOf(x.endTime)).sort()[0];
+                            onViewResult(finished || s.schedule_date);
+                          }}
+                        >
+                          查看结果
+                        </Button>
+                      )}
                       {canPractice && total > 0 && (
                         <Button size="sm" variant={s.completed && !hasOpen ? 'outline' : 'default'} onClick={() => onStartPractice(s.id)}>
                           {s.completed && !hasOpen ? <RotateCw /> : <Play />}

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { BookOpen, ChevronDown, FileText, FileUp, Headphones, Plus, Sparkles } from 'lucide-react';
+import { BookA, BookOpen, ChevronDown, FileText, FileUp, Headphones, Plus, Sparkles } from 'lucide-react';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -56,6 +56,7 @@ export const PassageLibraryPage: React.FC<PassageLibraryPageProps> = ({ onNaviga
     { label: '短文', value: stats?.totalPassages ?? 0, unit: '篇', icon: FileText },
     { label: '阅读理解题组', value: stats?.readingSets ?? 0, unit: '套', icon: BookOpen },
     { label: '听力题组', value: stats?.listeningSets ?? 0, unit: '套', icon: Headphones },
+    { label: '词汇理解题组', value: stats?.vocabSets ?? 0, unit: '套', icon: BookA },
   ];
 
   return (
@@ -87,7 +88,7 @@ export const PassageLibraryPage: React.FC<PassageLibraryPageProps> = ({ onNaviga
       />
       )}
 
-      <section aria-label="短文统计" className={cn('grid grid-cols-3 gap-3', embedded && 'hidden')}>
+      <section aria-label="短文统计" className={cn('grid grid-cols-4 gap-3', embedded && 'hidden')}>
         {metrics.map((m) => (
           <MetricCard key={m.label} {...m} loading={loadingStats} />
         ))}

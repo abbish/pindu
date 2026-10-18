@@ -36,6 +36,28 @@ export interface Job {
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
+  /** 所属任务组（D76）：子任务收在组任务里，不单独列出 */
+  parent?: string | null;
+}
+
+/** 任务组里的一步（组任务的 detail.steps） */
+export interface JobStep {
+  id: string;
+  kind: string;
+  title: string;
+  status: JobStatus;
+  stage: string | null;
+}
+
+/** 组任务的各步；不是组任务时为空 */
+export function jobSteps(job: Job): JobStep[] {
+  const steps = (job.detail as { steps?: JobStep[] } | null)?.steps;
+  return Array.isArray(steps) ? steps : [];
+}
+
+/** 列表里显示的任务：子任务收在组任务里 */
+export function topLevelJobs(jobs: Job[]): Job[] {
+  return jobs.filter((j) => !j.parent);
 }
 
 export const isJobActive = (job: Pick<Job, 'status'>) => job.status === 'queued' || job.status === 'running';

@@ -55,6 +55,7 @@ impl PracticeRepository {
                     active_time: row.get("active_time"),
                     pause_count: row.get("pause_count"),
                     word_states: vec![], // 需要单独查询获取
+                    practice_mode: "thorough".to_string(),
                     completed: row.get("completed"),
                     created_at: row.get("created_at"),
                     updated_at: row.get("updated_at"),
@@ -110,6 +111,7 @@ impl PracticeRepository {
                     active_time: row.get("active_time"),
                     pause_count: row.get("pause_count"),
                     word_states,
+                    practice_mode: "thorough".to_string(),
                     completed: row.get("completed"),
                     created_at: row.get("created_at"),
                     updated_at: row.get("updated_at"),
@@ -120,6 +122,47 @@ impl PracticeRepository {
             }
             None => Ok(None),
         }
+    }
+
+    /// 这次是不是「加练」：同一个日程在它之前已经有完成的练习（再练一次不改记忆等级）；完成时刻相同时按编号定先后
+    pub async fn is_extra_practice_conn(
+        conn: &mut sqlx::SqliteConnection,
+        schedule_id: i64,
+        session_id: &str,
+    ) -> AppResult<bool> {
+        Ok(sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT 1 FROM practice_sessions o, practice_sessions me
+                            WHERE me.id = ?2 AND o.schedule_id = ?1 AND o.id != me.id AND o.completed = TRUE
+                              AND (COALESCE(o.end_time, ''), o.id) < (COALESCE(me.end_time, '9999'), me.id))",
+        )
+        .bind(schedule_id)
+        .bind(session_id)
+        .fetch_one(&mut *conn)
+        .await?)
+    }
+
+    /// 这个日程有没有完成过的练习（再练就是加练）
+    pub async fn schedule_has_completed_session(&self, schedule_id: i64) -> AppResult<bool> {
+        Ok(sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT 1 FROM practice_sessions WHERE schedule_id = ? AND completed = TRUE)",
+        )
+        .bind(schedule_id)
+        .fetch_one(self.pool.as_ref())
+        .await?)
+    }
+
+    /// 日程里还要练的词数（没点过「我已掌握」的）
+    pub async fn unskipped_word_count(&self, plan_id: i64, schedule_id: i64) -> AppResult<i64> {
+        Ok(sqlx::query_scalar(
+            "SELECT COUNT(*) FROM study_plan_schedule_words sw
+             WHERE sw.schedule_id = ?2 AND NOT EXISTS (
+                 SELECT 1 FROM study_plan_words spw
+                 WHERE spw.plan_id = ?1 AND spw.word_id = sw.word_id AND spw.known_at IS NOT NULL)",
+        )
+        .bind(plan_id)
+        .bind(schedule_id)
+        .fetch_one(self.pool.as_ref())
+        .await?)
     }
 
     /// 查找未完成的练习会话
@@ -284,6 +327,7 @@ impl PracticeRepository {
                 active_time: row.get("active_time"),
                 pause_count: row.get("pause_count"),
                 word_states: vec![], // 需要单独查询获取
+                practice_mode: "thorough".to_string(),
                 completed: row.get("completed"),
                 created_at: row.get("created_at"),
                 updated_at: row.get("updated_at"),
@@ -325,6 +369,7 @@ impl PracticeRepository {
                 active_time: row.get("active_time"),
                 pause_count: row.get("pause_count"),
                 word_states: vec![], // 需要单独查询获取
+                practice_mode: "thorough".to_string(),
                 completed: row.get("completed"),
                 created_at: row.get("created_at"),
                 updated_at: row.get("updated_at"),
@@ -359,9 +404,36 @@ impl PracticeRepository {
         Ok(())
     }
 
-    // ==================== 单词练习状态操作 ====================
+    // ==================== 单词拼读状态操作 ====================
 
-    /// 查找会话的所有单词练习状态
+    /// 查找会话的所有单词拼读状态
+    /// 计划的练法与计划里这些词的记忆状态（D70）：练法，以及 单词编号 → (记忆等级, 答错次数, 是不是熟词)
+    pub async fn plan_word_memory(
+        &self,
+        plan_id: i64,
+        word_ids: &[i64],
+    ) -> AppResult<(String, std::collections::HashMap<i64, (i32, i32, bool)>)> {
+        let mode: String = sqlx::query_scalar("SELECT practice_mode FROM study_plans WHERE id = ?")
+            .bind(plan_id)
+            .fetch_optional(self.pool.as_ref())
+            .await?
+            .unwrap_or_else(|| "thorough".to_string());
+        let rows: Vec<(i64, i32, i32, bool)> = sqlx::query_as(
+            "SELECT word_id, srs_box, srs_lapses, known_at IS NOT NULL FROM study_plan_words
+             WHERE plan_id = ? AND word_id IN (SELECT value FROM json_each(?))",
+        )
+        .bind(plan_id)
+        .bind(serde_json::to_string(word_ids).unwrap_or_else(|_| "[]".into()))
+        .fetch_all(self.pool.as_ref())
+        .await?;
+        Ok((
+            mode,
+            rows.into_iter()
+                .map(|(id, b, l, k)| (id, (b, l, k)))
+                .collect(),
+        ))
+    }
+
     pub async fn find_word_states_by_session(
         &self,
         session_id: &str,
@@ -450,7 +522,11 @@ impl PracticeRepository {
                 retry_counts[step_index] = retries.len() as i32;
                 let step_records: Vec<_> = word_records
                     .iter()
-                    .filter(|r| r.get::<i32, _>("step") == step_num && kind_of(r) == "learn")
+                    .filter(|r| {
+                        r.get::<i32, _>("step") == step_num
+                            && crate::types::study::FIRST_ANSWER_KINDS
+                                .contains(&kind_of(r).as_str())
+                    })
                     .collect();
 
                 if !step_records.is_empty() {
@@ -517,6 +593,8 @@ impl PracticeRepository {
                 retry_counts,
                 fixed_steps,
                 review_correct,
+                review_mode: "spell".to_string(),
+                known: false,
                 start_time: now.clone(),
                 end_time: if completed { Some(now.clone()) } else { None },
             });
@@ -533,7 +611,7 @@ impl PracticeRepository {
         Ok(word_states)
     }
 
-    /// 创建单词练习状态
+    /// 创建单词拼读状态
     ///
     /// 注意：此函数不执行任何数据库操作，因为 word_practice_records 表
     /// 只用于存储每次练习步骤的记录，而不是存储完整的状态。
@@ -555,7 +633,7 @@ impl PracticeRepository {
         Ok(())
     }
 
-    /// 批量创建单词练习状态
+    /// 批量创建单词拼读状态
     pub async fn create_word_states_batch(
         &self,
         session_id: &str,

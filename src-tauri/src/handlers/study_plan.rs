@@ -100,43 +100,6 @@ pub async fn get_study_statistics(app: AppHandle) -> AppResult<StudyStatistics> 
     }
 }
 
-/// 获取系统日志
-/// 改每天新词数（就地生效）：只重排还没练过的新词日，已练过的日程与记忆等级不动
-#[tauri::command]
-pub async fn replan_study_plan_pace(
-    app: AppHandle,
-    plan_id: Id,
-    daily_new_words: i32,
-) -> AppResult<crate::services::plan_pace::PlanPaceResult> {
-    let pool = app.state::<SqlitePool>();
-    let logger = app.state::<Logger>();
-    logger.api_request(
-        "replan_study_plan_pace",
-        Some(&format!(
-            "plan_id: {}, daily_new_words: {}",
-            plan_id, daily_new_words
-        )),
-    );
-    let result = crate::services::plan_pace::PlanPaceService::new(
-        Arc::new(pool.inner().clone()),
-        Arc::new(logger.inner().clone()),
-    )
-    .replan_pace(plan_id, daily_new_words, crate::time::local_today())
-    .await;
-    logger.api_response(
-        "replan_study_plan_pace",
-        result.is_ok(),
-        Some(&match &result {
-            Ok(r) => format!(
-                "{} new words over {} days",
-                r.remaining_new_words, r.learning_days
-            ),
-            Err(e) => e.to_string(),
-        }),
-    );
-    result
-}
-
 /// 往计划里追加词汇本：新词排在还没学的新词后面
 #[tauri::command]
 pub async fn add_word_books_to_plan(
@@ -232,6 +195,38 @@ pub async fn generate_study_plan_schedule(
     super::finish(&logger, "generate_study_plan_schedule", result)
 }
 
+/// 计划的「准备学习计划」任务组（D76）：建计划后的排学习顺序、给等题的练习出题都挂在它下面；已有进行中的就用它
+pub(crate) async fn join_plan_preparation(app: &AppHandle, plan_id: i64, child: &str) {
+    use crate::jobs::{JobLink, JobModule, JobSpec, Jobs, Lane};
+    // 读不到计划名只影响标题：子任务已经在跑，不能因此报错
+    let title = match StudyPlanService::new(
+        Arc::new(app.state::<SqlitePool>().inner().clone()),
+        Arc::new(app.state::<Logger>().inner().clone()),
+    )
+    .get_study_plan(plan_id)
+    .await
+    {
+        Ok(plan) => format!("准备学习计划 · {}", plan.name),
+        Err(_) => "准备学习计划".to_string(),
+    };
+    app.state::<Jobs>().join_group(
+        child,
+        JobSpec {
+            kind: "plan_prepare",
+            module: Some(JobModule::Plans),
+            title,
+            lane: Lane::Group,
+            detached: true,
+            link: Some(JobLink::new(
+                "plan-detail",
+                serde_json::json!({ "planId": plan_id }),
+            )),
+        },
+        "planId",
+        plan_id,
+    );
+}
+
 /// 按从易到难给计划排学习顺序（后台任务 kind plan_ordering，离开页面继续）：计划已按词汇本顺序建好，
 /// 任务完成后重排还没练过的日程；排不好或停止时保持原顺序。计划卡与详情页按 link.params.planId 显示进度
 #[tauri::command]
@@ -248,14 +243,15 @@ pub async fn start_study_plan_ordering(app: AppHandle, plan_id: i64) -> AppResul
     let result = async {
         let pool_arc = Arc::new(pool.inner().clone());
         let logger_arc = Arc::new(logger.inner().clone());
-        let plan = StudyPlanService::new(pool_arc.clone(), logger_arc.clone())
+        // 计划不存在时直接报错
+        StudyPlanService::new(pool_arc.clone(), logger_arc.clone())
             .get_study_plan(plan_id)
             .await?;
         let generator = StudyPlanGenerator::new(pool_arc, logger_arc, super::agent_paths(&app)?);
         let spec = JobSpec {
             kind: "plan_ordering",
             module: Some(JobModule::Plans),
-            title: format!("安排学习顺序 · {}", plan.name),
+            title: "排学习顺序".to_string(),
             lane: Lane::Agent,
             detached: true,
             link: Some(JobLink::new(
@@ -263,10 +259,13 @@ pub async fn start_study_plan_ordering(app: AppHandle, plan_id: i64) -> AppResul
                 serde_json::json!({ "planId": plan_id }),
             )),
         };
-        Ok(app.state::<Jobs>().spawn(spec, move |ctx| async move {
+        let id = app.state::<Jobs>().spawn(spec, move |ctx| async move {
             let result = generator.order_plan(plan_id, &ctx).await?;
             Ok(serde_json::to_value(result).unwrap_or_default())
-        }))
+        });
+        // 属于「准备学习计划」（D76）
+        join_plan_preparation(&app, plan_id, &id).await;
+        Ok(id)
     }
     .await;
     super::finish(&logger, "start_study_plan_ordering", result)
@@ -820,4 +819,58 @@ pub async fn resume_study_plan(app: AppHandle, plan_id: i64) -> AppResult<()> {
             Err(e)
         }
     }
+}
+
+/// 熟词（D70）：标为熟词（known = true，「我会了」）或移出熟词；还没练过的日程随之重排
+#[tauri::command]
+pub async fn set_plan_words_known(
+    app: AppHandle,
+    plan_id: Id,
+    word_ids: Vec<Id>,
+    known: bool,
+    session_id: Option<String>,
+) -> AppResult<crate::services::plan_pace::PlanPaceResult> {
+    let logger = app.state::<Logger>();
+    logger.api_request(
+        "set_plan_words_known",
+        Some(&format!(
+            "plan_id: {plan_id}, words: {}, known: {known}",
+            word_ids.len()
+        )),
+    );
+    let result = crate::services::plan_pace::PlanPaceService::new(
+        Arc::new(app.state::<SqlitePool>().inner().clone()),
+        Arc::new(logger.inner().clone()),
+    )
+    .set_known(
+        plan_id,
+        &word_ids,
+        known,
+        session_id.as_deref(),
+        crate::time::local_today(),
+    )
+    .await;
+    super::finish(&logger, "set_plan_words_known", result)
+}
+
+/// 改计划天数（D77）：可同时换练习方法（标准 ↔ 长期记忆）；还没学的新词与没完成的练习按剩下的天数重新分
+#[tauri::command]
+pub async fn set_plan_period(
+    app: AppHandle,
+    plan_id: Id,
+    days: i64,
+    mode: Option<String>,
+) -> AppResult<crate::services::plan_pace::PlanPaceResult> {
+    let logger = app.state::<Logger>();
+    logger.api_request(
+        "set_plan_period",
+        Some(&format!("plan_id: {plan_id}, days: {days}, mode: {mode:?}")),
+    );
+    let result = crate::services::plan_pace::PlanPaceService::new(
+        Arc::new(app.state::<SqlitePool>().inner().clone()),
+        Arc::new(logger.inner().clone()),
+    )
+    .set_period(plan_id, days, mode.as_deref(), crate::time::local_today())
+    .await;
+    super::finish(&logger, "set_plan_period", result)
 }

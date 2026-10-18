@@ -36,7 +36,25 @@ export function passageChatId(passageId: number): number {
   passageRefs.set(id, passageId);
   return id;
 }
+/** 点评一次练习的对话：同样用负数 id（与上面的范围错开），调用后端时换成 wordId 0 + attemptId */
+const attemptRefs = new Map<number, number>();
+export function attemptChatId(attemptId: number): number {
+  const id = -(2 ** 44 + attemptId);
+  attemptRefs.set(id, attemptId);
+  return id;
+}
+/** 点评计划某一天的全部练习（今天的学习总结，D80）：同样用负数 id，调用后端时换成 wordId 0 + planDay */
+const dayRefs = new Map<number, { planId: number; date: string }>();
+export function planDayChatId(planId: number, date: string): number {
+  const id = -(2 ** 48 + planId * 1_000_000 + Number(date.replaceAll('-', '').slice(2)));
+  dayRefs.set(id, { planId, date });
+  return id;
+}
 const target = (wordId: number) => {
+  const planDay = dayRefs.get(wordId);
+  if (planDay) return { wordId: 0, cardWord: null, planDay };
+  const attemptId = attemptRefs.get(wordId);
+  if (attemptId !== undefined) return { wordId: 0, cardWord: null, attemptId };
   const sentence = sentenceRefs.get(wordId);
   if (sentence) return { wordId: 0, cardWord: null, sentence };
   const passageId = passageRefs.get(wordId);

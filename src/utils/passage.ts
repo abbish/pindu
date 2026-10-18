@@ -7,7 +7,12 @@ import { isFormOf } from '../../shared/lemma/morphy';
 import { isPhrasePart, phraseSpans } from '../../shared/lemma/phrase';
 
 /** 练习方式文案（唯一 owner） */
-export const MODE_LABEL: Record<PassageMode, string> = { reading: '阅读', listening: '听力' };
+export const MODE_LABEL: Record<PassageMode, string> = { reading: '阅读', listening: '听力', vocab: '词汇理解' };
+/** 各练习方式的题组在短文详情的哪个页签、页签叫什么 */
+export const MODE_TAB: Record<PassageMode, 'sets' | 'listening' | 'vocab'> = { reading: 'sets', listening: 'listening', vocab: 'vocab' };
+export const MODE_TAB_TITLE: Record<PassageMode, string> = { reading: '阅读理解', listening: '听力练习', vocab: '词汇理解' };
+/** 页签对应的练习方式（不是题组页签时为 null） */
+export const modeOfTab = (tab: string): PassageMode | null => (tab === 'sets' ? 'reading' : tab === 'listening' ? 'listening' : tab === 'vocab' ? 'vocab' : null);
 
 export type SentencePart = { kind: 'text'; text: string } | { kind: 'blank'; questionId: number; answer: string };
 
@@ -54,6 +59,11 @@ export function specSummary(spec: QuestionSetSpec): string {
     spec.choice > 0 && `选择 ${spec.choice}`,
     spec.trueFalse > 0 && `判断 ${spec.trueFalse}`,
     spec.open > 0 && `开放 ${spec.open}`,
+    (spec.wordMeaning ?? 0) > 0 && `看词选释义 ${spec.wordMeaning}`,
+    (spec.wordContext ?? 0) > 0 && `语境义 ${spec.wordContext}`,
+    (spec.wordSynonym ?? 0) > 0 && `近义替换 ${spec.wordSynonym}`,
+    (spec.wordFill ?? 0) > 0 && `选词完成句子 ${spec.wordFill}`,
+    (spec.wordMatch ?? 0) > 0 && `词义配对 ${spec.wordMatch} 组`,
     DIFFICULTY_LABEL[spec.difficulty],
   ]
     .filter(Boolean)

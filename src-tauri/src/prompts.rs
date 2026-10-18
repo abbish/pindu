@@ -341,6 +341,7 @@ pub enum PromptTask {
     PassagePlan,
     Passage,
     PassageQuestions,
+    VocabQuestions,
     PassageGrade,
     PassageTranslate,
     VideoPlan,
@@ -353,10 +354,11 @@ pub enum PromptTask {
     PassageTargetWords,
     MaterialRead,
     Chat,
+    PlanName,
 }
 
 impl PromptTask {
-    pub const ALL: [PromptTask; 22] = [
+    pub const ALL: [PromptTask; 24] = [
         PromptTask::Extract,
         PromptTask::Generate,
         PromptTask::Phonics,
@@ -367,6 +369,7 @@ impl PromptTask {
         PromptTask::PassagePlan,
         PromptTask::Passage,
         PromptTask::PassageQuestions,
+        PromptTask::VocabQuestions,
         PromptTask::PassageGrade,
         PromptTask::PassageTranslate,
         PromptTask::VideoPlan,
@@ -379,6 +382,7 @@ impl PromptTask {
         PromptTask::PassageTargetWords,
         PromptTask::MaterialRead,
         PromptTask::Chat,
+        PromptTask::PlanName,
     ];
 
     pub fn key(self) -> &'static str {
@@ -393,6 +397,7 @@ impl PromptTask {
             PromptTask::PassagePlan => "passage_plan",
             PromptTask::Passage => "passage",
             PromptTask::PassageQuestions => "passage_questions",
+            PromptTask::VocabQuestions => "vocab_questions",
             PromptTask::PassageGrade => "passage_grade",
             PromptTask::PassageTranslate => "passage_translate",
             PromptTask::VideoPlan => "video_plan",
@@ -405,6 +410,7 @@ impl PromptTask {
             PromptTask::PassageTargetWords => "passage_target_words",
             PromptTask::MaterialRead => "material_read",
             PromptTask::Chat => "chat",
+            PromptTask::PlanName => "plan_name",
         }
     }
 
@@ -420,6 +426,7 @@ impl PromptTask {
             PromptTask::PassagePlan => "短文：内容规划",
             PromptTask::Passage => "短文：写短文",
             PromptTask::PassageQuestions => "短文：出阅读理解题",
+            PromptTask::VocabQuestions => "短文：出词汇理解题",
             PromptTask::PassageGrade => "短文：开放题评分",
             PromptTask::PassageTranslate => "短文：导入材料翻译",
             PromptTask::VideoPlan => "视频：规划场景切分",
@@ -432,6 +439,7 @@ impl PromptTask {
             PromptTask::PassageTargetWords => "短文：重新挑选目标词",
             PromptTask::MaterialRead => "素材：阅读与整理",
             PromptTask::Chat => "AI 老师对话",
+            PromptTask::PlanName => "学习计划：起名字和说明",
         }
     }
 
@@ -447,6 +455,7 @@ impl PromptTask {
             PromptTask::PassagePlan => include_str!("prompts/agent/passage_plan.md"),
             PromptTask::Passage => include_str!("prompts/agent/passage_generate.md"),
             PromptTask::PassageQuestions => include_str!("prompts/agent/passage_questions.md"),
+            PromptTask::VocabQuestions => include_str!("prompts/agent/vocab_questions.md"),
             PromptTask::PassageGrade => include_str!("prompts/agent/passage_grade.md"),
             PromptTask::PassageTranslate => include_str!("prompts/agent/passage_translate.md"),
             PromptTask::VideoPlan => include_str!("prompts/agent/video_plan.md"),
@@ -461,6 +470,7 @@ impl PromptTask {
             PromptTask::PassageTargetWords => include_str!("prompts/agent/passage_target_words.md"),
             PromptTask::MaterialRead => include_str!("prompts/agent/material_read.md"),
             PromptTask::Chat => include_str!("prompts/agent/tutor_chat.md"),
+            PromptTask::PlanName => include_str!("prompts/agent/plan_name.md"),
         }
     }
 }
@@ -625,6 +635,7 @@ pub enum MessageTemplate {
     PassagePlan,
     PassageGenerate,
     PassageQuestions,
+    VocabQuestions,
     PassageGrade,
     PassageTranslate,
     VideoPlan,
@@ -633,6 +644,8 @@ pub enum MessageTemplate {
     SentenceAnalyze,
     SentenceTutor,
     PassageTutor,
+    AttemptTutor,
+    DayTutor,
     ClipGuide,
     VocabSuggest,
     PassageSceneSuggest,
@@ -655,6 +668,7 @@ pub fn message(template: MessageTemplate, vars: &[(&str, &str)]) -> String {
         MessageTemplate::PassagePlan => include_str!("prompts/messages/passage_plan.md"),
         MessageTemplate::PassageGenerate => include_str!("prompts/messages/passage_generate.md"),
         MessageTemplate::PassageQuestions => include_str!("prompts/messages/passage_questions.md"),
+        MessageTemplate::VocabQuestions => include_str!("prompts/messages/vocab_questions.md"),
         MessageTemplate::PassageGrade => include_str!("prompts/messages/passage_grade.md"),
         MessageTemplate::PassageTranslate => include_str!("prompts/messages/passage_translate.md"),
         MessageTemplate::VideoPlan => include_str!("prompts/messages/video_plan.md"),
@@ -663,6 +677,8 @@ pub fn message(template: MessageTemplate, vars: &[(&str, &str)]) -> String {
         MessageTemplate::SentenceAnalyze => include_str!("prompts/messages/sentence_analyze.md"),
         MessageTemplate::SentenceTutor => include_str!("prompts/messages/sentence_tutor.md"),
         MessageTemplate::PassageTutor => include_str!("prompts/messages/passage_tutor.md"),
+        MessageTemplate::AttemptTutor => include_str!("prompts/messages/attempt_tutor.md"),
+        MessageTemplate::DayTutor => include_str!("prompts/messages/day_tutor.md"),
         MessageTemplate::ClipGuide => include_str!("prompts/messages/clip_guide.md"),
         MessageTemplate::VocabSuggest => include_str!("prompts/messages/vocab_topic_suggest.md"),
         MessageTemplate::PassageSceneSuggest => {
@@ -828,6 +844,7 @@ mod tests {
             (PromptTask::PassagePlan, "passage_plan.md"),
             (PromptTask::Passage, "passage_generate.md"),
             (PromptTask::PassageQuestions, "passage_questions.md"),
+            (PromptTask::VocabQuestions, "vocab_questions.md"),
             (PromptTask::PassageGrade, "passage_grade.md"),
             (PromptTask::PassageTranslate, "passage_translate.md"),
             (PromptTask::VideoPlan, "video_plan.md"),
@@ -840,6 +857,7 @@ mod tests {
             (PromptTask::PassageTargetWords, "passage_target_words.md"),
             (PromptTask::MaterialRead, "material_read.md"),
             (PromptTask::Chat, "tutor_chat.md"),
+            (PromptTask::PlanName, "plan_name.md"),
         ];
         let stopwords = crate::agent::tasks::FOCUS_STOPWORDS;
         for preset in ["primary", "secondary", "adult"] {

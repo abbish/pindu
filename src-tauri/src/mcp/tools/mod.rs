@@ -369,10 +369,30 @@ pub struct SavePassageArgs {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct QuestionSetArgs {
+    /// The passage (or scene clip); leave out when word_book_id is given
+    #[serde(default)]
     pub passage_id: i64,
-    /// Exactly "reading" (default) or "listening"; any other value is rejected
+    /// A word book instead of a passage: word books only have vocab sets (made from the book's words and their examples)
+    #[serde(default)]
+    pub word_book_id: Option<i64>,
+    /// Exactly "reading" (default), "listening" or "vocab" (all-English vocabulary practice); any other value is rejected
     #[serde(default)]
     pub mode: Option<String>,
+    /// vocab only: questions that pick the English definition of a word (with no vocab counts at all: 1 matching group + 3 + 3 context + 2 synonym + 2 fill)
+    #[serde(default)]
+    pub word_meaning: Option<i64>,
+    /// vocab only: questions on what the word means in a given sentence
+    #[serde(default)]
+    pub word_context: Option<i64>,
+    /// vocab only: questions on which word or phrase can replace it
+    #[serde(default)]
+    pub word_synonym: Option<i64>,
+    /// vocab only: fill-in-the-blank questions choosing the right word
+    #[serde(default)]
+    pub word_fill: Option<i64>,
+    /// vocab only: matching groups (4-8 words matched to English definitions per group)
+    #[serde(default)]
+    pub word_match: Option<i64>,
     /// Number of multiple-choice questions. Give a count for each type you want; types left out get 0 (with no counts at all: 3 choice + 2 true/false)
     #[serde(default)]
     pub choice: Option<i64>,
@@ -552,11 +572,10 @@ mod tests {
         let plan = tools.iter().find(|t| t.name == "create_plan").unwrap();
         let item = &plan.input_schema["properties"]["passages"]["items"];
         assert_eq!(item["properties"]["passage_id"]["type"], "integer");
-        assert!(item["required"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|r| r == "passage_id"));
+        // 词汇本的任务填 word_book_id、不填 passage_id（D69）
+        assert!(item["properties"]["word_book_id"]["type"]
+            .to_string()
+            .contains("integer"));
     }
 
     #[test]

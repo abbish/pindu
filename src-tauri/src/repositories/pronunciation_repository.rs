@@ -100,7 +100,7 @@ impl PronunciationRepository {
         Ok(())
     }
 
-    /// 一次单词练习里每个跟读过的词的最好分数（按词的编号）
+    /// 一次单词拼读里每个跟读过的词的最好分数（按词的编号）
     pub async fn best_word_scores_by_session(
         pool: &SqlitePool,
         session_id: &str,

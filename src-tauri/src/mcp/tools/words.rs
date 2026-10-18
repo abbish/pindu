@@ -15,19 +15,30 @@ const QUEUED_NOTE: &str = "The words are being analyzed in a background job and 
 #[tool_router(router = words_router, vis = "pub(super)")]
 impl PinduTools {
     #[tool(
-        description = "List the learner's word books (词汇本) with id, title, scene description and word count.",
+        description = "List the learner's word books (词汇本) with id, title, scene description, word count and their vocab question sets (word books can have all-English vocab sets too).",
         annotations(read_only_hint = true)
     )]
     async fn list_word_books(&self) -> Result<CallToolResult, ErrorData> {
         match self.word_books().get_word_books(false, None).await {
             Ok(books) => {
-                let data: Vec<Value> = books
-                    .iter()
-                    .map(|b| {
+                let mut data: Vec<Value> = Vec::new();
+                for b in &books {
+                    let sets: Vec<Value> =
+                        match crate::handlers::get_word_book_practice(self.app.clone(), b.id).await
+                        {
+                            Ok(p) => p
+                                .sets
+                                .iter()
+                                .map(|s| json!({ "id": s.id, "name": s.name }))
+                                .collect(),
+                            Err(_) => Vec::new(),
+                        };
+                    data.push(
                         json!({ "id": b.id, "title": b.title, "description": b.description,
-                                "words": b.total_words, "draft": b.status == "draft" })
-                    })
-                    .collect();
+                                      "words": b.total_words, "draft": b.status == "draft",
+                                      "vocabSets": sets }),
+                    );
+                }
                 let step = format!("看了你的词汇本：共 {} 本", books.len());
                 done(json!(data), step, None)
             }

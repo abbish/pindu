@@ -16,6 +16,8 @@ import { PlanDetailPage } from './pages/PlanDetailPage';
 import { WordBookPage } from './pages/WordBookPage';
 import { WordBookDetailPage } from './pages/WordBookDetailPage';
 import { WordPracticePage } from './pages/WordPracticePage';
+import { WordDictationPage } from './pages/WordDictationPage';
+import { TodaySummaryPage } from './pages/TodaySummaryPage';
 import { PracticeResultPage } from './pages/PracticeResultPage';
 import { CalendarPage } from './pages/CalendarPage';
 import { TutorPage } from './pages/TutorPage';
@@ -93,10 +95,12 @@ function App() {
       case 'wordbooks':
         return <WordBookPage onNavigate={navigate} />;
       case 'wordbook-detail':
-        return <WordBookDetailPage key={route.params?.id} id={route.params?.id} onNavigate={navigate} />;
+        return <WordBookDetailPage key={route.params?.id} id={route.params?.id} tab={route.params?.tab} onNavigate={navigate} />;
       case 'word-practice':
         return (
           <WordPracticePage
+            // 连着做时从一个日程直接进入另一个日程：换 key 重新初始化（否则停在上一轮的完成状态）
+            key={`${route.params?.planId}-${route.params?.scheduleId}-${route.params?.sessionId ?? ''}`}
             planId={route.params?.planId}
             scheduleId={route.params?.scheduleId}
             sessionId={route.params?.sessionId}
@@ -106,6 +110,10 @@ function App() {
         );
       case 'practice-result':
         return <PracticeResultPage result={route.params} onNavigate={navigate} />;
+      case 'today-summary':
+        return <TodaySummaryPage key={`${route.params?.planId}-${route.params?.date ?? ''}`} planId={route.params?.planId} date={route.params?.date} returnTo={route.params?.returnTo} onNavigate={navigate} />;
+      case 'word-dictation':
+        return <WordDictationPage key={route.params?.bookId} bookId={route.params?.bookId} onNavigate={navigate} />;
       case 'passages':
         return <PassageLibraryPage onNavigate={navigate} />;
       case 'create-passage':
@@ -171,7 +179,7 @@ function App() {
         <UpdateWatcher />
         {/* 数据库打开并升级成功才渲染应用，否则只显示原因（见 StartupGate） */}
         <StartupGate>
-          {/* 专注模式页面（单词练习）自绘整窗框架，其余页面由 AppShell 提供侧边栏与顶栏 */}
+          {/* 专注模式页面（单词拼读）自绘整窗框架，其余页面由 AppShell 提供侧边栏与顶栏 */}
           {FOCUS_PAGES.has(route.page) ? (
             renderPage()
           ) : (

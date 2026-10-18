@@ -133,11 +133,28 @@ pub struct QuestionSetSpec {
     pub true_false: i64,
     /// 开放题
     pub open: i64,
+    /// 词汇理解（mode vocab，D66）：看词选英文释义
+    #[serde(default)]
+    pub word_meaning: i64,
+    /// 词汇理解：这个词在这句里是什么意思（优先用原文句子）
+    #[serde(default)]
+    pub word_context: i64,
+    /// 词汇理解：哪个词 / 短语可以替换它、意思不变
+    #[serde(default)]
+    pub word_synonym: i64,
+    /// 词汇理解：词义配对的组数（一组 4–8 个词与打乱的英文定义一一配对）
+    #[serde(default)]
+    pub word_match: i64,
+    /// 词汇理解：选词完成句子（新句子留一个空，从 4 个词里选）
+    #[serde(default)]
+    pub word_fill: i64,
     /// basic 基础 / standard 标准 / advanced 提高
     pub difficulty: String,
 }
 
-/// 题目。kind：cloze 选词填空 / choice 选择 / true_false 判断 / open 开放题
+/// 题目。kind：cloze 选词填空 / choice 选择 / true_false 判断 / open 开放题；
+/// 词汇理解（D66）：word_meaning 看词选释义 / word_context 语境义 / word_synonym 近义替换 / word_fill 选词完成句子，都是四选一；
+/// word_match 词义配对：一组里每个词一道题，共用同一份打乱的定义列表（options），answer 是它的定义下标
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PassageQuestion {
@@ -156,6 +173,12 @@ pub struct PassageQuestion {
     pub rubric: Vec<String>,
     /// cloze：空位所在句子（从 0 开始）
     pub sentence_index: Option<i64>,
+    /// 词汇理解：练的是哪个词
+    #[serde(default)]
+    pub word: Option<String>,
+    /// 词汇理解：题干句子的中文（答完才显示）
+    #[serde(default)]
+    pub stem_zh: Option<String>,
 }
 
 /// 一次完成的作答（列表用）
@@ -227,6 +250,9 @@ pub struct Passage {
     /// 导入时的文件名或「粘贴的文本」（AI 写的为空）
     pub source_label: Option<String>,
     pub tags: Vec<crate::types::material::Tag>,
+    /// 词汇本的练习载体（D69）：这篇只用来挂这个词汇本的词汇理解题，不在短文库里显示
+    #[serde(default)]
+    pub word_book_id: Option<Id>,
 }
 
 /// 短文列表项
@@ -505,7 +531,7 @@ pub struct PassageModeStatistics {
     pub total_time: i64,
 }
 
-/// 短文练习统计（与单词练习口径独立）
+/// 短文练习统计（与单词拼读口径独立）
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PassageStatistics {
@@ -516,10 +542,15 @@ pub struct PassageStatistics {
     /// 其中阅读理解题组 / 听力题组
     pub reading_sets: i64,
     pub listening_sets: i64,
+    /// 词汇理解题组（D66）
+    #[serde(default)]
+    pub vocab_sets: i64,
     /// 练过的短文篇数
     pub passages: i64,
     pub reading: PassageModeStatistics,
     pub listening: PassageModeStatistics,
+    #[serde(default)]
+    pub vocab: PassageModeStatistics,
     /// 各题型的答对情况（只在按计划统计时给出）
     #[serde(default)]
     pub by_kind: Vec<PassageKindStatistics>,
@@ -550,9 +581,12 @@ pub struct PlanPassageInput {
     /// 用哪套阅读理解题；为空表示只朗读、自由学习（点「读完了」算完成）
     #[serde(default)]
     pub set_id: Option<Id>,
-    /// reading / listening（默认 reading）
+    /// reading / listening / vocab（默认 reading）
     #[serde(default = "default_plan_mode")]
     pub mode: String,
+    /// 等待出题（D71）：这篇还没有这种方式的题，先排上，创建后自动出题、出好自动挂上（set_id 为空）
+    #[serde(default)]
+    pub pending: bool,
 }
 
 /// 修改计划的练习内容与短文（顺序即排期顺序）
@@ -565,8 +599,9 @@ pub struct SetPlanPassagesRequest {
     /// 完整顺序：已完成的短文必须包含在内（其日期与题组锁定）
     #[serde(default)]
     pub passages: Vec<PlanPassageInput>,
-    /// 每几天一篇（1–30）
-    pub interval_days: i64,
+    /// 每几天一项（1–30）：只给没记计划天数的旧计划用；有计划天数时按剩下的天数自动分（D77）
+    #[serde(default)]
+    pub interval_days: Option<i64>,
 }
 
 /// 计划里的一项短文任务
@@ -591,6 +626,11 @@ pub struct PlanPassage {
     /// 完成这项任务的作答（只读任务为空）
     /// 视频切片：只读任务即「看视频跟读」
     pub is_video: bool,
+    /// 词汇本的练习任务（D69）：题组挂在这个词汇本的练习载体上，标题是词汇本名，打开去词汇本
+    pub word_book_id: Option<Id>,
+    /// 等待出题（D71）：题还在后台出，出好自动挂上；这时不能练
+    #[serde(default)]
+    pub awaiting_set: bool,
     pub attempt: Option<PassageAttemptBrief>,
 }
 
@@ -609,6 +649,11 @@ pub struct TodayPassageTask {
     pub mode: String,
     /// 视频切片
     pub is_video: bool,
+    /// 词汇本的练习任务（D69）：题组挂在这个词汇本的练习载体上，标题是词汇本名，打开去词汇本
+    pub word_book_id: Option<Id>,
+    /// 等待出题（D71）：题还在后台出，出好自动挂上；这时不能练
+    #[serde(default)]
+    pub awaiting_set: bool,
     pub scheduled_date: String,
     /// completed / due / overdue
     pub status: String,
@@ -636,6 +681,32 @@ pub struct PlanPassageCandidate {
     pub sets: Vec<QuestionSetSummary>,
     /// 加进计划时默认用的题组：最早生成的一套；没有题组为空（只朗读）
     pub default_set_id: Option<Id>,
+}
+
+/// 计划可选的词汇本（D69）：单词拼读用它的词，词汇理解用它的题组（挂在练习载体上）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanWordBookCandidate {
+    pub id: Id,
+    pub title: String,
+    pub description: String,
+    pub icon: String,
+    pub icon_color: String,
+    pub word_count: i64,
+    pub tags: Vec<crate::types::material::Tag>,
+    /// 练习载体（还没出过题时为空）
+    pub carrier_id: Option<Id>,
+    /// 题组（最新的在前；词汇本只有词汇理解题）
+    pub sets: Vec<QuestionSetSummary>,
+}
+
+/// 新建 / 调整计划时可选的全部素材（D69）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanMaterialCandidates {
+    pub word_books: Vec<PlanWordBookCandidate>,
+    /// 短文与场景片段（按与所选词汇本的相关度排序）
+    pub passages: Vec<PlanPassageCandidate>,
 }
 
 // ==================== 导入材料 ====================

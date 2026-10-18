@@ -6,7 +6,7 @@ import { cn } from '@/lib/utils';
 import { toUserMessage, type AppErrorCode } from '@/api/errors';
 import { formatDuration, formatRelative, instantMs } from '@/utils/datetime';
 import { formatBytes } from '@/utils/fileSize';
-import type { Job } from '@/types/job';
+import { jobSteps, type Job } from '@/types/job';
 
 const STATUS_META: Record<Job['status'], { label: string; icon: React.ComponentType<{ className?: string }>; className: string }> = {
   queued: { label: '排队中', icon: Clock, className: 'text-muted-foreground' },
@@ -41,6 +41,29 @@ export function jobPercent(job: Job, now = Date.now()): number {
   return Math.min(90, 8 + elapsed * 1.2);
 }
 
+/** 任务组的各步（D76）：每步一行，状态图标 + 名字 + 状态（进行中时是它的阶段）；不是组任务时不显示 */
+export const JobStepList: React.FC<{ job: Job; className?: string }> = ({ job, className }) => {
+  const steps = jobSteps(job);
+  if (steps.length === 0) return null;
+  return (
+    <ul className={cn('space-y-0.5 pt-0.5', className)}>
+      {steps.map((s) => {
+        const m = STATUS_META[s.status];
+        const StepIcon = m.icon;
+        return (
+          <li key={s.id} className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <StepIcon className={cn('size-3 shrink-0', m.className)} />
+            <span className="min-w-0 flex-1 truncate" title={s.title}>
+              {s.title}
+            </span>
+            <span className="shrink-0">{s.status === 'running' && s.stage ? s.stage : s.status === 'queued' ? '等前面的做完' : m.label}</span>
+          </li>
+        );
+      })}
+    </ul>
+  );
+};
+
 export interface JobItemProps {
   job: Job;
   onCancel: (job: Job) => void;
@@ -54,9 +77,14 @@ export const JobItem: React.FC<JobItemProps> = ({ job, onCancel, onOpen, onRemov
   const Icon = meta.icon;
   const active = job.status === 'queued' || job.status === 'running';
   const elapsed = job.startedAt ? (job.finishedAt ? instantMs(job.finishedAt) : Date.now()) - instantMs(job.startedAt) : 0;
+  // 任务组（D76）：各步一行一行列出来，进度写「完成 x / y 项」
+  const steps = jobSteps(job);
+  const waiting = steps.filter((s) => s.status === 'queued').length;
   const secondary =
     job.status === 'failed'
       ? jobErrorText(job)
+      : active && steps.length > 0
+        ? [`完成 ${job.current} / ${job.total} 项`, waiting > 0 ? `${waiting} 项等前面的做完` : null].filter(Boolean).join(' · ')
       : active
         ? [job.stage ?? meta.label, jobCount(job), job.startedAt ? `已用 ${formatDuration(elapsed)}` : null]
             .filter(Boolean)
@@ -72,6 +100,7 @@ export const JobItem: React.FC<JobItemProps> = ({ job, onCancel, onOpen, onRemov
         </div>
         <div className={cn('line-clamp-2 text-xs', job.status === 'failed' ? 'text-destructive' : 'text-muted-foreground')}>{secondary}</div>
         {active && <Progress value={jobPercent(job)} className="h-1" aria-label={`${job.title} 进度`} />}
+        <JobStepList job={job} />
       </div>
       <div className="flex shrink-0 items-center gap-1">
         {active ? (

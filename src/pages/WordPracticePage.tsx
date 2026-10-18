@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { BookOpen, Clock, Flag, Loader2, Pause, PauseCircle, Play, RotateCw, TriangleAlert, X } from 'lucide-react';
+import { BookOpen, Check, Clock, Flag, Loader2, Pause, PauseCircle, Play, RotateCw, TriangleAlert, X } from 'lucide-react';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -11,7 +11,8 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
-import { Progress } from '@/components/ui/progress';
+import { TodayStepper } from '@/components/TodayStepper';
+import { goTodayStep, todayNextStep, type TodayNextStep } from '@/hooks/usePlanPractice';
 import { PracticeWordCard, type PracticeStage, type PracticeWordData } from '../components/WordCard';
 import { useToast } from '../components/Toast/ToastContainer';
 import { type PracticeSession } from '../types/study';
@@ -20,7 +21,9 @@ import { useAudioPlayer, wordStyle } from '../hooks/useAudioPlayer';
 import type { NavigateFn, PassagePracticeReturn } from '../navigation';
 import { parsePhonicsSegments } from '../utils/phonics';
 import { abortError, runRepeatedPlayback } from '../utils/repeatPlayback';
-import { buildQueue, completedTaskCount, groupCountOf, queueWordFromState, scheduleRetry, type PracticeTask } from '../utils/practiceQueue';
+import { addLaterSteps, buildQueue, completedTaskCount, dropWord, hadMistake, queueWordFromState, quizTasks, scheduleRetry, type PracticeTask } from '../utils/practiceQueue';
+import { RecognizeCard } from '../components/RecognizeCard';
+import { studyService } from '../services/studyService';
 import { activeTime as clockActive, pauseClock, resumeClock, startClock, totalTime as clockTotal, type PracticeClock } from '../utils/practiceClock';
 import { checkSpelling, type LetterMark } from '../utils/spellingCheck';
 import type { HintLevel } from '../utils/practiceReveal';
@@ -64,6 +67,9 @@ function taskCopy(task: PracticeTask, stage: PracticeStage, isReview: boolean): 
     return { title: '查一查：改正拼写', description: '' };
   }
   const retry = task.kind === 'retry' ? '再试一次 · ' : '';
+  if (task.kind === 'recognize') {
+    return { title: '复习：认读', description: '' };
+  }
   if (isReview) {
     return { title: `${retry}复习：听写`, description: '' };
   }
@@ -85,7 +91,7 @@ function taskCopy(task: PracticeTask, stage: PracticeStage, isReview: boolean): 
 const hintLevelOf = (task: PracticeTask): HintLevel => (task.kind === 'review' ? 3 : task.step);
 
 /**
- * 单词练习页面：按「看-说-盖-写-查」组织，组内按步骤交错，答错纠正后稍后重考，最后当轮小测。
+ * 单词拼读页面：按「看-说-盖-写-查」组织，组内按步骤交错，答错纠正后稍后重考，最后当轮小测。
  */
 export const WordPracticePage: React.FC<WordPracticePageProps> = ({
   planId,
@@ -114,6 +120,22 @@ export const WordPracticePage: React.FC<WordPracticePageProps> = ({
   const [isPaused, setIsPaused] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  /** 这个日程的词都点过「我已掌握」、一题都不用做：不开空练习、不出空结果 */
+  const [allSkipped, setAllSkipped] = useState(false);
+  /** 词都跳过了时，今天这个计划的下一项（没有就只给「返回」） */
+  const [skipNext, setSkipNext] = useState<NonNullable<TodayNextStep['step']> | null>(null);
+  useEffect(() => {
+    if (!allSkipped || !planId) return;
+    let stale = false;
+    void todayNextStep(planId).then((next) => {
+      // 下一项还是这一天的单词（没能标成练完）时不给，免得原地打转
+      const step = next.step && !(next.step.kind === 'words' && next.step.scheduleId === scheduleId) ? next.step : null;
+      if (!stale) setSkipNext(step);
+    });
+    return () => {
+      stale = true;
+    };
+  }, [allSkipped, planId, scheduleId]);
 
   // 自动朗读：当前这一轮朗读的中止控制器；答题后自动进入下一题的定时器
   const autoPlayAbortRef = useRef<AbortController | null>(null);
@@ -139,6 +161,13 @@ export const WordPracticePage: React.FC<WordPracticePageProps> = ({
 
   // 防止重复初始化
   const initializeRef = useRef(false);
+  /** 快速走法（标准 / 突击练法，D70）：这次写错过的词（当轮小测只考它们）、小测是否已经追加、已做过小测的词 */
+  const mistakesRef = useRef(new Set<number>());
+  const quizAddedRef = useRef(false);
+  const quizDoneRef = useRef(new Set<number>());
+  /** 认读题选了哪个 */
+  const [chosen, setChosen] = useState<number | null>(null);
+  const [markingKnown, setMarkingKnown] = useState(false);
   /** 恢复会话时已经完成的题数（进度接着上次显示） */
   const baseDoneRef = useRef(0);
 
@@ -371,7 +400,9 @@ export const WordPracticePage: React.FC<WordPracticePageProps> = ({
 
       if (!result.success) {
         // 页面级错误：只在主区显示（带返回），不再重复弹提示
-        setError(result.error);
+        // 这一天的词都点过「我已掌握」：不是出错，是没有要练的（说明页，不给「重试」）
+        if (result.error.includes('我已掌握')) setAllSkipped(true);
+        else setError(result.error);
         return;
       }
       const data = result.data;
@@ -381,7 +412,11 @@ export const WordPracticePage: React.FC<WordPracticePageProps> = ({
       }
 
       const queueWords = data.wordStates.map(queueWordFromState);
-      const tasks = buildQueue(queueWords);
+      const quickMode = (data.practiceMode ?? 'thorough') !== 'thorough';
+      const tasks = buildQueue(queueWords, { quick: quickMode });
+      mistakesRef.current = new Set(quickMode ? data.wordStates.flatMap((w, i) => (hadMistake(w) ? [i] : [])) : []);
+      quizDoneRef.current = new Set(data.wordStates.flatMap((w, i) => (w.reviewCorrect === true || w.reviewCorrect === false ? [i] : [])));
+      quizAddedRef.current = false;
       const done = completedTaskCount(queueWords);
       const resumed = done > 0 || (data.activeTime || 0) > 0;
       // 恢复：已重考的次数接着算
@@ -411,6 +446,11 @@ export const WordPracticePage: React.FC<WordPracticePageProps> = ({
         toast.showInfo('已开始新的练习');
       }
 
+      // 词都跳过了、一题没做：没有可练的，不生成结果
+      if (tasks.length === 0 && done === 0) {
+        setAllSkipped(true);
+        return;
+      }
       // 上次最后一题已经答完、但没来得及提交“完成”：直接完成
       if (tasks.length === 0) {
         toast.showInfo('上次已经全部答完');
@@ -465,7 +505,15 @@ export const WordPracticePage: React.FC<WordPracticePageProps> = ({
       if (result.success) {
         completedRef.current = true;
         // 直接进入结果页，结果页本身就是完成反馈，不再弹提示
-        onNavigate?.('practice-result', result.data);
+        // 一天的练习连着做（D80）：计划里直接进入今天的下一项，最后一项做完看今天的学习总结；
+        // 加练（这一天之前练完过）不属于今天的流程，照旧看这一次的结果
+        if (result.data.extra) {
+          onNavigate?.('practice-result', { ...result.data, returnTo, planName: session?.planTitle });
+        } else {
+          const next = await todayNextStep(result.data.planId);
+          if (next.step) goTodayStep(next.step, result.data.planId, onNavigate, returnTo ?? 'plan-detail');
+          else onNavigate?.('today-summary', { planId: result.data.planId, returnTo });
+        }
       } else {
         toast.showError('无法保存练习结果', `${result.error}。作答已保存，可以再点一次「完成」`);
         completingRef.current = false;
@@ -479,21 +527,83 @@ export const WordPracticePage: React.FC<WordPracticePageProps> = ({
     }
   }
 
-  /** 进入下一题（队列结束则完成练习） */
-  const advance = () => {
+  /** 快速走法（标准 / 突击，D70） */
+  const quick = (session?.practiceMode ?? 'thorough') !== 'thorough';
+
+  /** 进入下一题（队列结束则完成练习；快速走法先追加只考写错过的词的当轮小测） */
+  const advance = (current: PracticeTask[] = queue) => {
     clearAutoPlay();
     clearNextStepTimer();
     setFeedback(null);
     setMarks(undefined);
     setUserInput('');
+    setChosen(null);
     const next = position + 1;
-    if (next >= queue.length) {
+    let tasks = current;
+    if (next >= tasks.length && quick && !quizAddedRef.current) {
+      quizAddedRef.current = true;
+      const due = [...mistakesRef.current].filter((i) => !quizDoneRef.current.has(i) && !words[i]?.known).sort((a, b) => a - b);
+      if (due.length > 0) tasks = [...tasks, ...quizTasks(due)];
+    }
+    if (tasks !== queue) setQueue(tasks);
+    if (next >= tasks.length) {
       handleCompletePractice();
       return;
     }
     setPosition(next);
-    setStage(startStageOf(queue[next]));
+    setStage(startStageOf(tasks[next]));
     markStepStart();
+  };
+
+  /** 在后台提交一条作答记录（完成练习前会等它写完） */
+  const record = (wordState: NonNullable<typeof currentWordState>, step: 1 | 2 | 3, kind: 'learn' | 'retry' | 'review' | 'skip' | 'recognize', isCorrect: boolean, userAnswer: string, timeSpent: number, attempts = 1) => {
+    if (!session) return;
+    const submission = practiceService
+      .submitStepResult({ sessionId: session.sessionId, wordId: wordState.wordId, planWordId: wordState.planWordId, step, userInput: userAnswer, isCorrect, timeSpent, attempts, kind })
+      .then((result) => {
+        // 连续几题都失败时只保留一条提示
+        if (!result.success) toast.showToast({ type: 'error', id: 'practice-step-save', title: '无法保存这一题的作答', message: result.error });
+      })
+      .finally(() => {
+        pendingSubmitsRef.current.delete(submission);
+      });
+    pendingSubmitsRef.current.add(submission);
+  };
+
+  /** 认读题：选一个中文意思（选对稍停自动下一题，选错停住看正确的意思） */
+  const handleRecognize = (index: number, answerIndex: number) => {
+    if (!task || !currentWordState || chosen !== null || isPaused) return;
+    clearAutoPlay();
+    const correct = index === answerIndex;
+    setChosen(index);
+    record(currentWordState, 3, 'recognize', correct, String(index), Math.max(0, nowActive() - stepActiveStartRef.current));
+    saveProgress();
+    setStage('feedback');
+    if (correct) {
+      clearNextStepTimer();
+      nextStepTimerRef.current = setTimeout(() => {
+        nextStepTimerRef.current = null;
+        advance();
+      }, FEEDBACK_MS.correct);
+    }
+  };
+
+  /** 「我已掌握」（D70 / D73）：跳过这个词，这次不再出它的题、以后也不安排；没作答的步骤按通过算，结果里标出跳过了几个 */
+  const handleKnown = async () => {
+    if (!session || !task || !currentWordState || markingKnown) return;
+    setMarkingKnown(true);
+    // 先等前面几步的作答写完，免得免做记录排在真实作答前面
+    await Promise.allSettled([...pendingSubmitsRef.current]);
+    const result = await studyService.setPlanWordsKnown(session.planId, [currentWordState.wordId], true, session.sessionId);
+    setMarkingKnown(false);
+    if (!result.success) {
+      toast.showError('无法跳过这个词', result.error);
+      return;
+    }
+    const wordIndex = task.wordIndex;
+    setSession((s) => (s ? { ...s, wordStates: s.wordStates.map((w, i) => (i === wordIndex ? { ...w, known: true } : w)) } : s));
+    mistakesRef.current.delete(wordIndex);
+    advance(dropWord(queue, position, wordIndex));
   };
 
   /** 看·说结束：盖住单词开始写（再读一遍单词） */
@@ -532,26 +642,17 @@ export const WordPracticePage: React.FC<WordPracticePageProps> = ({
     const timeSpent = Math.max(0, nowActive() - stepActiveStartRef.current);
 
     // 记录在后台提交（成绩只取每步第一次作答；重考与小测追加记录）；完成练习前会等它写完
-    const submission = practiceService
-      .submitStepResult({
-        sessionId: session.sessionId,
-        wordId: currentWordState.wordId,
-        planWordId: currentWordState.planWordId,
-        step: task.step,
-        userInput: userAnswer,
-        isCorrect: check.correct,
-        timeSpent,
-        attempts: task.kind === 'retry' ? retriesSoFar + 1 : 1,
-        kind: task.kind
-      })
-      .then(result => {
-        // 连续几题都失败时只保留一条提示
-        if (!result.success) toast.showToast({ type: 'error', id: 'practice-step-save', title: '无法保存这一题的作答', message: result.error });
-      })
-      .finally(() => {
-        pendingSubmitsRef.current.delete(submission);
-      });
-    pendingSubmitsRef.current.add(submission);
+    const kind = task.kind === 'recognize' ? 'learn' : task.kind;
+    record(currentWordState, task.step, kind, check.correct, userAnswer, timeSpent, task.kind === 'retry' ? retriesSoFar + 1 : 1);
+    if (task.kind === 'review') quizDoneRef.current.add(task.wordIndex);
+    /** 快速走法里新词的第一步首答 */
+    const quickFirst = quick && task.kind === 'learn' && task.step === 1 && !currentWordState.isReview;
+    if (quickFirst && check.correct) {
+      // 一次写对就过：后两步记为免做（算答对），不进当轮小测
+      record(currentWordState, 2, 'skip', true, '', 0);
+      record(currentWordState, 3, 'skip', true, '', 0);
+    }
+    if (task.kind === 'learn' && !check.correct) mistakesRef.current.add(task.wordIndex);
     saveProgress();
 
     if (check.correct) {
@@ -566,12 +667,12 @@ export const WordPracticePage: React.FC<WordPracticePageProps> = ({
     }
 
     // 查：标出错字母，照着重打；稍后重考
-    const updated = scheduleRetry(queue, position, retriesSoFar);
-    const willRetry = updated !== queue;
-    if (willRetry) {
-      retriesRef.current[retryKey] = retriesSoFar + 1;
-      setQueue(updated);
-    }
+    const retried = scheduleRetry(queue, position, retriesSoFar);
+    const willRetry = retried !== queue;
+    if (willRetry) retriesRef.current[retryKey] = retriesSoFar + 1;
+    // 快速走法里第一步写错：补上这个词的后两步
+    const updated = quickFirst ? addLaterSteps(retried, position) : retried;
+    if (updated !== queue) setQueue(updated);
     setMarks(check.marks);
     setStage('correction');
     setUserInput('');
@@ -671,18 +772,9 @@ export const WordPracticePage: React.FC<WordPracticePageProps> = ({
     setPlayingExample(null);
   }, [task?.id]);
 
-  // 进度：已完成题数 / 总题数（含恢复前已做的；重考会让总数增加）；当前所在组或小测
-  const groupCount = groupCountOf(words.length);
+  // 进度：已完成题数 / 总题数（含恢复前已做的；重考会让总数增加）
   const doneCount = baseDoneRef.current + position;
   const totalCount = baseDoneRef.current + queue.length;
-  const progressLabel = !task
-    ? ''
-    : task.kind === 'review'
-      ? '当轮小测'
-      : currentWordState?.isReview
-        ? `第 ${task.group + 1} / ${groupCount} 组 · 复习`
-        : `第 ${task.group + 1} / ${groupCount} 组 · 第${['一', '二', '三'][task.step - 1]}步`;
-  const progressPercent = totalCount > 0 ? Math.round((doneCount / totalCount) * 100) : 0;
 
   // 处理退出练习
   const handleExit = () => {
@@ -718,10 +810,9 @@ export const WordPracticePage: React.FC<WordPracticePageProps> = ({
         </Button>
         {withStatus ? (
           <>
-            <span className="text-sm font-medium">{progressLabel}</span>
-            <div className="mx-auto flex max-w-lg flex-1 items-center gap-3" title="答错重考会增加题数">
-              <Progress value={progressPercent} className="h-2 flex-1 [&>[data-slot=progress-indicator]]:bg-brand" />
-              <span className="text-sm tabular-nums">{doneCount} / {totalCount}</span>
+            {/* 今天的几项练习（D74）：单词拼读之后接着做短文练习；这一项的进度写在名字后面 */}
+            <div className="flex min-w-0 flex-1 justify-center">
+              <TodayStepper planId={planId} current={{ kind: 'words' }} detail={<span title="已做的题 / 全部（答错重考会增加题数）">{doneCount} / {totalCount}</span>} fallback="单词拼读" />
             </div>
             <span className="inline-flex items-center gap-1.5 text-sm text-muted-foreground tabular-nums" title="不含暂停">
               <Clock className="size-4" />
@@ -733,7 +824,7 @@ export const WordPracticePage: React.FC<WordPracticePageProps> = ({
             </Button>
           </>
         ) : (
-          <span className="text-sm font-medium">单词练习</span>
+          <span className="text-sm font-medium">单词拼读</span>
         )}
       </header>
       <main className="min-h-0 flex-1 overflow-y-auto">{content}</main>
@@ -750,6 +841,28 @@ export const WordPracticePage: React.FC<WordPracticePageProps> = ({
       </div>
     );
 
+  /** 认读题的选项：这个词的中文意思 + 同一次练习里其他词的意思（最多 4 个，按词固定打乱） */
+  const recognizeOptions = (() => {
+    if (task?.kind !== 'recognize' || !currentWord) return null;
+    const answer = currentWord.meaning.trim();
+    const others = [...new Set(words.map((w) => w.wordInfo.meaning.trim()).filter((m) => m && m !== answer))];
+    const seed = (n: number) => ((n * 2654435761) >>> 0) % 1000;
+    const distractors = others.sort((a, b) => seed(a.length * 31 + currentWord.id) - seed(b.length * 31 + currentWord.id) || a.localeCompare(b)).slice(0, 3);
+    const options = [...distractors];
+    const at = currentWord.id % (options.length + 1);
+    options.splice(at, 0, answer);
+    return { options, answer: at };
+  })();
+  /** 什么时候能点「我已掌握」：新词的看 · 说、复习词作答前 */
+  const canMarkKnown = Boolean(task) && ((stage === 'look' && task?.kind === 'learn') || (stage === 'write' && task?.kind === 'learn' && currentWordState?.isReview));
+  /** 「我已掌握」：放在底部主按钮右边，和主按钮同样式（large：单词卡底部的大按钮；否则：认读题的普通按钮） */
+  const knownButton = (large: boolean) => (
+    <Button size={large ? 'lg' : 'default'} className={large ? 'h-14 px-6' : undefined} onClick={() => void handleKnown()} disabled={markingKnown || isPaused} title="跳过这个词，以后不再练">
+      {markingKnown ? <Loader2 className="animate-spin" /> : <Check />}
+      我已掌握
+    </Button>
+  );
+
   // 加载状态
   if (loading) {
     return centered(<Loader2 className="animate-spin" />, '正在准备练习…', null);
@@ -761,10 +874,29 @@ export const WordPracticePage: React.FC<WordPracticePageProps> = ({
       <TriangleAlert />,
       '无法开始练习',
       error,
-      <Button onClick={() => initialize()}>
-        <RotateCw />
-        重试
-      </Button>
+      <div className="flex gap-2">
+        <Button variant="outline" onClick={leave}>
+          返回
+        </Button>
+        <Button onClick={() => initialize()}>
+          <RotateCw />
+          重试
+        </Button>
+      </div>
+    );
+  }
+
+  if (allSkipped) {
+    return centered(
+      <Flag />,
+      '这一天的词都点过「我已掌握」',
+      '没有要练的词',
+      skipNext && planId ? (
+        // 今天还有别的练习：接着做（D80 一天连着做）
+        <Button onClick={() => goTodayStep(skipNext, planId, onNavigate, returnTo ?? 'plan-detail')}>继续下一项</Button>
+      ) : (
+        <Button onClick={leave}>返回</Button>
+      )
     );
   }
 
@@ -782,7 +914,7 @@ export const WordPracticePage: React.FC<WordPracticePageProps> = ({
   if (!session || words.length === 0 || !currentWord) {
     return centered(
       <BookOpen />,
-      '这个日程没有单词练习',
+      '这个日程没有单词拼读',
       null,
       <Button variant="outline" onClick={() => onNavigate?.('home')}>
         返回首页
@@ -806,7 +938,24 @@ export const WordPracticePage: React.FC<WordPracticePageProps> = ({
           <div className="mx-auto grid w-full max-w-[1400px] grid-cols-[minmax(0,3fr)_minmax(0,2fr)] items-start gap-5 px-6 py-6">
             <div className="relative flex flex-col gap-3">
               <PracticeFeedback feedback={feedback} />
+              {task?.kind === 'recognize' && recognizeOptions ? (
+                <RecognizeCard
+                  title={copy.title}
+                  word={currentWord!.word}
+                  ipa={currentWord!.ipa}
+                  options={recognizeOptions.options}
+                  answerIndex={recognizeOptions.answer}
+                  chosen={chosen}
+                  onChoose={(i) => handleRecognize(i, recognizeOptions.answer)}
+                  onContinue={() => advance()}
+                  onPlay={handlePlayPronunciation}
+                  pronunciationStatus={pronunciationStatus}
+                  sideAction={chosen === null ? knownButton(false) : null}
+                  disabled={isPaused}
+                />
+              ) : (
               <PracticeWordCard
+                sideAction={canMarkKnown ? knownButton(true) : null}
                 word={currentWord!}
                 stage={stage}
                 hintLevel={hintLevel}
@@ -846,20 +995,26 @@ export const WordPracticePage: React.FC<WordPracticePageProps> = ({
                     : undefined
                 }
               />
+              )}
             </div>
-            <WordSidePanel
-              tab={sideTab}
-              onTabChange={setSideTab}
-              wordId={currentWord!.id}
-              word={currentWord!.word}
-              examples={examples}
-              exampleMode={exampleMode}
-              playingIndex={playingExample}
-              loadingIndex={audioPlayer.state.isLoading ? playingExample : null}
-              onSelectExample={handlePlayExample}
-              explanationLocked={writing}
-              explanationSuggested={stage === 'correction' || feedback?.type === 'fixed'}
-            />
+            {/* 认读题选完之前不显示例句与讲解（例句的中文会泄露答案） */}
+            {task?.kind === 'recognize' && chosen === null ? (
+              <div className="rounded-xl border border-dashed px-6 py-10 text-center text-sm text-muted-foreground">选完再看例句和讲解</div>
+            ) : (
+              <WordSidePanel
+                tab={sideTab}
+                onTabChange={setSideTab}
+                wordId={currentWord!.id}
+                word={currentWord!.word}
+                examples={examples}
+                exampleMode={exampleMode}
+                playingIndex={playingExample}
+                loadingIndex={audioPlayer.state.isLoading ? playingExample : null}
+                onSelectExample={handlePlayExample}
+                explanationLocked={writing}
+                explanationSuggested={stage === 'correction' || feedback?.type === 'fixed'}
+              />
+            )}
           </div>
         ),
         true

@@ -7,9 +7,11 @@
  * - 所有组结束后是“当轮小测”：每个词再听写一遍。
  * - 中途恢复：按每个词已做过的步骤跳过。
  * - 复习词（自适应间隔复习安排的到期词）只考第三步：不看答案独立拼写，检验长期记忆；不参加当轮小测。
+ * - 快速走法（标准 / 突击练法，D70）：新词先只排第一步；第一步一次写对就过（后两步记为免做），写错才补上第二、三步；
+ *   当轮小测只考这次写错过的词（练到最后再追加）。标准练法里早期的复习词改为认读（看英文选中文意思）。
  */
 export type PracticeStepNo = 1 | 2 | 3;
-export type TaskKind = 'learn' | 'retry' | 'review';
+export type TaskKind = 'learn' | 'retry' | 'review' | 'recognize';
 
 export interface PracticeTask {
   /** 队列内唯一 */
@@ -32,6 +34,10 @@ export interface QueueWord {
   reviewDone?: boolean;
   /** 恢复会话：答错后还没重考的步骤（放在最前面先补上） */
   pendingRetrySteps?: PracticeStepNo[];
+  /** 复习词用认读（D70） */
+  recognize?: boolean;
+  /** 熟词：不出题（D70） */
+  known?: boolean;
 }
 
 export const GROUP_SIZE = 5;
@@ -43,9 +49,9 @@ const taskId = (kind: TaskKind, wordIndex: number, step: number) => `${kind}-${w
 
 export function buildQueue(
   words: QueueWord[],
-  { groupSize = GROUP_SIZE, includeReview = true }: { groupSize?: number; includeReview?: boolean } = {}
+  { groupSize = GROUP_SIZE, includeReview = true, quick = false }: { groupSize?: number; includeReview?: boolean; quick?: boolean } = {}
 ): PracticeTask[] {
-  const pending = words.map((w, i) => ({ ...w, i })).filter(w => w.nextStep <= 3);
+  const pending = words.map((w, i) => ({ ...w, i })).filter(w => w.nextStep <= 3 && !w.known);
   const tasks: PracticeTask[] = [];
   // 恢复会话：上次答错还没来得及重考的，先补上
   words.forEach((w, i) => {
@@ -60,16 +66,52 @@ export function buildQueue(
     for (const step of [1, 2, 3] as PracticeStepNo[]) {
       for (const w of group) {
         if (w.reviewOnly && step !== 3) continue;
-        if (w.nextStep <= step) tasks.push({ id: taskId('learn', w.i, step), wordIndex: w.i, step, kind: 'learn', group: g });
+        // 快速走法：还没做第一步的新词先只排第一步（写错了再补后两步）
+        if (quick && !w.reviewOnly && w.nextStep === 1 && step > 1) continue;
+        if (w.nextStep > step) continue;
+        const kind: TaskKind = w.reviewOnly && w.recognize ? 'recognize' : 'learn';
+        tasks.push({ id: taskId(kind, w.i, step), wordIndex: w.i, step, kind, group: g });
       }
     }
   }
-  if (includeReview && words.length > 0) {
+  if (includeReview && !quick && words.length > 0) {
     words.forEach((w, i) => {
-      if (!w.reviewDone && !w.reviewOnly) tasks.push({ id: taskId('review', i, 3), wordIndex: i, step: 3, kind: 'review', group: -1 });
+      if (!w.reviewDone && !w.reviewOnly && !w.known) tasks.push({ id: taskId('review', i, 3), wordIndex: i, step: 3, kind: 'review', group: -1 });
     });
   }
   return tasks;
+}
+
+/**
+ * 快速走法里第一步写错（D70）：补上这个词的第二步（排在本组最后）与第三步（排在所有学词任务最后、小测之前）
+ */
+export function addLaterSteps(queue: PracticeTask[], position: number): PracticeTask[] {
+  const task = queue[position];
+  if (!task || task.kind === 'review' || task.kind === 'recognize') return queue;
+  const has = (step: number) => queue.some((t, i) => i > position && t.wordIndex === task.wordIndex && t.step === step && t.kind === 'learn');
+  const next = [...queue];
+  // 先排第二步（本组最后），再排第三步（学词任务最后），免得第二步排到新加的第三步后面
+  if (!has(2)) {
+    let at = position + 1;
+    for (let i = position + 1; i < next.length; i++) if (next[i].group === task.group && next[i].kind !== 'review') at = i + 1;
+    next.splice(at, 0, { id: taskId('learn', task.wordIndex, 2), wordIndex: task.wordIndex, step: 2, kind: 'learn', group: task.group });
+  }
+  if (!has(3)) {
+    const quiz = next.findIndex((t, i) => i > position && t.kind === 'review');
+    const at = quiz === -1 ? next.length : quiz;
+    next.splice(at, 0, { id: taskId('learn', task.wordIndex, 3), wordIndex: task.wordIndex, step: 3, kind: 'learn', group: task.group });
+  }
+  return next;
+}
+
+/** 快速走法的当轮小测（D70）：只考这次写错过的词，练到最后才追加 */
+export function quizTasks(wordIndexes: number[]): PracticeTask[] {
+  return wordIndexes.map((i) => ({ id: taskId('review', i, 3), wordIndex: i, step: 3 as PracticeStepNo, kind: 'review' as TaskKind, group: -1 }));
+}
+
+/** 跳过的词（「我已掌握」）：拿掉这个词后面的所有任务 */
+export function dropWord(queue: PracticeTask[], position: number, wordIndex: number): PracticeTask[] {
+  return queue.filter((t, i) => i <= position || t.wordIndex !== wordIndex);
 }
 
 /**
@@ -78,7 +120,7 @@ export function buildQueue(
  */
 export function scheduleRetry(queue: PracticeTask[], position: number, retriesSoFar: number): PracticeTask[] {
   const task = queue[position];
-  if (!task || task.kind === 'review' || retriesSoFar >= MAX_RETRIES) return queue;
+  if (!task || task.kind === 'review' || task.kind === 'recognize' || retriesSoFar >= MAX_RETRIES) return queue;
   let insertAt = Math.min(position + 1 + RETRY_GAP, queue.length);
   const nextOfWord = queue.findIndex((t, i) => i > position && t.wordIndex === task.wordIndex);
   if (nextOfWord !== -1) insertAt = Math.min(insertAt, nextOfWord);
@@ -94,12 +136,17 @@ export function queueWordFromState(state: {
   fixedSteps?: boolean[];
   retryCounts?: number[];
   reviewCorrect?: boolean | null;
+  reviewMode?: 'spell' | 'recognize';
+  known?: boolean;
 }): QueueWord {
+  const known = Boolean(state.known);
   if (state.isReview) {
     const attempted = (state.stepAttempts?.[2] ?? 0) > 0;
+    const recognize = state.reviewMode === 'recognize';
+    // 跳过的词（我已掌握）不再出重考
     const pendingRetry =
-      attempted && !state.stepResults?.[2] && !state.fixedSteps?.[2] && (state.retryCounts?.[2] ?? 0) < MAX_RETRIES;
-    return { nextStep: attempted ? 4 : 3, reviewOnly: true, reviewDone: true, pendingRetrySteps: pendingRetry ? [3] : [] };
+      !known && !recognize && attempted && !state.stepResults?.[2] && !state.fixedSteps?.[2] && (state.retryCounts?.[2] ?? 0) < MAX_RETRIES;
+    return { nextStep: attempted ? 4 : 3, reviewOnly: true, reviewDone: true, pendingRetrySteps: pendingRetry ? [3] : [], ...(recognize ? { recognize } : {}), ...(known ? { known } : {}) };
   }
   const pendingRetrySteps = ([1, 2, 3] as PracticeStepNo[]).filter(step => {
     const i = step - 1;
@@ -113,8 +160,15 @@ export function queueWordFromState(state: {
   return {
     nextStep: nextStepFromAttempts(state.stepAttempts),
     reviewDone: state.reviewCorrect === true || state.reviewCorrect === false,
-    pendingRetrySteps,
+    pendingRetrySteps: known ? [] : pendingRetrySteps,
+    ...(known ? { known } : {}),
   };
+}
+
+/** 恢复会话（快速走法）：这次已经写错过的新词（小测要考它们） */
+export function hadMistake(state: { isReview?: boolean; stepAttempts?: number[]; stepResults?: boolean[]; known?: boolean }): boolean {
+  if (state.isReview || state.known) return false;
+  return (state.stepAttempts ?? []).some((n, i) => n > 0 && !state.stepResults?.[i]);
 }
 
 /** 恢复会话时已经完成的练习数（各步首次作答 + 已做的小测），用于让进度接着上次显示 */

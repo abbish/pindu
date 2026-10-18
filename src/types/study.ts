@@ -34,14 +34,26 @@ export interface StudyPlanWithProgress extends StudyPlan {
   progress_percentage: number;
   /** 练习内容：只练单词 / 只练短文 / 两者都练 */
   practice_content: PracticeContent;
-  /** 短文每几天一篇 */
+  /** 单词拼读的练法（D70） */
+  practice_mode: PracticeMode;
+  /** 做题与朗读每几天一项 */
   passage_interval_days: number;
+  /** 每个排期日几项练习（D72） */
+  passage_per_day: number;
   /** 计划里的短文任务数 / 已完成数 */
   total_passages: number;
   completed_passages: number;
 }
 
 /** 学习计划的练习内容 */
+/**
+ * 练习方法（D70 / D72）：sprint 突击（几天内学完、不安排复习）/ standard 标准（一次写对就过、早期复习认读）/
+ * thorough 长期记忆（每个词三步加当轮小测，按记忆曲线复习、都默写）
+ */
+export type PracticeMode = 'sprint' | 'standard' | 'thorough';
+
+export const PRACTICE_MODE_LABEL: Record<PracticeMode, string> = { sprint: '突击', standard: '标准', thorough: '长期记忆' };
+
 export type PracticeContent = 'words' | 'passages' | 'both';
 
 /// 学习计划统一状态（新版本）
@@ -68,7 +80,7 @@ export interface StudyStatistics {
   words_mastered: number;
   /** 一次答对率（%） */
   average_accuracy: number;
-  /** 连续学习天数（单词练习 + 短文） */
+  /** 连续学习天数（单词拼读 + 短文） */
   streak_days: number;
 }
 
@@ -84,9 +96,9 @@ export interface DailyLearningActivity {
   passages: number;
 }
 
-// ==================== 单词练习相关类型 ====================
+// ==================== 单词拼读相关类型 ====================
 
-/// 单词练习步骤枚举
+/// 单词拼读步骤枚举
 export enum WordPracticeStep {
   STEP_1 = 1, // 显示完整信息（单词+音标+中文+音节+拼读）
   STEP_2 = 2, // 隐藏英文原文（音标+中文+音节+拼读）
@@ -106,7 +118,7 @@ export interface PracticeWordInfo {
   examples?: WordExample[];
 }
 
-/// 单词练习状态
+/// 单词拼读状态
 export interface WordPracticeState {
   wordId: number;
   planWordId: number;        // study_plan_schedule_words 表的 ID
@@ -125,6 +137,10 @@ export interface WordPracticeState {
   fixedSteps?: boolean[];
   /** 当轮小测结果（没做为 null） */
   reviewCorrect?: boolean | null;
+  /** 复习方式（D70）：spell 默写 / recognize 认读（看英文选中文意思） */
+  reviewMode?: 'spell' | 'recognize';
+  /** 跳过的词（点了「我已掌握」）：不再出题，没作答的步骤按通过算 */
+  known?: boolean;
   startTime: string;         // 开始时间
   endTime?: string;          // 结束时间
 }
@@ -142,6 +158,8 @@ export interface PracticeSession {
   activeTime: number;        // 实际练习时间（毫秒）
   pauseCount: number;        // 暂停次数
   wordStates: WordPracticeState[];
+  /** 计划的练法（D70）：练习页按它决定新词走几步、当轮小测考哪些 */
+  practiceMode?: PracticeMode;
   completed: boolean;
   createdAt: string;
   updatedAt: string;
@@ -155,6 +173,10 @@ export interface PracticeResult {
   scheduleDate: string;
   totalWords: number;
   passedWords: number;       // 三步全对的单词数
+  /** 其中点了「我已掌握」跳过的词数（按通过算，另外标出来） */
+  knownWords?: number;
+  /** 加练：这个日程之前已经练完过，这次不改记忆进度 */
+  extra?: boolean;
   totalSteps: number;        // 该考的步骤数（新词 3 步，复习词 1 步）
   correctSteps: number;      // 正确步骤数
   stepAccuracy: number;      // 步骤正确率
@@ -193,7 +215,8 @@ export interface SubmitStepResultRequest {
   timeSpent: number;         // 毫秒
   attempts: number;
   /** learn（每步首次作答）/ retry（纠正后重考）/ review（当轮小测）；不传视为 learn */
-  kind?: 'learn' | 'retry' | 'review';
+  /** learn 首答 / retry 重考 / review 当轮小测 / skip 一次写对后免做的步骤 / recognize 认读复习（D70） */
+  kind?: 'learn' | 'retry' | 'review' | 'skip' | 'recognize';
 }
 
 /// 暂停练习会话请求
@@ -297,6 +320,8 @@ export interface StudyPlanWord {
   // 记忆状态（自适应复习，D20）
   /** 记忆等级：0 未学，1–5（≥4 为掌握） */
   memory_box: number;
+  /** 跳过（点了「我已掌握」，D70）：算已掌握、不再安排，可以撤销 */
+  known: boolean;
   /** 下次复习日期（本地 YYYY-MM-DD） */
   next_review_date?: string | null;
   /** 上次练习日期（本地 YYYY-MM-DD） */
@@ -360,9 +385,13 @@ export interface CalendarPassageTask {
   title: string;
   /** 题组；为空表示只朗读 */
   set_id: number | null;
-  mode: 'reading' | 'listening';
+  mode: 'reading' | 'listening' | 'vocab';
   /** 视频切片（只读任务即「看视频跟读」） */
   is_video: boolean;
+  /** 词汇本的练习任务（D69）：标题是词汇本名，打开去词汇本 */
+  word_book_id: number | null;
+  /** 等待出题（D71） */
+  awaiting_set: boolean;
   completed: boolean;
   /** 所属计划的状态（与 CalendarStudyPlan.unified_status 同一种小写取值）；只有进行中 / 待开始的计划能练 */
   unified_status: CalendarPlanStatus;
@@ -416,7 +445,7 @@ export interface CalendarMonthResponse {
 export interface CalendarMonthlyStats {
   /** 当月天数 */
   total_days: number;
-  /** 有学习活动的天数（单词练习 + 短文） */
+  /** 有学习活动的天数（单词拼读 + 短文） */
   study_days: number;
   /** 练过单词的天数 */
   word_days: number;
@@ -434,7 +463,7 @@ export interface StudyPlanStatistics {
   actual_progress_percentage: number;
   /** 一次答对率：每步第一次作答答对的比例（%） */
   average_accuracy_rate: number;
-  /** 该计划的连续学习天数（单词练习 + 短文） */
+  /** 该计划的连续学习天数（单词拼读 + 短文） */
   streak_days: number;
   /** 计划周期（开始到结束的自然日，含巩固期） */
   total_days: number;
@@ -447,11 +476,13 @@ export interface StudyPlanStatistics {
   /** 周期里每天一格（按日期） */
   days: PlanDay[];
   total_words: number;
-  /** 已掌握的单词数（记忆等级 ≥ 4） */
+  /** 已掌握的单词数（记忆等级 ≥ 4，含跳过的） */
   completed_words: number;
-  /** 已学的单词数（完成过一次含该词的练习） */
+  /** 已学的单词数（完成过一次含该词的练习，含跳过的） */
   learned_words: number;
-  /** 累计练习时长（毫秒，不含暂停；单词练习 + 短文作答） */
+  /** 其中点了「我已掌握」跳过的单词数 */
+  skipped_words: number;
+  /** 累计练习时长（毫秒，不含暂停；单词拼读 + 短文作答） */
   total_active_ms: number;
 }
 
@@ -621,6 +652,8 @@ export interface PlanMemoryOverview {
   not_started: number;
   /** 已学过（等级 ≥ 1） */
   learned: number;
+  /** 其中点了「我已掌握」跳过的（算已掌握） */
+  skipped: number;
   /** 已掌握（等级 ≥ 4：间隔 7 天后仍写对） */
   mastered: number;
   /** 今天待复习（含之前到期未练） */
