@@ -20,9 +20,9 @@ import { Switch } from '@/components/ui/switch';
 import { MicButton } from '@/components/MicButton';
 import { Textarea } from '@/components/ui/textarea';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import { InlineError } from '@/components/InlineError';
 import { PageError } from '@/components/PageError';
-import { VocabPractice } from './passage-practice/VocabPractice';
+import { VocabPractice, vocabSheetGroups } from './passage-practice/VocabPractice';
+import { AnswerSheet, type SheetGroup, type SheetState } from './passage-practice/AnswerSheet';
 import { OptionList } from './passage-practice/OptionList';
 import { AiTeacherPanel } from '@/components/AiTeacher';
 import { TodayNext, useTodayNextStep } from '@/components/TodayNext';
@@ -629,6 +629,50 @@ export const PassagePracticePage: React.FC<PassagePracticePageProps> = ({ setId,
   };
   const wrongCount = finished ? otherQuestions.filter(isWrong).length : 0;
   const shownQuestions = finished && wrongOnly ? otherQuestions.filter(isWrong) : otherQuestions;
+  /** 答题卡（右侧）：选词填空一组，其余按题型连着分组；题号与题卡一致 */
+  const stateOf = (q: PassageQuestion): SheetState => {
+    if (finished) return (q.kind === 'cloze' ? clozeResultOf(q.id)?.correct : !isWrong(q)) ? 'right' : 'wrong';
+    if (isMissing(q.id)) return 'missing';
+    return (answers[q.id] ?? '').trim() ? 'done' : 'todo';
+  };
+  const sheetGroups: SheetGroup[] =
+    mode === 'vocab'
+      ? vocabSheetGroups(otherQuestions, { finished, given: (id) => (finished ? (resultOf(id)?.given ?? '') : (answers[id] ?? '')), isMissing, domId: questionDomId })
+      : [
+          ...(clozeQuestions.length > 0
+            ? [{ title: mode === 'listening' ? '听句填空' : '选词填空', items: clozeQuestions.map((q, i) => ({ key: String(q.id), n: i + 1, domId: questionDomId(q.id), state: stateOf(q) })) }]
+            : []),
+          ...otherQuestions.reduce<SheetGroup[]>((groups, q, i) => {
+            const title = q.kind === 'true_false' ? '判断题' : q.kind === 'open' ? '开放题' : '选择题';
+            const item = { key: String(q.id), n: i + 1, domId: questionDomId(q.id), state: stateOf(q) };
+            const last = groups[groups.length - 1];
+            if (last?.title === title) last.items.push(item);
+            else groups.push({ title, items: [item] });
+            return groups;
+          }, []),
+        ];
+  const sheetError = showMissing && !finished && answered < total ? { title: `还有 ${total - answered} 题未作答`, message: '答题卡上标红的题号点一下就能跳过去' } : submitError;
+  const sheet = (
+    <AnswerSheet
+      groups={sheetGroups}
+      answered={answered}
+      total={total}
+      finished={finished}
+      submitting={submitting}
+      submitError={sheetError}
+      onSubmit={() => void submit()}
+      footer={
+        wrongCount > 0 && wrongCount < otherQuestions.length ? (
+          <span className="flex items-center gap-2">
+            <Switch id="pp-wrong" checked={wrongOnly} onCheckedChange={setWrongOnly} />
+            <Label htmlFor="pp-wrong" className="font-normal">
+              只看错题（{wrongCount}）
+            </Label>
+          </span>
+        ) : undefined
+      }
+    />
+  );
   const usedWords = new Set(clozeQuestions.map((q) => (answers[q.id] ?? '').toLowerCase()).filter(Boolean));
   const blankNumber = new Map(clozeQuestions.map((q, i) => [q.id, i]));
   /** 当前要填的空：没选过时是第一个没填的空 */
@@ -704,30 +748,14 @@ export const PassagePracticePage: React.FC<PassagePracticePageProps> = ({ setId,
           {otherQuestions.length === 0 && (
             <p className="rounded-xl border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">请在原文中作答</p>
           )}
-          {showMissing && !finished && answered < total && (
-            <InlineError title={`还有 ${total - answered} 题未作答`}>
-              请完成标红的题目后提交
-            </InlineError>
-          )}
-          {submitError && <InlineError title={submitError.title}>{submitError.message}</InlineError>}
-          {!finished && (
-            <div className="flex items-center justify-end gap-3 pt-1">
-              <span className="text-sm text-muted-foreground tabular-nums">
-                已答 {answered} / {total}
-              </span>
-              {/* 尺寸固定、不做过渡：提交中切换文字与禁用态时 WebKit 不会留下上一个状态的残影 */}
-              <Button size="lg" className="min-w-32 transition-none" onClick={submit} disabled={submitting}>
-                {submitting && <Loader2 className="animate-spin" />}
-                {submitting ? '正在判分…' : '提交'}
-              </Button>
-            </div>
-          )}
         </section>
   );
 
   return frame(
-    <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 px-8 py-6">
+    // 左边是题目（阅读还有原文），右边是跟着页面固定的答题卡：题号导航、进度、提交
+    <div className="mx-auto grid w-full max-w-[1400px] grid-cols-[minmax(0,1fr)_15rem] items-start gap-x-6 gap-y-5 px-8 py-6">
       {finished && (
+        <div className="col-span-2">
         <PracticeResultCard
           grade={gradeOf(attemptPercent(attempt))}
           title={resultTitle(MODE_TAB_TITLE[mode], planId ? next : null)}
@@ -751,14 +779,6 @@ export const PassagePracticePage: React.FC<PassagePracticePageProps> = ({ setId,
           ]}
           tools={
             <>
-              {wrongCount > 0 && wrongCount < otherQuestions.length && (
-                <span className="mr-2 flex items-center gap-2">
-                  <Switch id="pp-wrong" checked={wrongOnly} onCheckedChange={setWrongOnly} />
-                  <Label htmlFor="pp-wrong" className="font-normal">
-                    只看错题（{wrongCount}）
-                  </Label>
-                </span>
-              )}
               <Button variant="outline" size="sm" onClick={() => setTeacherOpen(true)}>
                 <GraduationCap />
                 AI 老师点评
@@ -781,11 +801,12 @@ export const PassagePracticePage: React.FC<PassagePracticePageProps> = ({ setId,
             )
           }
         />
+        </div>
       )}
 
       {mode === 'vocab' ? (
         // 词汇理解：像答卷一样所有题一页，全英文，交卷后看对错与中文
-        <div className="mx-auto w-full max-w-2xl">
+        <div className="mx-auto w-full max-w-3xl">
           <VocabPractice
             questions={otherQuestions}
             forms={vocabForms}
@@ -796,37 +817,13 @@ export const PassagePracticePage: React.FC<PassagePracticePageProps> = ({ setId,
             wrongOnly={wrongOnly}
             isMissing={isMissing}
             domId={questionDomId}
-            answered={answered}
-            total={total}
-            submitting={submitting}
-            submitError={submitError}
-            onSubmit={() => void submit()}
           />
         </div>
       ) : listeningOnly ? (
-        // 听力作答：单栏居中，播放条吸顶（随时能听），下沿是题号（已答点亮，点击跳到该题）
+        // 听力作答：题目一栏，播放条吸顶（随时能听）；题号在右侧答题卡
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
-          <div className="sticky top-0 z-10 space-y-3 rounded-xl border bg-card/95 p-3 shadow-sm backdrop-blur">
+          <div className="sticky top-0 z-10 rounded-xl border bg-card/95 p-3 shadow-sm backdrop-blur">
             <ListeningPlayer player={listenPlayer} total={texts.length} slow={slow} onSlowChange={setSlow} voice={clip ? { value: voice, onChange: setVoice } : undefined} />
-            {otherQuestions.length > 1 && (
-              <div className="flex flex-wrap items-center gap-1.5 border-t pt-2.5">
-                {otherQuestions.map((q, i) => (
-                  <button
-                    key={q.id}
-                    type="button"
-                    onClick={() => document.getElementById(questionDomId(q.id))?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
-                    className={cn(
-                      'size-7 rounded-full border text-xs tabular-nums transition-colors hover:border-primary',
-                      valueOf(q) ? 'border-primary bg-primary text-primary-foreground' : 'bg-background text-muted-foreground',
-                      isMissing(q.id) && 'border-destructive text-destructive'
-                    )}
-                    aria-label={`第 ${i + 1} 题${valueOf(q) ? '（已作答）' : ''}`}
-                  >
-                    {i + 1}
-                  </button>
-                ))}
-              </div>
-            )}
           </div>
           {clozeQuestions.length > 0 && (
             // 听句填空：只显示有空位的句子，听这一句，从词库里选词
@@ -866,6 +863,8 @@ export const PassagePracticePage: React.FC<PassagePracticePageProps> = ({ setId,
         {questionsSection}
       </div>
       )}
+
+      {sheet}
 
       {finished && teacherOpen && <AiTeacherPanel word={`「${passage.title}」的${MODE_LABEL[mode]}`} wordId={attemptChatId(attempt.id)} review onClose={() => setTeacherOpen(false)} />}
 

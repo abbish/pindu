@@ -1,11 +1,11 @@
 import React, { useMemo, useState } from 'react';
-import { Check, CircleAlert, Loader2, RotateCcw, X } from 'lucide-react';
+import { Check, CircleAlert, RotateCcw, X } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { InlineError } from '@/components/InlineError';
 import { SpeakButton } from '@/components/SpeakButton';
 import { useAudioPlayer } from '@/hooks/useAudioPlayer';
 import { OptionList } from './OptionList';
+import type { SheetGroup, SheetState } from './AnswerSheet';
 import { cn } from '@/lib/utils';
 import { targetSpans, tokenize, type TargetForms } from '@/utils/passage';
 import type { PassageQuestion, VocabQuestionKind } from '@/types/passage';
@@ -301,19 +301,53 @@ export interface VocabPracticeProps {
   isMissing: (id: number) => boolean;
   /** 题的 DOM id（交卷时定位第一道没作答的） */
   domId: (id: number) => string;
-  /** 已答 / 全部 */
-  answered: number;
-  total: number;
-  submitting: boolean;
-  submitError: { title: string; message: string } | null;
-  onSubmit: () => void;
+}
+
+/** 题型名（答题卡分组） */
+const KIND_TITLE: Record<VocabQuestionKind, string> = {
+  word_match: '词义配对',
+  word_meaning: '看词选释义',
+  word_context: '这句里的意思',
+  word_synonym: '近义替换',
+  word_fill: '选词完成句子',
+};
+
+/** 配对一组在页面上的位置：这组里第一个还没配的词（交卷时定位它） */
+const matchDomId = (questions: PassageQuestion[], given: (id: number) => string, domId: (id: number) => string) =>
+  domId((questions.find((q) => !given(q.id)) ?? questions[0]).id);
+
+/** 答题卡：一步一格（配对一组算一格），连着的同一题型一组；题号与题卡一致 */
+export function vocabSheetGroups(
+  questions: PassageQuestion[],
+  { finished, given, isMissing, domId }: { finished: boolean; given: (id: number) => string; isMissing: (id: number) => boolean; domId: (id: number) => string }
+): SheetGroup[] {
+  const groups: SheetGroup[] = [];
+  stepsOf(questions).forEach((s, i) => {
+    const qs = s.kind === 'single' ? [s.question] : s.questions;
+    const kind = qs[0].kind as VocabQuestionKind;
+    const state: SheetState = finished
+      ? qs.some((q) => given(q.id) !== q.answer)
+        ? 'wrong'
+        : 'right'
+      : qs.some((q) => isMissing(q.id))
+        ? 'missing'
+        : qs.every((q) => given(q.id))
+          ? 'done'
+          : 'todo';
+    const item = { key: String(qs[0].id), n: i + 1, domId: s.kind === 'single' ? domId(s.question.id) : matchDomId(qs, given, domId), state };
+    const title = KIND_TITLE[kind] ?? '题目';
+    const last = groups[groups.length - 1];
+    if (last?.title === title) last.items.push(item);
+    else groups.push({ title, items: [item] });
+  });
+  return groups;
 }
 
 /**
  * 词汇理解（D66 / D74）：像答卷一样，所有题在一页上，全英文，题卡样式与阅读理解一致；四选一点选（可以改），
- * 配对点词再点定义；都答完一起提交。提交后同一页标出对错、句子下面出现中文、下面是解析。
+ * 配对点词再点定义；都答完在右侧答题卡上一起提交。提交后同一页标出对错、句子下面出现中文、下面是解析。
  */
-export const VocabPractice: React.FC<VocabPracticeProps> = ({ questions, forms, answers, onAnswer, finished, givenOf, wrongOnly = false, isMissing, domId, answered, total, submitting, submitError, onSubmit }) => {
+export const VocabPractice: React.FC<VocabPracticeProps> = ({ questions, forms, answers, onAnswer, finished, givenOf, wrongOnly = false, isMissing, domId }) => {
   const steps = useMemo(() => stepsOf(questions), [questions]);
   if (steps.length === 0) return <p className="text-center text-sm text-muted-foreground">这套题没有题目</p>;
 
@@ -336,7 +370,7 @@ export const VocabPractice: React.FC<VocabPracticeProps> = ({ questions, forms, 
         key={s.questions[0].id}
         n={n}
         // 交卷时定位到这组里第一个还没配的词（它就是这组的位置）
-        id={domId((s.questions.find((q) => !given(q.id)) ?? s.questions[0]).id)}
+        id={matchDomId(s.questions, given, domId)}
         missing={!finished && s.questions.some((q) => isMissing(q.id))}
         questions={s.questions}
         given={given}
@@ -346,23 +380,5 @@ export const VocabPractice: React.FC<VocabPracticeProps> = ({ questions, forms, 
     );
   const wrong = (s: Step) => (s.kind === 'single' ? [s.question] : s.questions).some((q) => givenOf(q.id) !== q.answer);
 
-  return (
-    <div className="flex flex-col gap-4">
-      {steps.map((s, i) => (!finished || !wrongOnly || wrong(s) ? render(s, i + 1) : null))}
-      {!finished && (
-        <>
-          {submitError && <InlineError title={submitError.title}>{submitError.message}</InlineError>}
-          <div className="flex items-center justify-end gap-3 pt-1">
-            <span className="text-sm text-muted-foreground tabular-nums">
-              已答 {answered} / {total}
-            </span>
-            <Button size="lg" className="min-w-32 transition-none" onClick={onSubmit} disabled={submitting}>
-              {submitting && <Loader2 className="animate-spin" />}
-              {submitting ? '正在判分…' : '提交'}
-            </Button>
-          </div>
-        </>
-      )}
-    </div>
-  );
+  return <div className="flex flex-col gap-4">{steps.map((s, i) => (!finished || !wrongOnly || wrong(s) ? render(s, i + 1) : null))}</div>;
 };
