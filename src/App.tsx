@@ -11,7 +11,7 @@ import { StartupGate } from './components/StartupGate';
 import { UpdateWatcher } from './components/UpdateBanner';
 import { HomePage } from './pages/HomePage';
 import { StudyPlansPage } from './pages/StudyPlansPage';
-import { CreatePlanPage } from './pages/CreatePlanPage';
+import { CreatePlanHost } from './pages/create-plan/CreatePlanHost';
 import { PlanDetailPage } from './pages/PlanDetailPage';
 import { WordBookPage } from './pages/WordBookPage';
 import { WordBookDetailPage } from './pages/WordBookDetailPage';
@@ -85,8 +85,6 @@ function App() {
         return <HomePage onNavigate={navigate} />;
       case 'plans':
         return <StudyPlansPage onNavigate={navigate} />;
-      case 'create-plan':
-        return <CreatePlanPage onNavigate={navigate} />;
       case 'plan-detail':
         // 缺少 planId 时回到计划列表（此前会静默打开 id=1 的计划）
         return route.params
@@ -187,6 +185,8 @@ function App() {
               {renderPage()}
             </AppShell>
           )}
+          {/* 新建学习计划（全局弹窗，任何页面都能打开） */}
+          <CreatePlanHost onNavigate={navigate} />
           {/* 后台任务：状态同步、任务面板、完成提示、退出确认 */}
           <JobCenter onNavigate={navigate} />
           {/* AI 老师在界面上的动作：打开页面、开始练习、朗读 */}

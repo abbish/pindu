@@ -1,15 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Loader2, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { useToast } from '@/components/Toast/ToastContainer';
-import { PageHeader } from '@/components/PageHeader/PageHeader';
-import { PageError } from '@/components/PageError';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { InlineError } from '@/components/InlineError';
 import { jobErrorText } from '@/components/Jobs';
 import { MaterialList, PracticeCards } from '@/components/PlanMaterials';
@@ -25,11 +24,12 @@ import { addLocalDays, formatDate } from '@/utils/datetime';
 import type { Job } from '@/types/job';
 import type { PracticeMode, StudyPlanAIResult } from '@/types';
 import type { PlanMaterialCandidates } from '@/types/passage';
-import type { NavigateFn } from '@/navigation';
-import { autoPlanName, draftOf, materialsFrom, relevant, taskPractices, wordSourcesOf, type DraftOverride, type Material, type Practice } from './create-plan/materials';
+import { PLANS_CHANGED_EVENT, type NavigateFn } from '@/navigation';
+import { autoPlanName, draftOf, materialsFrom, relevant, taskPractices, wordSourcesOf, type DraftOverride, type Material, type Practice } from './materials';
 
-export interface CreatePlanPageProps {
-  /** Navigation handler */
+export interface CreatePlanDialogProps {
+  onClose: () => void;
+  /** 去新建素材、看建好的计划 */
   onNavigate?: NavigateFn;
 }
 
@@ -37,10 +37,11 @@ export interface CreatePlanPageProps {
 type OrderMode = 'easy' | 'book';
 
 /**
- * 新建学习计划（D69）：先选练什么（单词拼读 / 阅读理解 / 听力理解 / 词汇理解 / 朗读跟读），再选素材（词汇本、短文、场景片段平等，多选）；
+ * 新建学习计划（D69，D83 起是大弹窗）：在任何页面打开（计划页、首页、日历），建好关掉弹窗、留在原处，计划出现在「创建中」，
+ * 起名字、排顺序、出题在后台做。先选练什么（单词拼读 / 阅读理解 / 听力理解 / 词汇理解 / 朗读跟读），再选素材（词汇本、短文、场景片段平等，多选）；
  * 做题与朗读按素材排成练习（一篇可排几项，缺题的就地出题）；单词拼读的词来自所选素材里的词。
  */
-export const CreatePlanPage: React.FC<CreatePlanPageProps> = ({ onNavigate }) => {
+export const CreatePlanDialog: React.FC<CreatePlanDialogProps> = ({ onClose, onNavigate }) => {
   const toast = useToast();
   const [practices, setPractices] = useState<Practice[]>([]);
   const [candidates, setCandidates] = useState<PlanMaterialCandidates | null>(null);
@@ -265,21 +266,31 @@ export const CreatePlanPage: React.FC<CreatePlanPageProps> = ({ onNavigate }) =>
       const started = await studyService.startStudyPlanOrdering(result.data);
       if (!started.success) toast.showWarning('没能开始安排学习顺序', `计划先按素材里的顺序安排。${started.error}`);
     }
-    toast.showSuccess('已创建学习计划', 'AI 正在起名字、排学习顺序，好了就能开始');
-    onNavigate?.('plans');
+    // 留在原处：计划列表、首页、日历收到通知后刷新；提示里可以直接打开这个计划
+    window.dispatchEvent(new Event(PLANS_CHANGED_EVENT));
+    const planId = result.data;
+    toast.showToast({
+      type: 'success',
+      title: '已创建学习计划',
+      message: 'AI 正在起名字、排学习顺序，好了就能开始',
+      action: { label: '查看', onClick: () => onNavigate?.('plan-detail', { planId }) },
+    });
+    onClose();
   };
 
-  if (loadError && !candidates) {
-    return (
-      <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-8 py-7">
-        <PageHeader title="新建学习计划" />
-        <PageError title="无法加载素材" message={loadError} onRetry={() => void loadCandidates()} back={{ label: '返回学习计划', onClick: () => onNavigate?.('plans') }} />
-      </div>
-    );
-  }
+  /** 关闭：选过东西时先确认（没提交的改动不悄悄丢掉） */
+  const [confirmClose, setConfirmClose] = useState(false);
+  const requestClose = () => {
+    if (saving) return;
+    if (practices.length > 0 || selectedKeys.length > 0) setConfirmClose(true);
+    else onClose();
+  };
+  /** 去别处新建素材：先关掉弹窗 */
+  const goCreate = (go: () => void) => {
+    onClose();
+    go();
+  };
 
-
-  const container = 'mx-auto flex w-full max-w-3xl flex-col gap-6 px-8 pt-7';
   const segmented = 'w-full rounded-lg bg-muted p-0.5';
   const segment = 'h-8 flex-1 rounded-md data-[state=on]:bg-background data-[state=on]:shadow-sm';
   let step = 0;
@@ -296,11 +307,22 @@ export const CreatePlanPage: React.FC<CreatePlanPageProps> = ({ onNavigate }) =>
   const outcome = (children: React.ReactNode) => <p className="text-sm text-muted-foreground">{children}</p>;
 
   return (
-    <div className="flex min-h-full flex-col">
-      <div className={container}>
-        <PageHeader title="新建学习计划" />
-
-        <Card className="gap-8 p-6">
+    <Dialog open onOpenChange={(open) => !open && requestClose()}>
+      <DialogContent className="flex h-[min(860px,90vh)] flex-col gap-0 p-0 sm:max-w-4xl" onEscapeKeyDown={(e) => saving && e.preventDefault()}>
+        <DialogHeader className="border-b px-6 py-4">
+          <DialogTitle>新建学习计划</DialogTitle>
+          <DialogDescription>选好练什么、用哪些素材和日期；名字和说明建好后由 AI 起，之后可以改</DialogDescription>
+        </DialogHeader>
+        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+        {loadError && !candidates ? (
+          <InlineError title="无法加载素材">
+            {loadError}
+            <Button variant="outline" size="sm" className="ml-2" onClick={() => void loadCandidates()}>
+              重试
+            </Button>
+          </InlineError>
+        ) : (
+        <div className="flex flex-col gap-8">
           {section(
             '练什么',
             <PracticeCards value={practices} onToggle={togglePractice} disabled={saving} />
@@ -321,13 +343,13 @@ export const CreatePlanPage: React.FC<CreatePlanPageProps> = ({ onNavigate }) =>
                 <p className="text-sm text-muted-foreground">还没有能做这些练习的素材</p>
                 <div className="flex gap-2">
                   {withWords && (
-                    <Button size="sm" variant="outline" onClick={() => onNavigate?.('wordbooks')}>
+                    <Button size="sm" variant="outline" onClick={() => goCreate(() => onNavigate?.('wordbooks'))}>
                       <Plus />
                       去新建词汇本
                     </Button>
                   )}
                   {taskPractices(practices).length > 0 && (
-                    <Button size="sm" variant="outline" onClick={() => onNavigate?.('create-passage', {})}>
+                    <Button size="sm" variant="outline" onClick={() => goCreate(() => onNavigate?.('create-passage', {}))}>
                       <Plus />
                       去新建短文
                     </Button>
@@ -426,23 +448,36 @@ export const CreatePlanPage: React.FC<CreatePlanPageProps> = ({ onNavigate }) =>
               </>
             )}
 
-        </Card>
-
-        {error && <InlineError title="无法创建计划">{error}</InlineError>}
-      </div>
-
-      {/* 底部操作栏 */}
-      <div className="sticky bottom-0 mt-6 border-t bg-background/95 backdrop-blur">
-        <div className="mx-auto flex w-full max-w-3xl items-center justify-end gap-2 px-8 py-3">
-          <Button variant="ghost" onClick={() => onNavigate?.('plans')} disabled={saving}>
-            取消
-          </Button>
-          <Button onClick={() => void create()} disabled={!canCreate}>
-            {saving && <Loader2 className="animate-spin" />}
-            {saving ? '正在创建…' : '创建计划'}
-          </Button>
         </div>
-      </div>
-    </div>
+        )}
+        </div>
+
+        <DialogFooter className="flex-col items-stretch gap-3 border-t px-6 py-4 sm:flex-col">
+          {error && <InlineError title="无法创建计划">{error}</InlineError>}
+          <div className="flex items-center justify-end gap-2">
+            <Button variant="outline" onClick={requestClose} disabled={saving}>
+              取消
+            </Button>
+            <Button onClick={() => void create()} disabled={!canCreate}>
+              {saving && <Loader2 className="animate-spin" />}
+              {saving ? '正在创建…' : '创建计划'}
+            </Button>
+          </div>
+        </DialogFooter>
+
+        <AlertDialog open={confirmClose} onOpenChange={setConfirmClose}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>放弃新建这个计划？</AlertDialogTitle>
+              <AlertDialogDescription>已经选好的练习和素材不会保存。</AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>继续填写</AlertDialogCancel>
+              <AlertDialogAction onClick={onClose}>放弃</AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      </DialogContent>
+    </Dialog>
   );
 };

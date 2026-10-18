@@ -17,7 +17,7 @@ import { practiceService } from '@/services/practiceService';
 import { passageService } from '@/services/passageService';
 import { useAsyncData } from '@/hooks/useAsyncData';
 import { type PracticeSession } from '@/types/study';
-import type { NavigateFn } from '@/navigation';
+import { openCreatePlan, PLANS_CHANGED_EVENT, type NavigateFn } from '@/navigation';
 import { claimLaunchReminder } from '@/utils/incompletePractice';
 import { PageError } from '@/components/PageError';
 
@@ -84,6 +84,12 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
   const [showIncompleteModal, setShowIncompleteModal] = useState(false);
 
   const { data, loading, refresh } = useAsyncData(loadHomeData);
+  // 新建了计划（弹窗里建好留在首页）：重新读
+  useEffect(() => {
+    const reload = () => void refresh();
+    window.addEventListener(PLANS_CHANGED_EVENT, reload);
+    return () => window.removeEventListener(PLANS_CHANGED_EVENT, reload);
+  }, [refresh]);
 
   // 未完成练习：每次进首页都读取，用于首页「继续上次练习」条
   useEffect(() => {
@@ -128,7 +134,7 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
   const handleStudyStart = usePlanPractice(studyPlans, onNavigate, 'home');
 
   const handleCreatePlan = () => {
-    onNavigate?.('create-plan');
+    openCreatePlan();
   };
 
   const handleContinuePractice = (session: PracticeSession) => {
@@ -224,7 +230,7 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
               icon={<CalendarPlus />}
               title="还没有学习计划"
               action="创建学习计划"
-              onAction={() => onNavigate?.('create-plan')}
+              onAction={openCreatePlan}
             />
           )}
         </div>

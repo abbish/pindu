@@ -10,7 +10,7 @@ import { PageHeader } from '@/components/PageHeader/PageHeader';
 import { cn } from '@/lib/utils';
 import { calendarService } from '@/services';
 import type { CalendarMonthResponse, LoadingState } from '@/types';
-import type { NavigateFn } from '@/navigation';
+import { openCreatePlan, PLANS_CHANGED_EVENT, type NavigateFn } from '@/navigation';
 import { CalendarDayPanel } from './calendar/CalendarDayPanel';
 import { localToday } from '@/utils/datetime';
 
@@ -58,6 +58,12 @@ export const CalendarPage: React.FC<CalendarPageProps> = ({ onNavigate }) => {
   const [selectedDate, setSelectedDate] = useState(today);
   const [monthError, setMonthError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  // 新建了计划（弹窗里建好留在这里）：重新读这个月
+  useEffect(() => {
+    const reload = () => setReloadKey((k) => k + 1);
+    window.addEventListener(PLANS_CHANGED_EVENT, reload);
+    return () => window.removeEventListener(PLANS_CHANGED_EVENT, reload);
+  }, []);
 
   // 月历数据（快速切换月份时只采用最后一次请求的结果）
   useEffect(() => {
@@ -142,7 +148,7 @@ export const CalendarPage: React.FC<CalendarPageProps> = ({ onNavigate }) => {
       <PageHeader
         title="学习日历"
         actions={
-          <Button onClick={() => onNavigate?.('create-plan')}>
+          <Button onClick={openCreatePlan}>
             <Plus />
             新建计划
           </Button>

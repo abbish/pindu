@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { FolderOpen, ListChecks, Plus, Search } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -19,7 +19,7 @@ import { useAsyncData } from '@/hooks/useAsyncData';
 import { useJobs, useOnJobFinished } from '@/hooks/useJobs';
 import { isJobActive } from '@/types/job';
 import { isReceiveDone } from '@/types/lan';
-import type { NavigateFn } from '@/navigation';
+import { openCreatePlan, PLANS_CHANGED_EVENT, type NavigateFn } from '@/navigation';
 import type { PracticeMode, StudyPlanWithProgress } from '@/types';
 import { PRACTICE_MODE_LABEL } from '@/types/study';
 import { PageError } from '@/components/PageError';
@@ -73,6 +73,15 @@ export const StudyPlansPage: React.FC<StudyPlansPageProps> = ({ onNavigate }) =>
     void refresh();
     void refreshToday();
   });
+  // 新建了计划（弹窗里建好留在这里）：重新读
+  useEffect(() => {
+    const reload = () => {
+      void refresh();
+      void refreshToday();
+    };
+    window.addEventListener(PLANS_CHANGED_EVENT, reload);
+    return () => window.removeEventListener(PLANS_CHANGED_EVENT, reload);
+  }, [refresh, refreshToday]);
   const [tab, setTab] = useState<Tab>('learning');
   const [query, setQuery] = useState('');
   const [method, setMethod] = useState<MethodFilter>('all');
@@ -164,7 +173,7 @@ export const StudyPlansPage: React.FC<StudyPlansPageProps> = ({ onNavigate }) =>
           title="还没有学习计划"
           action="创建计划"
           actionIcon={<Plus />}
-          onAction={() => onNavigate?.('create-plan')}
+          onAction={openCreatePlan}
         />
       );
     }
@@ -188,7 +197,7 @@ export const StudyPlansPage: React.FC<StudyPlansPageProps> = ({ onNavigate }) =>
       <PageHeader
         title="计划"
         actions={
-          <Button onClick={() => onNavigate?.('create-plan')}>
+          <Button onClick={openCreatePlan}>
             <Plus />
             创建计划
           </Button>

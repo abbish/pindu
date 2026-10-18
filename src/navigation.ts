@@ -10,7 +10,6 @@ import type { PassageMode } from './types/passage';
 export interface RouteParams {
   home: undefined;
   plans: undefined;
-  'create-plan': undefined;
   /** tab：打开时选中的页签（从短文练习回来时为 passages） */
   'plan-detail': { planId: number; tab?: 'passages' };
   wordbooks: undefined;
@@ -92,7 +91,6 @@ export const FOCUS_PAGES: ReadonlySet<PageKey> = new Set<PageKey>(['word-practic
 export const TOP_LEVEL_OF: Record<PageKey, TopLevelPage> = {
   home: 'home',
   plans: 'plans',
-  'create-plan': 'plans',
   'plan-detail': 'plans',
   wordbooks: 'wordbooks',
   'wordbook-detail': 'wordbooks',
@@ -118,7 +116,6 @@ export const TOP_LEVEL_OF: Record<PageKey, TopLevelPage> = {
 export const PAGE_TITLE: Record<PageKey, string> = {
   home: '首页',
   plans: '计划',
-  'create-plan': '创建计划',
   'plan-detail': '计划详情',
   wordbooks: '词汇本',
   'wordbook-detail': '词汇本详情',
@@ -139,3 +136,9 @@ export const PAGE_TITLE: Record<PageKey, string> = {
   jobs: '后台任务',
   settings: '设置',
 };
+
+/** 计划新建、删除等改动后发出：计划列表、首页、日历收到后重新读取 */
+export const PLANS_CHANGED_EVENT = 'pindu:plans-changed';
+/** 打开「新建学习计划」弹窗（D83：全局弹窗，不是页面；App 里的 CreatePlanHost 接收） */
+export const CREATE_PLAN_EVENT = 'pindu:create-plan';
+export const openCreatePlan = () => window.dispatchEvent(new Event(CREATE_PLAN_EVENT));
