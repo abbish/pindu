@@ -18,7 +18,7 @@ The home page brings together daily tasks, study plans and learning progress, wi
 
 ### Vocabulary and phonics
 
-Manage words and phrases, extract vocabulary from text, documents and images, or generate it for your learning needs. Word cards provide IPA, syllables, phonics, meanings and graded example sentences.
+Manage words and phrases, extract vocabulary from text, documents and images, or generate it for your learning needs. Word cards provide IPA, syllables, phonics, meanings and graded example sentences. You can also take word-by-word dictation and check your answers.
 
 ![Vocabulary book and word card](docs/screenshots/wordbook.png)
 
@@ -36,11 +36,15 @@ Sentence analysis explains sentence patterns, constituents, grammar, phrases and
 
 ![Sentence analysis](docs/screenshots/sentence.png)
 
-### Reading and listening exercises
+### Reading, listening and vocabulary comprehension
 
-Create separate reading and listening question sets for each passage, with cloze, multiple-choice, true/false and open questions, scores and feedback. Listening practice supports sentence replay and slower playback.
+Create separate reading and listening question sets for each passage, with cloze, multiple-choice, true/false and open questions. Listening practice supports sentence replay and slower playback. An answer card shows your progress and lets you jump to any question. Unsubmitted answers are saved automatically so you can leave and continue later.
 
 ![Listening practice](docs/screenshots/listening.png)
+
+Vocabulary comprehension uses English definitions, matching, meaning in context, synonym substitution and sentence completion. It works with vocabulary books, passages and scene clips. After submitting, review your score and explanations or ask the AI tutor for feedback.
+
+![Vocabulary comprehension and answer card](docs/screenshots/vocabulary-practice.png)
 
 ### Video learning
 
@@ -54,15 +58,23 @@ Scene clips offer four practice modes: understand (an AI teacher walks through t
 
 ### Study plans and review
 
-Add vocabulary books, passages and scene clips to study plans. Set your daily workload and learning order, with daily tasks and spaced vocabulary review scheduled automatically.
+Add vocabulary books, passages and scene clips to study plans by choosing practice types, materials and dates. Create a plan without leaving the current page. Materials without question sets can be included; their questions are generated after creation.
+
+![Create a study plan](docs/screenshots/create-plan.png)
+
+Choose standard practice, a one-day sprint or long-term memorization. Daily tasks and vocabulary review are scheduled automatically, with learning content and completion progress shown by day.
 
 ![Study plan](docs/screenshots/plan.png)
 
-Phonics word practice combines reading by phonics, speaking, spelling and recall, followed by a short quiz. Pronunciation feedback highlights sounds to improve, and progress is saved so you can resume unfinished practice.
+Phonics word practice combines reading by phonics, speaking, spelling and recall. In standard practice, an easy word passes after one correct spelling attempt. Pronunciation feedback highlights sounds to improve, and progress is saved so you can resume unfinished practice.
 
 ![Phonics word practice](docs/screenshots/practice.png)
 
-Learning statistics show words studied and mastered, first-attempt accuracy, study time and your learning streak. Each plan has separate results for spelling, pronunciation, reading and listening.
+Complete the day's activities in sequence, then review a daily summary of words studied and question sets answered, including mistakes, explanations and tutor feedback.
+
+![Daily learning summary](docs/screenshots/daily-summary.png)
+
+Learning statistics show words studied and mastered, first-attempt accuracy, study time and your learning streak. Each plan has separate results for spelling, pronunciation, reading, listening and vocabulary comprehension.
 
 ![Learning statistics](docs/screenshots/statistics.png)
 
