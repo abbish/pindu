@@ -151,7 +151,7 @@ export const TodaySummaryPage: React.FC<TodaySummaryPageProps> = ({ planId, date
         ]}
         footer={
           <div className="flex items-center gap-4">
-            <p className="min-w-0 flex-1 text-sm text-muted-foreground">{data.next.step ? '' : data.nextDate ? `下次学习：${formatDate(data.nextDate)}` : '计划里的内容都学完了'}</p>
+            <p className="min-w-0 flex-1 text-right text-sm text-muted-foreground">{data.next.step ? '' : data.nextDate ? `下次学习：${formatDate(data.nextDate)}` : '计划里的内容都学完了'}</p>
             {/* AI 老师点评今天的全部练习：单词逐个的情况、每套题的逐题作答都在它的上下文里 */}
             <Button size="lg" variant="outline" onClick={() => setTeacherOpen(true)}>
               <GraduationCap />

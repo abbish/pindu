@@ -73,7 +73,9 @@ export const WordBookVocabPanel: React.FC<WordBookVocabPanelProps> = ({ bookId, 
   return (
     <div className="flex flex-col gap-3">
       {(sets.length > 0 || pending.length > 0) && (
-        <div className="flex justify-end">
+        // 列表头：左边是有几套，右边是生成（不让按钮单独占一行）
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-sm text-muted-foreground tabular-nums">{sets.length} 套题组{pending.length > 0 ? ` · ${pending.length} 套正在生成` : ''}</span>
           <Button variant="outline" onClick={() => void openGenerate()} disabled={preparing || wordCount === 0}>
             {preparing ? <Loader2 className="animate-spin" /> : <Sparkles />}
             生成题组

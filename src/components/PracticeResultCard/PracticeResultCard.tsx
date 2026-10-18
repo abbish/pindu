@@ -21,7 +21,7 @@ export interface PracticeResultCardProps {
   metrics: PracticeMetric[];
   /** 这种练习自己的工具（只看错题、AI 老师点评、再做一次），一排小按钮 */
   tools?: React.ReactNode;
-  /** 底部一条：计划里是「下一项」，自由练习是完成 */
+  /** 接下来做什么（计划里是「下一项」，自由练习是完成）：和工具在同一行，放在右边 */
   footer?: React.ReactNode;
 }
 
@@ -32,7 +32,7 @@ export function resultTitle(kind: string, next: TodayNextStep | null | undefined
 
 /**
  * 各种练习做完后的结果卡片（D80，单词拼读与阅读 / 听力 / 词汇理解共用）：
- * 上层等级、标题、说明、成绩；中间是这种练习的工具；底部是接下来做什么。
+ * 上层等级、标题、说明、成绩；底部一行：左边是这种练习的工具，右边是接下来做什么。
  */
 export const PracticeResultCard: React.FC<PracticeResultCardProps> = ({ grade, title, notes = [], metrics, tools, footer }) => (
   <Card className="gap-0 p-0">
@@ -60,7 +60,12 @@ export const PracticeResultCard: React.FC<PracticeResultCardProps> = ({ grade, t
         ))}
       </div>
     </div>
-    {tools && <div className="flex flex-wrap items-center gap-2 border-t px-6 py-3">{tools}</div>}
-    {footer && <div className="border-t bg-muted/30 px-6 py-4">{footer}</div>}
+    {(tools || footer) && (
+      <div className="flex items-center gap-4 border-t px-6 py-4">
+        {tools && <div className="flex shrink-0 flex-wrap items-center gap-2">{tools}</div>}
+        {/* 接下来做什么占满剩下的宽度（「今天还有 N 项 · 下一项：…」靠右写，按钮在最右） */}
+        {footer && <div className="min-w-0 flex-1">{footer}</div>}
+      </div>
+    )}
   </Card>
 );

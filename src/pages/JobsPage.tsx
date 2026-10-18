@@ -34,7 +34,7 @@ export const JobsPage: React.FC<{ tab?: JobsTab; onNavigate: NavigateFn }> = ({ 
   };
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-8 py-7">
+    <div className="mx-auto flex w-full max-w-[1400px] flex-col gap-6 px-8 py-7">
       <PageHeader
         title="后台任务"
         actions={

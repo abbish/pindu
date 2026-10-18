@@ -806,7 +806,7 @@ export const PassagePracticePage: React.FC<PassagePracticePageProps> = ({ setId,
 
       {mode === 'vocab' ? (
         // 词汇理解：像答卷一样所有题一页，全英文，交卷后看对错与中文
-        <div className="mx-auto w-full max-w-3xl">
+        <div className="w-full">
           <VocabPractice
             questions={otherQuestions}
             forms={vocabForms}
@@ -821,7 +821,7 @@ export const PassagePracticePage: React.FC<PassagePracticePageProps> = ({ setId,
         </div>
       ) : listeningOnly ? (
         // 听力作答：题目一栏，播放条吸顶（随时能听）；题号在右侧答题卡
-        <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
+        <div className="flex w-full flex-col gap-4">
           <div className="sticky top-0 z-10 rounded-xl border bg-card/95 p-3 shadow-sm backdrop-blur">
             <ListeningPlayer player={listenPlayer} total={texts.length} slow={slow} onSlowChange={setSlow} voice={clip ? { value: voice, onChange: setVoice } : undefined} />
           </div>

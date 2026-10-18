@@ -53,7 +53,7 @@ export const TodayNext: React.FC<TodayNextProps> = ({ planId, next: given, foote
     const step = next.step;
     return (
       <div className="flex items-center gap-4">
-        <p className="min-w-0 flex-1 truncate text-sm">
+        <p className="min-w-0 flex-1 truncate text-right text-sm">
           {step ? (
             <>
               <span className="text-muted-foreground tabular-nums">今天还有 {next.remaining} 项 · 下一项：</span>
