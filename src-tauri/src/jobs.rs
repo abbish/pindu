@@ -737,8 +737,10 @@ mod tests {
             Ok(json!(null))
         });
         let group = jobs.join_group(&child, group_spec(), "planId", 7);
-        for _ in 0..200 {
-            if jobs.get(&child).unwrap().status == JobStatus::Running {
+        // 子任务和组都真的跑起来了再停（任务在另一个运行时里启动；慢的机器上组可能还在排队，排队中停下不会汇总各步）
+        for _ in 0..400 {
+            let running = |id: &str| jobs.get(id).unwrap().status == JobStatus::Running;
+            if running(&child) && running(&group) && jobs.get(&group).unwrap().detail.is_some() {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(5)).await;
