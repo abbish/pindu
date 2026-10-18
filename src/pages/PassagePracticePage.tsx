@@ -1,17 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { PracticeFrame } from '@/components/PracticeFrame';
 import { AlertTriangle, BookA, BookOpen, Check, ChevronLeft, ChevronRight, CircleAlert, Clock, GraduationCap, Headphones, Languages, Loader2, Pause, Play, RotateCcw, RotateCw, Snail, Sparkles, X } from 'lucide-react';
 import { SpeakButton } from '@/components/SpeakButton';
 import type { SpeakStatus } from '@/hooks/useAudioPlayer';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -290,6 +281,25 @@ const showSuggestion = (suggestion: string, score: number | null, reference?: st
   return a !== b && !a.includes(b) && !b.includes(a);
 };
 
+/** 读 / 写没交卷的答案（浏览器存储可能不可用：读不到当作没有，写不了就算了） */
+function readDraft(key: string): Record<string, unknown> {
+  try {
+    const raw = localStorage.getItem(key);
+    const value: unknown = raw ? JSON.parse(raw) : null;
+    return value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+function writeDraft(key: string, answers: Record<number, string>) {
+  try {
+    if (Object.values(answers).some((v) => v.trim())) localStorage.setItem(key, JSON.stringify(answers));
+    else localStorage.removeItem(key);
+  } catch {
+    // 存不了只是下次不能接着填
+  }
+}
+
 const QuestionItem: React.FC<{
   index: number;
   question: PassageQuestion;
@@ -434,7 +444,6 @@ export const PassagePracticePage: React.FC<PassagePracticePageProps> = ({ setId,
   const [showZh, setShowZh] = useState(false);
   /** 点过提交但还有题没作答：标出没作答的题 */
   const [showMissing, setShowMissing] = useState(false);
-  const [confirmExit, setConfirmExit] = useState(false);
   const startedAt = useRef(Date.now());
   const [now, setNow] = useState(Date.now());
 
@@ -447,6 +456,8 @@ export const PassagePracticePage: React.FC<PassagePracticePageProps> = ({ setId,
     if (finished) mainRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
   }, [finished]);
 
+  /** 没交卷的答案存在这台电脑上（退出不丢，下次打开接着做；交卷后清掉） */
+  const draftKey = `pindu:answers:${setId ?? 0}:${mode}:${planId ?? ''}`;
   const load = useCallback(async () => {
     if (!setId) return setLoadError('缺少题组');
     setLoadError(null);
@@ -471,15 +482,25 @@ export const PassagePracticePage: React.FC<PassagePracticePageProps> = ({ setId,
       setClip(v.success ? (v.data ?? null) : null);
     }
     setAttempt(a.data);
-    setAnswers({});
+    // 上次没交卷就退出了：接着填（只认这套题里的题）
+    const ids = new Set(s.data.questions.map((q) => q.id));
+    const saved: Record<number, string> = {};
+    for (const [id, v] of Object.entries(readDraft(draftKey))) if (ids.has(Number(id)) && typeof v === 'string') saved[Number(id)] = v;
+    setAnswers(saved);
     setSubmitError(null);
     setShowMissing(false);
     startedAt.current = Date.now();
-  }, [setId, mode, planId]);
+  }, [setId, mode, planId, draftKey]);
 
   useEffect(() => {
     load();
   }, [load]);
+
+  // 边填边存（交卷后不再存）
+  useEffect(() => {
+    if (!attempt || attempt.status === 'completed') return;
+    writeDraft(draftKey, answers);
+  }, [answers, attempt, draftKey]);
 
   useEffect(() => {
     if (finished) return;
@@ -514,8 +535,8 @@ export const PassagePracticePage: React.FC<PassagePracticePageProps> = ({ setId,
     : returnTo === 'calendar' ? '返回日历'
     : passage?.wordBookId ? '返回词汇本'
     : passage ? '返回短文' : '返回短文库';
-  const dirty = !finished && Object.values(answers).some((v) => v.trim());
-  const requestExit = () => (dirty ? setConfirmExit(true) : back());
+  // 没交卷的答案已经存好，退出不用确认（下次打开接着做）
+  const requestExit = back;
   const setAnswer = (id: number, value: string) => setAnswers((prev) => ({ ...prev, [id]: value }));
 
   const submit = async () => {
@@ -547,6 +568,7 @@ export const PassagePracticePage: React.FC<PassagePracticePageProps> = ({ setId,
       setSubmitError({ title: '无法提交答案', message: result.error });
       return;
     }
+    writeDraft(draftKey, {});
     // 今天计划里的一项（D80）：交卷后直接进入今天的下一项，最后一项做完看今天的学习总结（逐题对错在总结里看）；
     // 开放题没评上分时留在本页，可以「重新评分」
     if (planId && inTodayFlow && !result.data.gradingError) {
@@ -572,13 +594,12 @@ export const PassagePracticePage: React.FC<PassagePracticePageProps> = ({ setId,
   const answered = [...clozeQuestions, ...otherQuestions].filter((q) => (answers[q.id] ?? '').trim()).length;
 
   const frame = (content: React.ReactNode) => (
-    <div className="flex h-svh flex-col overflow-hidden bg-background">
-      <header className="flex h-14 shrink-0 items-center gap-4 border-b px-4 select-none">
-        <Button variant="ghost" size="icon" aria-label="退出练习" title="退出练习" onClick={requestExit}>
-          <X />
-        </Button>
-        {/* 今天的几项练习（D74）：计划里做的显示步骤条，这一项写已答几题；自由练习显示这篇的名字 */}
-        <div className="flex min-w-0 flex-1 justify-center">
+    <PracticeFrame
+      onExit={requestExit}
+      exitLabel="退出练习"
+      mainRef={mainRef}
+      // 今天的几项练习（D74）：计划里做的显示步骤条，这一项写已答几题；自由练习显示这篇的名字
+      center={
           <TodayStepper
             planId={planId}
             current={{ kind: 'passage', passageId: passage?.id ?? 0, setId: setId ?? null, mode }}
@@ -586,16 +607,18 @@ export const PassagePracticePage: React.FC<PassagePracticePageProps> = ({ setId,
             detail={set && !finished ? <span title="已作答 / 全部题目">{answered} / {total}</span> : undefined}
             fallback={passage ? `${MODE_TAB_TITLE[mode]} · ${passage.title}` : MODE_TAB_TITLE[mode]}
           />
-        </div>
-        {set && !finished && (
+      }
+      right={
+        set && !finished ? (
           <span className="inline-flex items-center gap-1.5 text-sm text-muted-foreground tabular-nums" title="用时">
             <Clock className="size-4" />
             {formatDuration(now - startedAt.current, 'clock')}
           </span>
-        )}
-      </header>
-      <main ref={mainRef} className="min-h-0 flex-1 overflow-y-auto">{content}</main>
-    </div>
+        ) : undefined
+      }
+    >
+      {content}
+    </PracticeFrame>
   );
 
   if (loadError) {
@@ -868,18 +891,6 @@ export const PassagePracticePage: React.FC<PassagePracticePageProps> = ({ setId,
 
       {finished && teacherOpen && <AiTeacherPanel word={`「${passage.title}」的${MODE_LABEL[mode]}`} wordId={attemptChatId(attempt.id)} review onClose={() => setTeacherOpen(false)} />}
 
-      <AlertDialog open={confirmExit} onOpenChange={setConfirmExit}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>退出这次练习？</AlertDialogTitle>
-            <AlertDialogDescription>已经填写的答案不会保存，下次打开会重新开始。</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>继续练习</AlertDialogCancel>
-            <AlertDialogAction onClick={back}>退出</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </div>,
   );
 };

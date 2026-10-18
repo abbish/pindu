@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, Loader2, TriangleAlert, Volume2, X } from 'lucide-react';
+import { PracticeFrame } from '@/components/PracticeFrame';
+import { PageError } from '@/components/PageError';
+import { ArrowLeft, ArrowRight, Loader2, Volume2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
@@ -166,38 +168,31 @@ export const WordDictationPage: React.FC<WordDictationPageProps> = ({ bookId, on
   });
 
   const total = queue?.length ?? 0;
+  // 整窗框架与其他练习一样（D83）：× 在听写中是结束、看答案，没开始时回到词汇本
   const frame = (content: React.ReactNode, wide = false) => (
-    <div className="flex h-svh flex-col overflow-hidden bg-background">
-      <header className="flex h-14 shrink-0 items-center gap-4 border-b px-4 select-none">
-        <Button variant="ghost" size="icon" aria-label="结束听写" title="结束听写" onClick={() => (word ? (stopReading(), setFinished(true)) : backToBook())}>
-          <X />
-        </Button>
-        <span className="truncate text-sm font-medium">听写{title ? ` · ${title}` : ''}</span>
-        {word && (
-          <div className="mx-auto flex max-w-lg flex-1 items-center gap-3">
-            <Progress value={(index / total) * 100} className="h-2 flex-1 [&>[data-slot=progress-indicator]]:bg-brand" />
-            <span className="text-sm tabular-nums">
-              {index + 1} / {total}
-            </span>
-          </div>
-        )}
-      </header>
-      <main className="min-h-0 flex-1 overflow-y-auto">
-        <div className={`mx-auto flex w-full flex-col gap-5 px-6 py-10 ${wide ? 'max-w-3xl' : 'max-w-xl'}`}>{content}</div>
-      </main>
-    </div>
+    <PracticeFrame
+      onExit={() => (word ? (stopReading(), setFinished(true)) : backToBook())}
+      exitLabel={word ? '结束听写' : '返回词汇本'}
+      center={
+        <span className="flex min-w-0 max-w-xl flex-1 items-center gap-3 text-sm">
+          <span className="shrink-0 truncate font-medium">听写{title ? ` · ${title}` : ''}</span>
+          {word && (
+            <>
+              <Progress value={(index / total) * 100} className="h-2 flex-1 [&>[data-slot=progress-indicator]]:bg-brand" />
+              <span className="shrink-0 tabular-nums">
+                {index + 1} / {total}
+              </span>
+            </>
+          )}
+        </span>
+      }
+    >
+      <div className={`mx-auto flex w-full flex-col gap-5 px-6 py-10 ${wide ? 'max-w-3xl' : 'max-w-xl'}`}>{content}</div>
+    </PracticeFrame>
   );
 
   if (error) {
-    return frame(
-      <div className="flex flex-col items-center gap-3 text-center">
-        <TriangleAlert className="size-8 text-muted-foreground" />
-        <p className="text-sm text-muted-foreground">{error}</p>
-        <Button variant="outline" onClick={backToBook}>
-          返回词汇本
-        </Button>
-      </div>
-    );
+    return frame(<PageError title="无法开始听写" message={error} back={{ label: '返回词汇本', onClick: backToBook }} />);
   }
   if (!words) {
     return frame(

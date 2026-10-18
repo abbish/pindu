@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { BookOpen, Check, Clock, Flag, Loader2, Pause, PauseCircle, Play, RotateCw, TriangleAlert, X } from 'lucide-react';
+import { PageError } from '@/components/PageError';
+import { PracticeFrame } from '@/components/PracticeFrame';
+import { BookOpen, Check, Clock, Flag, Loader2, Pause, PauseCircle, Play } from 'lucide-react';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -803,17 +805,14 @@ export const WordPracticePage: React.FC<WordPracticePageProps> = ({
 
   /** 专注模式的整窗框架：顶栏（退出 / 进度 / 计时 / 暂停）+ 内容区 */
   const frame = (content: React.ReactNode, withStatus = false) => (
-    <div className="flex h-svh flex-col overflow-hidden bg-background">
-      <header className="flex h-14 shrink-0 items-center gap-4 border-b px-4 select-none">
-        <Button variant="ghost" size="icon" aria-label="退出练习" title="退出练习" onClick={withStatus ? handleExit : leave}>
-          <X />
-        </Button>
-        {withStatus ? (
+    <PracticeFrame
+      onExit={withStatus ? handleExit : leave}
+      exitLabel="退出练习"
+      // 今天的几项练习（D74）：单词拼读之后接着做短文练习；这一项的进度写在名字后面
+      center={withStatus ? <TodayStepper planId={planId} current={{ kind: 'words' }} detail={<span title="已做的题 / 全部（答错重考会增加题数）">{doneCount} / {totalCount}</span>} fallback="单词拼读" /> : <span className="text-sm font-medium">单词拼读</span>}
+      right={
+        withStatus ? (
           <>
-            {/* 今天的几项练习（D74）：单词拼读之后接着做短文练习；这一项的进度写在名字后面 */}
-            <div className="flex min-w-0 flex-1 justify-center">
-              <TodayStepper planId={planId} current={{ kind: 'words' }} detail={<span title="已做的题 / 全部（答错重考会增加题数）">{doneCount} / {totalCount}</span>} fallback="单词拼读" />
-            </div>
             <span className="inline-flex items-center gap-1.5 text-sm text-muted-foreground tabular-nums" title="不含暂停">
               <Clock className="size-4" />
               {formatTime(nowActive())}
@@ -823,12 +822,11 @@ export const WordPracticePage: React.FC<WordPracticePageProps> = ({
               {isPaused ? '继续' : '暂停'}
             </Button>
           </>
-        ) : (
-          <span className="text-sm font-medium">单词拼读</span>
-        )}
-      </header>
-      <main className="min-h-0 flex-1 overflow-y-auto">{content}</main>
-    </div>
+        ) : undefined
+      }
+    >
+      {content}
+    </PracticeFrame>
   );
 
   const centered = (icon: React.ReactNode, title: string, text: React.ReactNode, action?: React.ReactNode) =>
@@ -868,20 +866,11 @@ export const WordPracticePage: React.FC<WordPracticePageProps> = ({
     return centered(<Loader2 className="animate-spin" />, '正在准备练习…', null);
   }
 
-  // 错误状态
+  // 错误状态：页面级错误（重试 / 返回），和其他页面同一个组件
   if (error) {
-    return centered(
-      <TriangleAlert />,
-      '无法开始练习',
-      error,
-      <div className="flex gap-2">
-        <Button variant="outline" onClick={leave}>
-          返回
-        </Button>
-        <Button onClick={() => initialize()}>
-          <RotateCw />
-          重试
-        </Button>
+    return frame(
+      <div className="mx-auto w-full max-w-2xl px-8 py-10">
+        <PageError title="无法开始练习" message={error} onRetry={() => void initialize()} back={{ label: '返回', onClick: leave }} />
       </div>
     );
   }
