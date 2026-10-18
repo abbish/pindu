@@ -939,6 +939,12 @@ async fn practice_some(src: &Source) {
 async fn plan_with_progress_is_restored_as_is() {
     let src = seed().await;
     practice_some(&src).await;
+    // 完成的任务记着朗读时长：要跟着进度过去（回归 BUG10）
+    sqlx::query("UPDATE study_plan_passages SET read_ms = 33865 WHERE plan_id = ? AND completed_at IS NOT NULL")
+        .bind(src.plan_id)
+        .execute(src.pool.as_ref())
+        .await
+        .unwrap();
     let options = ExportOptions {
         include_progress: true,
         ..Default::default()
@@ -954,6 +960,7 @@ async fn plan_with_progress_is_restored_as_is() {
     assert_eq!(progress.status, "Active");
     assert_eq!((progress.sessions.len(), progress.attempts.len()), (2, 1));
     assert_eq!(progress.passage_tasks[0].attempt, Some(0));
+    assert_eq!(progress.passage_tasks[0].read_ms, 33865);
     assert_eq!(progress.pronunciation.len(), 2);
     assert_eq!(progress.pronunciation[0].session, Some(0));
     assert!(

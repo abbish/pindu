@@ -509,6 +509,13 @@ pub struct PkgPassageTaskState {
     pub attempt: Option<usize>,
     #[serde(default)]
     pub created_at: String,
+    /// 只朗读的任务记下的朗读时长（毫秒，078）；旧包没有这个字段时为 0
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub read_ms: i64,
+}
+
+fn is_zero(n: &i64) -> bool {
+    *n == 0
 }
 
 /// 计划里的一次短文作答。answers 与作答记录的 JSON 相同，只是 clozeResults / questionResults 里的

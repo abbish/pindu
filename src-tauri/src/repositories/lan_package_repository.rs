@@ -514,6 +514,7 @@ pub struct PlanPassageStateRow {
     pub completed_at: Option<String>,
     pub attempt_id: Option<Id>,
     pub created_at: String,
+    pub read_ms: i64,
 }
 
 #[derive(sqlx::FromRow)]
@@ -659,7 +660,7 @@ impl LanPackageRepository {
         plan_id: Id,
     ) -> AppResult<Vec<PlanPassageStateRow>> {
         Ok(sqlx::query_as(
-            "SELECT scheduled_date, completed_at, attempt_id, created_at
+            "SELECT scheduled_date, completed_at, attempt_id, created_at, read_ms
              FROM study_plan_passages
              WHERE plan_id = ? AND awaiting_set = 0 AND passage_id NOT IN (SELECT id FROM passages WHERE word_book_id IS NOT NULL)
              ORDER BY sort_order, id",
@@ -962,8 +963,8 @@ impl LanPackageRepository {
     ) -> AppResult<()> {
         sqlx::query(
             "INSERT INTO study_plan_passages (plan_id, passage_id, set_id, mode, sort_order, scheduled_date,
-                 completed_at, attempt_id, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 completed_at, attempt_id, created_at, read_ms)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(plan_id)
         .bind(passage_id)
@@ -974,6 +975,8 @@ impl LanPackageRepository {
         .bind(&t.completed_at)
         .bind(attempt_id)
         .bind(&t.created_at)
+        // 完成状态带过来了，朗读时长也一起（回归 BUG10）
+        .bind(if t.completed_at.is_some() { t.read_ms.max(0) } else { 0 })
         .execute(&mut *conn)
         .await?;
         Ok(())

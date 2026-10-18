@@ -811,6 +811,7 @@ async fn progress_of(b: &mut Builder, pool: &Arc<SqlitePool>, id: Id) -> AppResu
             completed_at: t.completed_at,
             attempt: t.attempt_id.and_then(|a| attempt_index.get(&a).copied()),
             created_at: t.created_at,
+            read_ms: t.read_ms,
         })
         .collect();
     let history = Repo::history(pool, id)
