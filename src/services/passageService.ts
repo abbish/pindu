@@ -291,12 +291,13 @@ class PassageService extends BaseService {
     return this.executeWithLoading(() => this.client.invoke<number>('start_plan_question_sets', { planId }));
   }
 
-  /** 只朗读的短文任务：读完了 */
-  async completePlanPassageReading(planId: number, passageId: number): Promise<ApiResult<void>> {
+  /** 只朗读的短文任务：读完了；readMs 是这次朗读的有效时长（在计划列表里直接点的不传） */
+  async completePlanPassageReading(planId: number, passageId: number, readMs?: number): Promise<ApiResult<void>> {
     return this.executeWithLoading(() =>
       this.client.invoke<void>('complete_plan_passage_reading', {
         planId,
         passageId,
+        readMs: readMs ?? null,
       }),
     );
   }

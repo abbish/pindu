@@ -899,7 +899,7 @@ impl StudyPlanRepository {
              WHERE plan_id = ?",
             "UPDATE study_plan_schedules SET status = 'not-started', completed_words_count = 0, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE plan_id = ?",
             // 短文：任务回到未完成；作答记录保留为自由练习（短文统计不受影响）
-            "UPDATE study_plan_passages SET completed_at = NULL, attempt_id = NULL WHERE plan_id = ?",
+            "UPDATE study_plan_passages SET completed_at = NULL, attempt_id = NULL, read_ms = 0 WHERE plan_id = ?",
             "UPDATE passage_attempts SET plan_id = NULL WHERE plan_id = ?",
             // 发音统计跟着这一轮练习重新开始
             "DELETE FROM pronunciation_attempts WHERE plan_id = ?",

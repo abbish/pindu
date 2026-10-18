@@ -300,6 +300,7 @@ const VocabQuestionParams = Type.Object({
       sentence: Type.String({ description: "one natural English sentence that uses the word (an inflected form is fine); for word_context prefer a sentence copied exactly from the passage; for word_fill write ___ where the word goes and do not write the word itself" }),
       options: Type.Array(Type.String(), { description: "exactly 4 options in English: definitions (word_meaning / word_context), words / phrases that could replace it (word_synonym), or words that could fill the blank, the correct one being the word in the right form (word_fill)" }),
       answer: Type.Integer({ description: "index of the only correct option, starting at 0" }),
+      answer_text: Type.String({ description: "the correct option copied exactly (must be options[answer]); used to catch a wrong index" }),
       sentence_zh: Type.String({ description: "Chinese translation of the sentence" }),
       meaning_zh: Type.String({ description: "Chinese meaning of the word as used in this sentence" }),
       explanation: Type.String({ description: "1-2 short Chinese sentences: why the answer is right and why the tempting wrong options are wrong" }),
@@ -357,6 +358,9 @@ export function vocabQuestionProblems(q: VocabQuestionSubmission): string[] {
     if (options.some((o) => !o) || new Set(options).size !== options.length) problems.push(`${where} 选项不能为空或重复`);
     if (!(x.answer >= 0 && x.answer < x.options.length)) problems.push(`${where}.answer 应是正确选项的下标（从 0 开始）`);
     const correct = x.options[x.answer] ?? "";
+    // 下标标错（解析说对的是另一个选项）：答案原文对不上下标指的选项就退回
+    if (correct && x.answer_text.trim().toLowerCase() !== correct.trim().toLowerCase())
+      problems.push(`${where}.answer_text「${x.answer_text}」和 options[${x.answer}]「${correct}」不一样：先确认哪个选项是对的，再让 answer 指向它`);
     // 释义不能用这个词本身来解释；替换词不能就是它
     if (fill && !usesWord(wordsOf(correct), x.word.trim())) problems.push(`${where} 正确的选项应是「${x.word}」（可以是变形）`);
     if (!fill && x.kind !== "word_synonym" && usesWord(wordsOf(correct), x.word.trim())) problems.push(`${where} 正确的释义里不能出现「${x.word}」本身或它的变形`);

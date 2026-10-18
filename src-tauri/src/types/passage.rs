@@ -631,6 +631,9 @@ pub struct PlanPassage {
     /// 等待出题（D71）：题还在后台出，出好自动挂上；这时不能练
     #[serde(default)]
     pub awaiting_set: bool,
+    /// 只朗读的任务记下的朗读时长（毫秒）
+    #[serde(default)]
+    pub read_ms: i64,
     pub attempt: Option<PassageAttemptBrief>,
 }
 

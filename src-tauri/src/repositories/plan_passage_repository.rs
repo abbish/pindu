@@ -30,6 +30,8 @@ pub struct PlanPassageRow {
     pub completed_at: Option<String>,
     /// 等待出题（D71）
     pub awaiting_set: bool,
+    /// 只朗读的任务记下的朗读时长（毫秒，078）；没选这一列的查询为 0
+    pub read_ms: i64,
 }
 
 /// 计划详情里的一项短文任务（含短文、题组与完成作答）
@@ -89,6 +91,7 @@ fn item_from_row(r: &SqliteRow) -> PlanPassageRow {
         scheduled_date: r.get("scheduled_date"),
         completed_at: r.get("completed_at"),
         awaiting_set: r.get::<i64, _>("awaiting_set") != 0,
+        read_ms: r.try_get("read_ms").unwrap_or(0),
     }
 }
 
@@ -289,6 +292,16 @@ impl PlanPassageRepository {
         Ok(row.as_ref().map(item_from_row))
     }
 
+    /// 只朗读的任务记下朗读用了多久（毫秒）
+    pub async fn set_read_ms_conn(conn: &mut SqliteConnection, id: Id, ms: i64) -> AppResult<()> {
+        sqlx::query("UPDATE study_plan_passages SET read_ms = ? WHERE id = ?")
+            .bind(ms.max(0))
+            .bind(id)
+            .execute(&mut *conn)
+            .await?;
+        Ok(())
+    }
+
     /// 标记完成（只更新未完成的任务；返回是否更新）
     pub async fn mark_completed_conn(
         conn: &mut SqliteConnection,
@@ -349,7 +362,7 @@ impl PlanPassageRepository {
     /// 计划详情的短文任务（含短文标题、题组名、完成作答）
     pub async fn details(&self, plan_id: Id) -> AppResult<Vec<PlanPassageDetailRow>> {
         let rows = sqlx::query(
-            "SELECT pp.id, pp.plan_id, pp.passage_id, pp.set_id, pp.mode, pp.sort_order, pp.scheduled_date, pp.awaiting_set,
+            "SELECT pp.id, pp.plan_id, pp.passage_id, pp.set_id, pp.mode, pp.sort_order, pp.scheduled_date, pp.awaiting_set, pp.read_ms,
                     pp.completed_at, COALESCE(wb.title, p.title) AS title, p.word_count, p.level, p.word_book_id, qs.name AS set_name, EXISTS (SELECT 1 FROM video_clips vc WHERE vc.passage_id = pp.passage_id) AS is_video,
                     a.id AS la_id, a.mode AS la_mode, a.objective_correct AS la_correct,
                     a.objective_total AS la_total, a.open_score AS la_open, a.open_total AS la_open_total,

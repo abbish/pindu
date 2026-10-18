@@ -76,13 +76,19 @@ pub async fn complete_plan_passage_reading(
     app: AppHandle,
     plan_id: i64,
     passage_id: i64,
+    read_ms: Option<i64>,
 ) -> AppResult<()> {
     let logger = app.state::<Logger>();
     logger.api_request(
         "complete_plan_passage_reading",
-        Some(&format!("plan_id: {}, passage_id: {}", plan_id, passage_id)),
+        Some(&format!(
+            "plan_id: {}, passage_id: {}, read_ms: {:?}",
+            plan_id, passage_id, read_ms
+        )),
     );
-    let result = service(&app).complete_reading(plan_id, passage_id).await;
+    let result = service(&app)
+        .complete_reading(plan_id, passage_id, read_ms.unwrap_or(0))
+        .await;
     finish(&logger, "complete_plan_passage_reading", result)
 }
 

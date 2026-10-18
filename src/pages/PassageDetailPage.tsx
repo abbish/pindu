@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { useActiveTime } from '@/hooks/useActiveTime';
 import { BookOpen, BookOpenCheck, ListChecks, Loader2, MoreHorizontal, Pencil, Play, Sparkles, Trash2, WandSparkles, X } from 'lucide-react';
 import { goTodayStep, todayNextStep } from '@/hooks/usePlanPractice';
 import {
@@ -130,6 +131,8 @@ export const PassageDetailPage: React.FC<PassageDetailPageProps> = ({ passageId,
   const [planTaskOrder, setPlanTaskOrder] = useState<{ index: number; total: number } | null>(null);
   const [planActive, setPlanActive] = useState(false);
   const [markingRead, setMarkingRead] = useState(false);
+  /** 打开以来的有效时长：「读完了」时记下，算进练习时长 */
+  const activeTime = useActiveTime();
   const fromPlanId = fromPlan?.planId;
   useEffect(() => {
     if (!fromPlanId || !passageId) return;
@@ -159,7 +162,7 @@ export const PassageDetailPage: React.FC<PassageDetailPageProps> = ({ passageId,
   const markRead = async () => {
     if (!fromPlan || !passageId) return;
     setMarkingRead(true);
-    const result = await passageService.completePlanPassageReading(fromPlan.planId, passageId);
+    const result = await passageService.completePlanPassageReading(fromPlan.planId, passageId, activeTime());
     setMarkingRead(false);
     if (!result.success) {
       toast.showError('无法标记为已完成', result.error);

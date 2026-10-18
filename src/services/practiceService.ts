@@ -36,7 +36,11 @@ export class PracticeService extends BaseService {
   async submitStepResult(request: SubmitStepResultRequest): Promise<ApiResult<void>> {
     return this.executeWithLoading(async () => {
       // 验证必填字段
-      this.validateRequired(request, ['sessionId', 'wordId', 'planWordId', 'step', 'userInput', 'isCorrect', 'timeSpent', 'attempts']);
+      // 作答内容可以为空：免做的步骤（一次写对就过、点「我已掌握」）记空字符串（回归 BUG03）
+      this.validateRequired(request, ['sessionId', 'wordId', 'planWordId', 'step', 'isCorrect', 'timeSpent', 'attempts']);
+      if (typeof request.userInput !== 'string') {
+        throw new Error('作答内容格式不正确');
+      }
 
       if (request.step < 1 || request.step > 3) {
         throw new Error('步骤必须在1-3之间');

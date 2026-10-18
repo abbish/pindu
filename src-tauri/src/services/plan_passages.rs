@@ -467,6 +467,7 @@ impl PlanPassageService {
                 is_video: r.is_video,
                 word_book_id: r.word_book_id,
                 awaiting_set: r.item.awaiting_set,
+                read_ms: r.item.read_ms,
                 id: r.item.id,
                 plan_id: r.plan_id,
                 passage_id: r.item.passage_id,
@@ -643,7 +644,13 @@ impl PlanPassageService {
     }
 
     /// 只朗读的任务（没有题组）：读完了算完成
-    pub async fn complete_reading(&self, plan_id: Id, passage_id: Id) -> AppResult<()> {
+    /// `read_ms`：这次朗读的有效时长（毫秒，前端从打开到「读完了」、不含切走的时间），计入练习时长
+    pub async fn complete_reading(
+        &self,
+        plan_id: Id,
+        passage_id: Id,
+        read_ms: i64,
+    ) -> AppResult<()> {
         let today = crate::time::local_today();
         let mut tx = crate::services::srs::begin_write(&self.pool).await?;
         let status = self
@@ -665,7 +672,10 @@ impl PlanPassageService {
             return Ok(());
         }
         auto_start_conn(&self.plans, &mut tx, plan_id, today).await?;
-        Repo::mark_completed_conn(&mut tx, item.id, None).await?;
+        if Repo::mark_completed_conn(&mut tx, item.id, None).await? {
+            // 一次朗读最多算 3 小时（页面忘了关时不虚高）
+            Repo::set_read_ms_conn(&mut tx, item.id, read_ms.clamp(0, 3 * 3_600_000)).await?;
+        }
         try_auto_complete_conn(&self.plans, &mut tx, plan_id).await?;
         tx.commit().await?;
         Ok(())
@@ -918,11 +928,21 @@ mod tests {
         assert_eq!(items[0].attempt.as_ref().map(|a| a.id), Some(attempt.id));
         assert_eq!(plan_status(&pool, plan_id).await, "Active");
         // 有题组的任务不能直接“读完了”
-        assert!(service.complete_reading(plan_id, p1).await.is_err());
+        assert!(service.complete_reading(plan_id, p1, 0).await.is_err());
 
         // 读完只朗读的短文：全部完成，计划自动完成；之后可以删短文
-        service.complete_reading(plan_id, p2).await.unwrap();
+        service.complete_reading(plan_id, p2, 44_000).await.unwrap();
         assert_eq!(plan_status(&pool, plan_id).await, "Completed");
+        // 朗读的时长记下来、算进练习时长（回归 BUG08）
+        let read_ms: i64 = sqlx::query_scalar(
+            "SELECT read_ms FROM study_plan_passages WHERE plan_id = ? AND passage_id = ?",
+        )
+        .bind(plan_id)
+        .bind(p2)
+        .fetch_one(pool.as_ref())
+        .await
+        .unwrap();
+        assert_eq!(read_ms, 44_000);
         let plan = plans.get_study_plan(plan_id).await.unwrap();
         assert_eq!((plan.total_passages, plan.completed_passages), (2, 2));
         assert!((plan.progress_percentage - 100.0).abs() < 1e-9);
@@ -1005,7 +1025,7 @@ mod tests {
         assert_eq!(plan.end_date, Some(items[1].scheduled_date.clone()));
 
         // 读完第一篇：单词还没学，计划不会自动完成
-        service.complete_reading(plan_id, p2).await.unwrap();
+        service.complete_reading(plan_id, p2, 0).await.unwrap();
         assert_eq!(plan_status(&pool, plan_id).await, "Active");
         // 已完成的短文不能去掉；可以去掉没练的
         assert!(service
@@ -1222,7 +1242,7 @@ mod tests {
             .await
             .is_err());
         // 有题组的短文不能「读完了」
-        assert!(service.complete_reading(plan_id, p1).await.is_err());
+        assert!(service.complete_reading(plan_id, p1, 0).await.is_err());
 
         // 词汇理解做完：这篇完成
         finish_attempt(&pool, vocab, "vocab", plan_id).await;
@@ -1241,7 +1261,7 @@ mod tests {
         let items = service.get_plan_passages(plan_id).await.unwrap();
         assert_eq!(items.len(), 3);
         assert_eq!(items.iter().filter(|i| i.completed_at.is_some()).count(), 2);
-        service.complete_reading(plan_id, p2).await.unwrap();
+        service.complete_reading(plan_id, p2, 0).await.unwrap();
         assert_eq!(plan_status(&pool, plan_id).await, "Completed");
         assert_eq!(counts(&plans, plan_id).await, (2, 2));
         crate::time::assert_instants_canonical(&pool).await;
@@ -1282,7 +1302,7 @@ mod tests {
         assert_eq!(items.len(), 2);
         assert!(items.iter().all(|i| i.awaiting_set && i.set_id.is_none()));
         // 等题的任务不能当成只朗读去完成
-        assert!(service.complete_reading(plan_id, p2).await.is_err());
+        assert!(service.complete_reading(plan_id, p2, 0).await.is_err());
         assert_eq!(
             PlanPassageRepository::new(pool.clone())
                 .awaiting(plan_id)

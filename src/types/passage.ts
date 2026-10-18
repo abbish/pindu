@@ -471,6 +471,8 @@ export interface PlanPassage {
   wordBookId: number | null;
   /** 等待出题（D71）：题还在后台出，出好自动挂上；这时不能练 */
   awaitingSet: boolean;
+  /** 只朗读的任务记下的朗读时长（毫秒） */
+  readMs: number;
 }
 
 /** 今天的短文任务（到期没完成的 + 今天完成的） */

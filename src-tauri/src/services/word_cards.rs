@@ -345,7 +345,7 @@ impl WordCardService {
 
     /// 分批做拼读分析并存成单词卡（打开短文时补生成、视频切分时一并生成共用）。
     /// AI 没给出分析的词存一张只有释义的卡片（不然每次打开都会再提交一次）；取消时停在当前批之后。
-    /// 返回存下的张数；一张都没存成且没取消时返回最后一次的错误
+    /// 返回存下的张数；没取消而有批次没能分析时返回错误（存下的保留，重试只补缺的）
     pub async fn generate(
         &self,
         analyzer: &crate::services::phonics_analysis::PhonicsBatchAnalyzer,
@@ -360,6 +360,8 @@ impl WordCardService {
         let mut done = 0u64;
         let mut saved = 0usize;
         let mut last_error = None;
+        // 没能分析的批次里的词数：有就算失败（回归 BUG09：一批失败、别的批成功时曾报告完成）
+        let mut failed_words = 0usize;
         progress(0, total);
         for (i, batch) in batches.iter().enumerate() {
             if ctx.is_cancelled() {
@@ -370,15 +372,33 @@ impl WordCardService {
                     saved += self.save(&outcome.analyzed).await?;
                     saved += self.save_basic(&outcome.missing, meanings).await?;
                 }
-                Err(e) => last_error = Some(e),
+                Err(e) => {
+                    failed_words += batch.len();
+                    last_error = Some(e);
+                }
             }
             done += batch.len() as u64;
             progress(done, total);
         }
-        if saved == 0 && !words.is_empty() && !ctx.is_cancelled() {
+        if ctx.is_cancelled() {
+            return Ok(saved);
+        }
+        if saved == 0 && !words.is_empty() {
             return Err(last_error.unwrap_or_else(|| {
                 AppError::ExternalServiceError("没有生成单词卡，请再试一次".into())
             }));
+        }
+        // 部分批次失败：存下的保留，任务算失败、说清缺几个，重试只补缺的
+        if failed_words > 0 {
+            let reason = last_error.map(|e| e.to_string()).unwrap_or_default();
+            return Err(AppError::ExternalServiceError(format!(
+                "{failed_words} 个词没能生成单词卡（已存下 {saved} 张），可以再试一次{}",
+                if reason.is_empty() {
+                    String::new()
+                } else {
+                    format!("：{reason}")
+                }
+            )));
         }
         Ok(saved)
     }

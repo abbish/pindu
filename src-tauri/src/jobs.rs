@@ -355,25 +355,36 @@ impl Jobs {
                         .filter(|j| j.parent.as_deref() == Some(ctx.id.as_str()))
                         .collect()
                 };
+                // 停止后等子任务真的停下再收尾（回归 BUG06：先收尾时，运行中的那步一直显示「正在停止…」）；最多等 30 秒
+                let mut cancelled_at: Option<Instant> = None;
                 loop {
+                    if ctx.is_cancelled() && cancelled_at.is_none() {
+                        cancelled_at = Some(Instant::now());
+                    }
+                    let stop_waited_long =
+                        cancelled_at.is_some_and(|t| t.elapsed() > Duration::from_secs(30));
                     let children = children_of(&jobs);
                     let done = children.iter().filter(|j| !j.status.is_active()).count();
                     ctx.progress(done as u64, children.len() as u64);
-                    ctx.detail(serde_json::json!({
-                        "steps": children
-                            .iter()
-                            .map(|j| serde_json::json!({ "id": j.id, "kind": j.kind, "title": j.title, "status": j.status, "stage": j.stage }))
-                            .collect::<Vec<_>>()
-                    }));
-                    if ctx.is_cancelled() || done == children.len() {
+                    ctx.detail(steps_of(&children));
+                    if stop_waited_long || done == children.len() {
                         // 在挂子任务的那把锁里再看一次：没有新挂上的才收尾
                         let _guard = jobs.unique.lock().unwrap();
                         let children = children_of(&jobs);
-                        if ctx.is_cancelled() || children.iter().all(|j| !j.status.is_active()) {
+                        if stop_waited_long || children.iter().all(|j| !j.status.is_active()) {
                             jobs.closed_groups.lock().unwrap().insert(ctx.id.clone());
-                            let failed = children.iter().filter(|j| j.status == JobStatus::Failed).count();
+                            // 收尾时的各步状态（上面那次汇总之后可能刚有子任务结束）
+                            let done = children.iter().filter(|j| !j.status.is_active()).count();
+                            ctx.progress(done as u64, children.len() as u64);
+                            ctx.detail(steps_of(&children));
+                            let failed = children
+                                .iter()
+                                .filter(|j| j.status == JobStatus::Failed)
+                                .count();
                             if failed > 0 && !ctx.is_cancelled() {
-                                return Err(AppError::ValidationError(format!("有 {failed} 项没有完成")));
+                                return Err(AppError::ValidationError(format!(
+                                    "有 {failed} 项没有完成"
+                                )));
                             }
                             return Ok(Value::Null);
                         }
@@ -606,6 +617,16 @@ impl JobCtx {
     }
 }
 
+/// 任务组的 detail：各子任务的标题与状态
+fn steps_of(children: &[Job]) -> Value {
+    serde_json::json!({
+        "steps": children
+            .iter()
+            .map(|j| serde_json::json!({ "id": j.id, "kind": j.kind, "title": j.title, "status": j.status, "stage": j.stage }))
+            .collect::<Vec<_>>()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -701,6 +722,33 @@ mod tests {
         let _ = tx2.send(());
         wait_done(&jobs, &blocker).await;
         wait_done(&jobs, &blocker2).await;
+    }
+
+    /// 停止任务组：运行中的子任务过一会儿才停下，组等它停下再收尾，各步显示已停止（回归 BUG06）
+    #[tokio::test]
+    async fn stopped_group_waits_for_running_children() {
+        let (jobs, _) = collecting();
+        let child = jobs.spawn(spec(Lane::Agent), |ctx| async move {
+            while !ctx.is_cancelled() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            // 收到停止后还要一会儿才真的停下
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            Ok(json!(null))
+        });
+        let group = jobs.join_group(&child, group_spec(), "planId", 7);
+        for _ in 0..200 {
+            if jobs.get(&child).unwrap().status == JobStatus::Running {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(jobs.cancel(&group));
+        let done = wait_done(&jobs, &group).await;
+        assert_eq!(done.status, JobStatus::Cancelled);
+        let steps = done.detail.unwrap()["steps"].as_array().unwrap().clone();
+        assert_eq!(steps.len(), 1);
+        assert_eq!(steps[0]["status"], json!(JobStatus::Cancelled));
     }
 
     /// 组的子任务都结束、组已经收尾后再提交的子任务：另起一个组，不挂到结束的组上（回归）

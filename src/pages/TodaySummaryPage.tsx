@@ -75,6 +75,8 @@ export const TodaySummaryPage: React.FC<TodaySummaryPageProps> = ({ planId, date
     const doneTasks = (tasks.success ? tasks.data : []).filter((t) => t.completedAt && localDateOf(t.completedAt) === day);
     const sets: DoneSet[] = [];
     const reads: string[] = [];
+    // 只朗读的任务记下的朗读时长
+    const readsTime = doneTasks.filter((t) => !t.attempt || t.setId === null).reduce((ms, t) => ms + (t.readMs ?? 0), 0);
     for (const t of doneTasks) {
       if (!t.attempt || t.setId === null) {
         reads.push(`${practiceKindLabel(t.mode, t.setId)}《${t.title}》`);
@@ -91,7 +93,7 @@ export const TodaySummaryPage: React.FC<TodaySummaryPageProps> = ({ planId, date
     ].sort();
     // 今天还没做的（从计划卡或日程里提前打开总结时）：标题不说「都完成了」，给个接着做的入口
     const next = day === today ? await todayNextStep(planId, plan.data.practice_content) : { step: null, remaining: 0 };
-    return { plan: plan.data, words, wordsTime, sets, reads, nextDate: nextDates[0] ?? null, next };
+    return { plan: plan.data, words, wordsTime, readsTime, sets, reads, nextDate: nextDates[0] ?? null, next };
   });
 
   const back = () => {
@@ -145,11 +147,11 @@ export const TodaySummaryPage: React.FC<TodaySummaryPageProps> = ({ planId, date
         metrics={[
           ...(hasWords ? [{ label: '单词通过', value: `${words.passed} / ${words.total}`, title: '每一步第一次就写对，小测也没写错' }] : []),
           ...(objectiveTotal > 0 ? [{ label: '做题答对', value: `${objectiveCorrect} / ${objectiveTotal}` }] : []),
-          { label: '练习时间', value: formatDuration(data.wordsTime + setsTime) },
+          { label: '练习时间', value: formatDuration(data.wordsTime + setsTime + data.readsTime) },
         ]}
         footer={
           <div className="flex items-center gap-4">
-            <p className="min-w-0 flex-1 text-sm text-muted-foreground">{data.nextDate ? `下次学习：${formatDate(data.nextDate)}` : '计划里的内容都学完了'}</p>
+            <p className="min-w-0 flex-1 text-sm text-muted-foreground">{data.next.step ? '' : data.nextDate ? `下次学习：${formatDate(data.nextDate)}` : '计划里的内容都学完了'}</p>
             {/* AI 老师点评今天的全部练习：单词逐个的情况、每套题的逐题作答都在它的上下文里 */}
             <Button size="lg" variant="outline" onClick={() => setTeacherOpen(true)}>
               <GraduationCap />
@@ -174,7 +176,7 @@ export const TodaySummaryPage: React.FC<TodaySummaryPageProps> = ({ planId, date
           {hasWords && <MetricCard label="一次答对率" value={words.stepAccuracy.toFixed(1)} unit="%" icon={Target} tip="单词拼读每一步第一次作答就写对的比例" />}
           {hasWords && <MetricCard label="需要复习" value={words.difficultList.length} unit="个词" icon={TriangleAlert} />}
           {objectiveTotal > 0 && <MetricCard label="做错" value={wrongQuestions} unit="题" icon={CircleX} />}
-          <MetricCard label="练习时间" value={formatDuration(data.wordsTime + setsTime)} icon={Clock} />
+          <MetricCard label="练习时间" value={formatDuration(data.wordsTime + setsTime + data.readsTime)} icon={Clock} />
         </div>
       </section>
 

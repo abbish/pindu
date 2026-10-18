@@ -30,6 +30,8 @@ pub const CANCELLED: &str = "已取消";
 
 /// 等待事件时检查取消的间隔
 const CANCEL_POLL: Duration = Duration::from_millis(300);
+/// 结构化提交连续被退回这么多次就停下（正常是一两次就改对）
+const MAX_REJECTED_SUBMITS: usize = 12;
 
 /// 命令响应的默认等待时间（不含模型生成；prompt 只等“已接受”）
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -145,6 +147,13 @@ impl AgentConnection {
                     on_event(&event);
                     if outcome.absorb(&event) {
                         return Ok(outcome);
+                    }
+                    // 模型反复交不出合格结果：停下，不再耗时间与额度（回归 BUG09：曾连续退回 68 次直到超时）
+                    if outcome.consecutive_rejected_submits() >= MAX_REJECTED_SUBMITS {
+                        self.notify("abort").await;
+                        return Err(agent_error(format!(
+                            "AI 连续 {MAX_REJECTED_SUBMITS} 次交上来的结果都没通过检查，已停止，可以再试一次"
+                        )));
                     }
                 }
                 Ok(None) => return Err(agent_error("agent 进程在本轮结束前退出")),

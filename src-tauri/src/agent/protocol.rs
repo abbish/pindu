@@ -210,6 +210,16 @@ impl RunOutcome {
         false
     }
 
+    /// 结构化提交（`submit_*`）连续被校验退回了几次（最后一次成功的提交之后）
+    pub fn consecutive_rejected_submits(&self) -> usize {
+        self.tool_calls
+            .iter()
+            .rev()
+            .filter(|c| c.tool_name.starts_with("submit_"))
+            .take_while(|c| c.is_error)
+            .count()
+    }
+
     /// 最后一次成功的指定工具调用结果（如 `submit_words`）
     pub fn last_successful_call(&self, tool_name: &str) -> Option<&ToolCallResult> {
         self.tool_calls
@@ -225,6 +235,29 @@ mod tests {
 
     /// 真实录制：K3（low）先 tokenize_text 再 submit_words（2026-10-06，不含密钥）
     const EXTRACT_RUN: &str = include_str!("fixtures/extract_words_run.jsonl");
+
+    #[test]
+    fn counts_consecutive_rejected_submits() {
+        let call = |name: &str, is_error: bool| ToolCallResult {
+            tool_name: name.into(),
+            details: Value::Null,
+            is_error,
+            content_text: String::new(),
+        };
+        let mut outcome = RunOutcome {
+            tool_calls: vec![
+                call("submit_phonics", true),
+                call("submit_phonics", false),
+                call("submit_phonics", true),
+                call("tokenize_text", false),
+                call("submit_phonics", true),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(outcome.consecutive_rejected_submits(), 2);
+        outcome.tool_calls.push(call("submit_phonics", false));
+        assert_eq!(outcome.consecutive_rejected_submits(), 0);
+    }
 
     #[test]
     fn command_line_carries_id_and_type() {

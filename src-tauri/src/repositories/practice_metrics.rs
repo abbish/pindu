@@ -10,7 +10,7 @@
 //! - 已学：`srs_box >= SRS_LEARNED_BOX`（完成过一次含该词的练习），用于学习单词数、首页计划卡进度。
 //! - 日期：练习时间以 UTC 的 RFC3339 存储，统计按**本地日期**（`DATE(x, 'localtime')`）分组。
 //! - 学习活动（`ACTIVITY_CTE`）：单词拼读 + 计划里的短文（作答 / 只朗读）；学习日、连续学习、时长、热力图都按它。
-//! - 时长：有效时长（毫秒，不含暂停）：单词拼读会话 + 短文作答。
+//! - 时长：有效时长（毫秒，不含暂停）：单词拼读会话 + 短文作答 + 只朗读任务记下的朗读时长。
 
 /// 已完成会话中的首答记录：列 session_id, word_id, step, is_correct, is_review, plan_id, schedule_id, end_time
 pub const FIRST_LEARN_CTE: &str = r#"
@@ -49,7 +49,7 @@ pub const SRS_MASTERED_BOX: i64 = 4;
 pub const SRS_LEARNED_BOX: i64 = 1;
 
 /// 学习活动：单词拼读完成、计划里的短文作答完成、只朗读的短文任务读完（不含素材上的自由练习）。
-/// 列 plan_id, at（完成时刻，UTC）, active_ms（有效时长，只朗读的没有）, kind（words / passage）。
+/// 列 plan_id, at（完成时刻，UTC）, active_ms（有效时长；只朗读的是记下的朗读时长）, kind（words / passage）。
 /// 学习日、连续学习、练习时长、热力图都按它算
 pub const ACTIVITY_CTE: &str = r#"
     activity AS (
@@ -61,7 +61,7 @@ pub const ACTIVITY_CTE: &str = r#"
         FROM passage_attempts pa
         WHERE pa.status = 'completed' AND pa.plan_id IS NOT NULL AND pa.completed_at IS NOT NULL
         UNION ALL
-        SELECT spp.plan_id, spp.completed_at, 0, 'passage'
+        SELECT spp.plan_id, spp.completed_at, spp.read_ms, 'passage'
         FROM study_plan_passages spp
         WHERE spp.completed_at IS NOT NULL AND spp.attempt_id IS NULL
     )"#;

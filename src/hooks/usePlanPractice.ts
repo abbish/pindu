@@ -39,11 +39,13 @@ export async function startPlanPractice(
     calendarService.getTodayStudySchedules(),
     passageService.getTodayPassageTasks(),
   ]);
-  const step = nextStepOf(
-    plan.practice_content,
-    schedules.success ? schedules.data.find((t) => t.plan_id === planId) : undefined,
-    passages.success ? passages.data.filter((t) => t.planId === planId) : []
-  );
+  const todaySchedule = schedules.success ? schedules.data.find((t) => t.plan_id === planId) : undefined;
+  const step = nextStepOf(plan.practice_content, todaySchedule, passages.success ? passages.data.filter((t) => t.planId === planId) : []);
+  // 今天（或落下的那天）的单词还没练完：进单词拼读（回归 BUG02：漏了这一支，落到「今天都做完了」）
+  if (step.kind === 'words' && todaySchedule) {
+    onNavigate?.('word-practice', { planId, scheduleId: todaySchedule.schedule_id, returnTo });
+    return;
+  }
   if (step.kind === 'passage') {
     goTodayStep(step, planId, onNavigate, returnTo);
     return;

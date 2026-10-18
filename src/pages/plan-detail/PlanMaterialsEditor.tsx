@@ -212,7 +212,8 @@ export const PlanMaterialsEditor: React.FC<PlanMaterialsEditorProps> = ({ plan, 
       return;
     }
     toast.showSuccess('已更新练习内容', [summary, pending > 0 ? `${pending} 项练习在后台出题` : null].filter(Boolean).join('；') || '没完成的练习按剩下的天数重新排');
-    await onChanged();
+    // 保存后重新读一遍（回归 BUG05：基线没更新时一直算「有改动」，出好题后也不刷新）
+    await Promise.all([onChanged(), load()]);
   };
 
   if (!candidates || !items) {

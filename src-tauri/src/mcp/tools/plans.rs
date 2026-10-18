@@ -820,6 +820,8 @@ impl PinduTools {
             self.app.clone(),
             args.plan_id,
             args.passage_id,
+            // AI 老师代为标记：不知道读了多久，不记时长
+            None,
         )
         .await
         {

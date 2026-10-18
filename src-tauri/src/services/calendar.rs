@@ -304,8 +304,11 @@ fn build_month_with_passages(
                 && (r.completed
                     || matches!(r.unified_status.as_str(), "Pending" | "Active" | "Paused"))
         }) {
-            passage_tasks += 1;
-            passage_completed += row.completed as i32;
+            // 等待出题的还不能练：列出来，但不算进当天的练习数（与首页、计划卡同一口径，回归 BUG07）
+            if !row.awaiting_set || row.completed {
+                passage_tasks += 1;
+                passage_completed += row.completed as i32;
+            }
             passage_items.push(CalendarPassageTask {
                 plan_id: row.plan_id,
                 plan_name: row.plan_name.clone(),

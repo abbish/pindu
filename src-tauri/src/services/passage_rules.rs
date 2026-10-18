@@ -797,6 +797,11 @@ pub fn vocab_questions_from_submission(
             continue;
         };
         let correct = &options[answer as usize];
+        // 交了答案原文时要和下标指的选项一致（下标标错的题丢弃，回归 BUG01）
+        let answer_text = normalize(&text(&q, "answer_text"));
+        if !answer_text.is_empty() && !answer_text.eq_ignore_ascii_case(correct) {
+            continue;
+        }
         if kind == "word_synonym" {
             if options.iter().any(|o| o.eq_ignore_ascii_case(&target.word)) {
                 continue;
@@ -1426,6 +1431,9 @@ mod tests {
             // 只有 3 个选项：丢掉（用数组补一个空串会被当成空选项）
             json!({ "kind": "word_meaning", "word": "give", "sentence": "Give me the cup.", "options": ["a", "b", "c"], "answer": 0,
                     "sentence_zh": "中", "meaning_zh": "意", "explanation": "解" }),
+            // 答案原文对不上下标指的选项（下标标错）：丢掉（回归 BUG01）
+            json!({ "kind": "word_synonym", "word": "ticket", "sentence": "I lost my ticket.", "options": ["pass", "ticket stub book", "coin", "letter"],
+                    "answer": 0, "answer_text": "coin", "sentence_zh": "中", "meaning_zh": "意", "explanation": "解" }),
             // 近义替换：合格
             q("word_synonym", "ticket", "I lost my ticket.", ["pass", "ticket stub book", "coin", "letter"], 0),
             // 超过请求数量的同题型：不要

@@ -183,6 +183,7 @@ test('词汇理解题：题量、句子要用到这个词、四个选项、释�
     sentence: 'Your father gave this to me.',
     options: ['to hand something to someone', 'to stop trying', 'to make a sound', 'to break apart'],
     answer: 0,
+    answer_text: 'to hand something to someone',
     sentence_zh: '你父亲把这个给了我。',
     meaning_zh: '给',
     explanation: '这里是把东西交给别人。',
@@ -200,17 +201,19 @@ test('词汇理解题：题量、句子要用到这个词、四个选项、释�
   // 三个选项
   assert.ok(vocabQuestionProblems(q([{ ...ok, options: ok.options.slice(0, 3) }])).some((p) => p.includes('4 个选项')));
   // 正确释义用了这个词本身
-  assert.ok(vocabQuestionProblems(q([{ ...ok, options: ['to give something', ...ok.options.slice(1)] }])).some((p) => p.includes('不能出现')));
+  assert.ok(vocabQuestionProblems(q([{ ...ok, options: ['to give something', ...ok.options.slice(1)], answer_text: 'to give something' }])).some((p) => p.includes('不能出现')));
+  // 下标标错：答案原文对不上下标指的选项（回归 BUG01）
+  assert.ok(vocabQuestionProblems(q([{ ...ok, answer: 1 }])).some((p) => p.includes('answer_text')));
 });
 
 test('词汇理解：选词完成句子要留空、正确的是这个词；配对组 4–8 个词、定义不重复不含这个词', () => {
   const base = { expected: { word_meaning: 0, word_context: 0, word_synonym: 0, word_fill: 1, word_match: 1 } };
-  const fill = { kind: 'word_fill' as const, word: 'coefficient', sentence: 'In the term 7y, 7 is the ___.', options: ['constant', 'coefficient', 'term', 'variable'], answer: 1, sentence_zh: '中', meaning_zh: '系数', explanation: '解' };
+  const fill = { kind: 'word_fill' as const, word: 'coefficient', sentence: 'In the term 7y, 7 is the ___.', options: ['constant', 'coefficient', 'term', 'variable'], answer: 1, answer_text: 'coefficient', sentence_zh: '中', meaning_zh: '系数', explanation: '解' };
   const item = (word: string, definition: string) => ({ word, definition, meaning_zh: '意思' });
   const group = { items: [item('variable', 'A letter for an unknown number.'), item('coefficient', 'The number in front of a letter.'), item('constant', 'A number that does not change.'), item('term', 'One part of an expression.')], extra_definitions: ['A small raised number.'] };
   assert.deepEqual(vocabQuestionProblems({ ...base, questions: [fill], match_groups: [group] }), []);
   assert.ok(vocabQuestionProblems({ ...base, questions: [{ ...fill, sentence: 'In 7y, 7 is the coefficient.' }], match_groups: [group] }).some((p) => p.includes('___')));
-  assert.ok(vocabQuestionProblems({ ...base, questions: [{ ...fill, answer: 0 }], match_groups: [group] }).some((p) => p.includes('正确的选项')));
+  assert.ok(vocabQuestionProblems({ ...base, questions: [{ ...fill, answer: 0, answer_text: 'constant' }], match_groups: [group] }).some((p) => p.includes('正确的选项')));
   assert.ok(vocabQuestionProblems({ ...base, questions: [fill], match_groups: [{ ...group, items: group.items.slice(0, 3) }] }).some((p) => p.includes('4–8')));
   assert.ok(vocabQuestionProblems({ ...base, questions: [fill], match_groups: [{ ...group, items: [...group.items.slice(0, 3), item('term', 'A term of the expression.')] }] }).some((p) => p.includes('不能出现')));
 });
