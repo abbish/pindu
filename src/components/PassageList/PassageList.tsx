@@ -225,7 +225,7 @@ export const PassageList: React.FC<PassageListProps> = ({ bookId, query = '', or
     return (
       <>
         {toolbar}
-        <div className="grid grid-cols-2 gap-3 xl:grid-cols-3">
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(340px,1fr))] gap-3">
           {[0, 1, 2].map((i) => (
             <Skeleton key={i} className="h-40 rounded-xl" />
           ))}
@@ -280,7 +280,7 @@ export const PassageList: React.FC<PassageListProps> = ({ bookId, query = '', or
   return (
     <>
       {bar}
-      <div ref={pager.anchorRef} className="grid scroll-mt-20 grid-cols-2 gap-3 xl:grid-cols-3">
+      <div ref={pager.anchorRef} className="grid scroll-mt-20 grid-cols-[repeat(auto-fill,minmax(340px,1fr))] gap-3">
         {pager.page === 1 && creating.map((job) => <PendingPassageCard key={job.id} job={job} />)}
         {(pager.pageItems ?? []).map((p) => (
           <PassageCard key={p.id} passage={p} selection={selection} onOpen={() => onOpen(p.id)} onEdit={() => setEditing({ kind: 'passage', id: p.id, title: p.title, level: p.level, tags: p.tags })} onDelete={() => setToDelete([p])} job={activeJobFor(jobs, ['question_set'], 'passageId', p.id)} />

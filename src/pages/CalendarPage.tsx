@@ -150,7 +150,7 @@ export const CalendarPage: React.FC<CalendarPageProps> = ({ onNavigate }) => {
         actions={
           <Button onClick={openCreatePlan}>
             <Plus />
-            新建计划
+            新建学习计划
           </Button>
         }
       />

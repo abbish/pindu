@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { FolderOpen, ListChecks, Plus, Search } from 'lucide-react';
-import { Input } from '@/components/ui/input';
+import { MaterialToolbar } from '@/components/MaterialToolbar/MaterialToolbar';
+import { FolderOpen, ListChecks, Plus } from 'lucide-react';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToday } from '@/hooks/useToday';
 import { PLAN_SECTIONS, sectionOf, type PlanSection } from '@/utils/planGroups';
@@ -171,7 +171,7 @@ export const StudyPlansPage: React.FC<StudyPlansPageProps> = ({ onNavigate }) =>
         <EmptyState
           icon={<ListChecks />}
           title="还没有学习计划"
-          action="创建计划"
+          action="新建学习计划"
           actionIcon={<Plus />}
           onAction={openCreatePlan}
         />
@@ -199,7 +199,7 @@ export const StudyPlansPage: React.FC<StudyPlansPageProps> = ({ onNavigate }) =>
         actions={
           <Button onClick={openCreatePlan}>
             <Plus />
-            创建计划
+            新建学习计划
           </Button>
         }
       />
@@ -213,7 +213,7 @@ export const StudyPlansPage: React.FC<StudyPlansPageProps> = ({ onNavigate }) =>
           <BatchSendButton items={selection.ids.map((id) => ({ kind: 'plan', id }))} title={`${selection.selected.size} 个学习计划`} />
         </SelectionBar>
       ) : (
-      <div className="flex items-center gap-2">
+      <div className="flex flex-col gap-4">
         <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)}>
           <TabsList>
             {(['learning', 'ended'] as const).map((t) => (
@@ -224,25 +224,33 @@ export const StudyPlansPage: React.FC<StudyPlansPageProps> = ({ onNavigate }) =>
             ))}
           </TabsList>
         </Tabs>
-        <div className="flex-1" />
-        <div className="relative w-56">
-          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索计划" aria-label="搜索计划" className="pl-8" />
-        </div>
-        <Select value={method} onValueChange={(v) => setMethod(v as MethodFilter)}>
-          <SelectTrigger className="w-32" aria-label="练习方法">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">全部方法</SelectItem>
-            {(['standard', 'sprint', 'thorough'] as const).map((m) => (
-              <SelectItem key={m} value={m}>
-                {PRACTICE_MODE_LABEL[m]}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <SortSelect value={sortBy} options={PLAN_SORTS} onChange={setSortBy} />
+        {/* 与素材库同一个工具栏（D83）：搜索 → 筛选与排序 → 重置 → 数量 */}
+        <MaterialToolbar
+          search={query}
+          onSearch={setQuery}
+          searchPlaceholder="搜索计划"
+          activeCount={(query.trim() ? 1 : 0) + (method !== 'all' ? 1 : 0)}
+          onReset={() => {
+            setQuery('');
+            setMethod('all');
+          }}
+          countText={loading ? undefined : `共 ${countOf(tab)} 个`}
+        >
+          <Select value={method} onValueChange={(v) => setMethod(v as MethodFilter)}>
+            <SelectTrigger className="w-32" aria-label="练习方法">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">全部方法</SelectItem>
+              {(['standard', 'sprint', 'thorough'] as const).map((m) => (
+                <SelectItem key={m} value={m}>
+                  {PRACTICE_MODE_LABEL[m]}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <SortSelect value={sortBy} options={PLAN_SORTS} onChange={setSortBy} />
+        </MaterialToolbar>
       </div>
       )}
 

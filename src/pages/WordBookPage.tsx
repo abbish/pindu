@@ -186,7 +186,7 @@ export const WordBookPage: React.FC<WordBookPageProps> = ({ onNavigate, tagId })
   if (error && !data) {
     return (
       <div className={embedded ? 'flex flex-col gap-6' : 'mx-auto flex w-full max-w-[1400px] flex-col gap-6 px-8 py-7'}>
-        {!embedded && <PageHeader title="我的词汇本" actions={createAction} />}
+        {!embedded && <PageHeader title="词汇本" actions={createAction} />}
         <PageError title="无法加载词汇本" message={error} onRetry={() => loadWordBookData(filters.status)} />
       </div>
     );
@@ -194,7 +194,7 @@ export const WordBookPage: React.FC<WordBookPageProps> = ({ onNavigate, tagId })
 
   return (
     <div className={embedded ? 'flex flex-col gap-6' : 'mx-auto flex w-full max-w-[1400px] flex-col gap-6 px-8 py-7'}>
-      {!embedded && <PageHeader title="我的词汇本" actions={createAction} />}
+      {!embedded && <PageHeader title="词汇本" actions={createAction} />}
 
       <section aria-label="词汇本统计" className={cn('grid grid-cols-5 gap-3', embedded && 'hidden')}>
         {metrics.map((m) => (
@@ -233,7 +233,7 @@ export const WordBookPage: React.FC<WordBookPageProps> = ({ onNavigate, tagId })
       )}
 
       {loading ? (
-        <div className="grid grid-cols-3 gap-3">
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(340px,1fr))] gap-3">
           {[0, 1, 2, 3, 4, 5].map((i) => <Skeleton key={i} className="h-48 rounded-xl" />)}
         </div>
       ) : filteredBooks.length === 0 ? (
@@ -250,7 +250,7 @@ export const WordBookPage: React.FC<WordBookPageProps> = ({ onNavigate, tagId })
         )
       ) : (
         <>
-        <div ref={pager.anchorRef} className="grid scroll-mt-20 grid-cols-3 gap-3">
+        <div ref={pager.anchorRef} className="grid scroll-mt-20 grid-cols-[repeat(auto-fill,minmax(340px,1fr))] gap-3">
           {(pager.pageItems ?? []).map((book) => (
             <WordBookSummaryCard
               key={book.id}

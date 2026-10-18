@@ -179,7 +179,7 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
         actions={
           <Button onClick={handleCreatePlan}>
             <CalendarPlus />
-            创建学习计划
+            新建学习计划
           </Button>
         }
       />
@@ -229,7 +229,7 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
               actionIcon={<Plus />}
               icon={<CalendarPlus />}
               title="还没有学习计划"
-              action="创建学习计划"
+              action="新建学习计划"
               onAction={openCreatePlan}
             />
           )}

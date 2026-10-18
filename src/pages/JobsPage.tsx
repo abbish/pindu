@@ -1,4 +1,6 @@
 import React, { useState } from 'react';
+import { ListTodo } from 'lucide-react';
+import { EmptyState } from '@/components/EmptyState/EmptyState';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { PageHeader } from '@/components/PageHeader/PageHeader';
@@ -53,13 +55,15 @@ export const JobsPage: React.FC<{ tab?: JobsTab; onNavigate: NavigateFn }> = ({ 
           ))}
         </TabsList>
       </Tabs>
-      <div className="rounded-xl border p-2">
-        {shown.length === 0 ? (
-          <p className="py-10 text-center text-sm text-muted-foreground">{current.empty}</p>
-        ) : (
-          shown.map((job) => <JobItem key={job.id} job={job} {...actionProps(actions)} />)
-        )}
-      </div>
+      {shown.length === 0 ? (
+        <EmptyState icon={<ListTodo />} title={current.empty} />
+      ) : (
+        <div className="rounded-xl border p-2">
+          {shown.map((job) => (
+            <JobItem key={job.id} job={job} {...actionProps(actions)} />
+          ))}
+        </div>
+      )}
     </div>
   );
 };

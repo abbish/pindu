@@ -1,4 +1,5 @@
 import React, { useRef, useCallback, useEffect, useState } from 'react';
+import { DetailHeader } from '@/components/DetailHeader';
 import { WordMaterialsSheet } from '@/components/WordMaterialsSheet/WordMaterialsSheet';
 import { tagService } from '@/services/tagService';
 import type { WordMaterialCount } from '@/types/material';
@@ -416,32 +417,21 @@ export const WordBookDetailPage: React.FC<WordBookDetailPageProps> = ({ id, tab:
   return (
     <div className={container}>
       {/* 头部：图标 + 名称 / 状态 / 标签 / 时间 + 操作 */}
-      <div className="flex items-start justify-between gap-4">
-        <div className="flex min-w-0 items-start gap-3">
-          <WordBookIcon icon={wordBook.icon} color={wordBook.icon_color} className="size-12 rounded-xl [&_svg]:size-6" />
-          <div className="min-w-0 space-y-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="truncate text-2xl font-semibold tracking-tight">{wordBook.title}</h1>
-              {wordBook.tags.map((tag) => (
-                <Badge key={tag.id} variant="secondary">
-                  {tag.name}
-                </Badge>
-              ))}
-            </div>
-            {wordBook.description && <p className="text-sm text-muted-foreground select-text">{wordBook.description}</p>}
-            <p className="text-xs text-muted-foreground">
-              创建于 {formatDate(wordBook.created_at) || '未知'} · 更新于 {formatDate(wordBook.updated_at) || '—'}
-            </p>
-          </div>
-        </div>
-        <div className="flex shrink-0 gap-2">
+      <DetailHeader
+        icon={<WordBookIcon icon={wordBook.icon} color={wordBook.icon_color} className="size-12 rounded-xl [&_svg]:size-6" />}
+        title={wordBook.title}
+        badges={wordBook.tags.map((tag) => (
+          <Badge key={tag.id} variant="secondary">
+            {tag.name}
+          </Badge>
+        ))}
+        description={wordBook.description}
+        meta={`创建于 ${formatDate(wordBook.created_at) || '未知'} · 更新于 ${formatDate(wordBook.updated_at) || '—'}`}
+        actions={
+        <>
           <Button variant="outline" onClick={() => onNavigate?.('word-dictation', { bookId: wordBook.id })} disabled={bookTotal === 0}>
             <Headphones />
             听写
-          </Button>
-          <Button variant="outline" onClick={() => setShowEditModal(true)}>
-            <Pencil />
-            编辑
           </Button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -450,6 +440,11 @@ export const WordBookDetailPage: React.FC<WordBookDetailPageProps> = ({ id, tab:
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
+              {/* 编辑和发送、删除一样在 ⋯ 里（三个详情页一致） */}
+              <DropdownMenuItem onSelect={() => setShowEditModal(true)}>
+                <Pencil />
+                编辑…
+              </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => sendToDevice({ items: [{ kind: 'word_book', id: wordBook.id }], title: wordBook.title })}>
                 <SendIcon />
                 {SEND_LABEL}
@@ -467,8 +462,9 @@ export const WordBookDetailPage: React.FC<WordBookDetailPageProps> = ({ id, tab:
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
-        </div>
-      </div>
+        </>
+        }
+      />
 
       <section aria-label="词性统计" className="grid grid-cols-5 gap-3">
         {metrics.map((m) => (

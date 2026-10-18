@@ -199,7 +199,7 @@ export const ClipGrid: React.FC<ClipGridProps> = ({ clips, videos, cutting, vide
       )}
 
       {visible === null ? (
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-4">
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-4">
           {[0, 1, 2, 3].map((i) => (
             <Skeleton key={i} className="aspect-video rounded-xl" />
           ))}
@@ -208,7 +208,7 @@ export const ClipGrid: React.FC<ClipGridProps> = ({ clips, videos, cutting, vide
         <EmptyState icon={<SearchX />} title="没有匹配的场景片段" />
       ) : (
         <>
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-4">
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-4">
           {(pager.pageItems ?? []).map((c) => (
             <ClipCard
               key={c.id}

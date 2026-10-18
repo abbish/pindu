@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { DetailHeader } from '@/components/DetailHeader';
 import { CalendarDays, CircleCheckBig, Flame, Info, List, Loader2, MoreHorizontal, Pause, Play, RotateCw, Trash2 } from 'lucide-react';
 import {
   AlertDialog,
@@ -454,16 +455,13 @@ export const PlanDetailPage: React.FC<PlanDetailPageProps> = ({ planId, initialT
   return (
     <div className={container}>
       {/* 页头：名称、状态与状态操作（练习入口在「今天」卡里） */}
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0 space-y-1">
-          <div className="flex items-center gap-2">
-            <h1 className="truncate text-2xl font-semibold tracking-tight">{plan.name}</h1>
-            <Badge variant="outline" className={cn('border-transparent', PLAN_STATUS[status].badgeClass)}>{PLAN_STATUS[status].label}</Badge>
-          </div>
-          {plan.description && <p className="text-sm text-muted-foreground select-text">{plan.description}</p>}
-          <p className="text-xs text-muted-foreground">{meta}</p>
-        </div>
-        <div className="flex shrink-0 gap-2">
+      <DetailHeader
+        title={plan.name}
+        badges={<Badge variant="outline" className={cn('border-transparent', PLAN_STATUS[status].badgeClass)}>{PLAN_STATUS[status].label}</Badge>}
+        description={plan.description}
+        meta={meta}
+        actions={
+        <>
           {primary.map((action) => (
             <Button key={action} onClick={() => handleAction(action)}>
               {getActionConfig(action, status).label}
@@ -498,8 +496,9 @@ export const PlanDetailPage: React.FC<PlanDetailPageProps> = ({ planId, initialT
               </DropdownMenuContent>
             </DropdownMenu>
           )}
-        </div>
-      </div>
+        </>
+        }
+      />
 
       {preparing ? (
         <JobPanel job={preparing} title={plan?.unified_status === 'Pending' ? '正在准备学习计划' : '正在更新练习内容'} actions={{ stop: true }}>

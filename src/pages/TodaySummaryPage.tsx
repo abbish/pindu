@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Brain, Check, CircleX, Clock, GraduationCap, Loader2, Mic, Target, TriangleAlert } from 'lucide-react';
+import { EmptyState } from '@/components/EmptyState/EmptyState';
+import { Brain, Check, CircleX, Clock, GraduationCap, ListTodo, Loader2, Mic, Target, TriangleAlert } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { MetricCard } from '@/components/MetricCard/MetricCard';
@@ -218,7 +219,7 @@ export const TodaySummaryPage: React.FC<TodaySummaryPageProps> = ({ planId, date
             ))}
           </Card>
         )}
-        {itemCount === 0 && <p className="text-sm text-muted-foreground">{isToday ? '今天还没有做完的练习' : '这一天没有做完的练习'}</p>}
+        {itemCount === 0 && <EmptyState icon={<ListTodo />} title={isToday ? '今天还没有做完的练习' : '这一天没有做完的练习'} />}
       </section>
 
       {teacherOpen && planId && <AiTeacherPanel word={isToday ? '今天的练习' : `${formatDate(day)}的练习`} wordId={planDayChatId(planId, day)} review onClose={() => setTeacherOpen(false)} />}

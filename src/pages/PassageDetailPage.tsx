@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
+import { DetailHeader } from '@/components/DetailHeader';
 import { useActiveTime } from '@/hooks/useActiveTime';
 import { BookOpen, BookOpenCheck, ListChecks, Loader2, MoreHorizontal, Pencil, Play, Sparkles, Trash2, WandSparkles, X } from 'lucide-react';
 import { goTodayStep, todayNextStep } from '@/hooks/usePlanPractice';
@@ -292,22 +294,21 @@ export const PassageDetailPage: React.FC<PassageDetailPageProps> = ({ passageId,
   return (
     <div className={container}>
       {/* 头部：标题 / 水平 / 词数 / 时间 + 主操作（生成题组）+ ⋯ */}
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0 space-y-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="truncate text-2xl font-semibold tracking-tight select-text">{passage.title}</h1>
-            <Badge variant="secondary">{LEVEL_LABEL[passage.level] ?? passage.level}</Badge>
-          </div>
-          <p className="text-xs text-muted-foreground">
+      <DetailHeader
+        title={passage.title}
+        badges={<Badge variant="secondary">{LEVEL_LABEL[passage.level] ?? passage.level}</Badge>}
+        description={passage.scene}
+        meta={
+          <>
             {passage.origin === 'imported' && `导入${passage.sourceLabel ? `（${passage.sourceLabel}）` : ''} · `}
             {passage.origin === 'video' && `视频${passage.sourceLabel ? `（${passage.sourceLabel}）` : ''} · `}
             {passage.wordCount} 词 · {passage.sentences.length} 句 · {passage.origin === 'generated' ? '创建于' : '导入于'} {formatDate(passage.createdAt)}
-          </p>
-          {passage.scene && <p className="text-sm text-muted-foreground select-text">{passage.scene}</p>}
-          {passage.tags.length > 0 && <TagChips tags={passage.tags} />}
-        </div>
-        {!studying && (
-        <div className="flex shrink-0 gap-2">
+          </>
+        }
+        extra={passage.tags.length > 0 ? <TagChips tags={passage.tags} /> : undefined}
+        actions={
+        !studying ? (
+        <>
           <Button onClick={() => openGenerate(modeOfTab(tab) ?? 'reading')}>
             <Sparkles />
             生成题组
@@ -338,9 +339,10 @@ export const PassageDetailPage: React.FC<PassageDetailPageProps> = ({ passageId,
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
-        </div>
-        )}
-      </div>
+        </>
+        ) : undefined
+        }
+      />
 
       {/* 从计划打开：这篇短文在计划里的任务 */}
       {fromPlan && planTask && (
@@ -395,14 +397,9 @@ export const PassageDetailPage: React.FC<PassageDetailPageProps> = ({ passageId,
           {/* 计划里练哪套题由任务定（任务卡上开始练习），不在这里挑题组 */}
           {!studying && (
             <>
-          <TabsTrigger value="sets" className="gap-1.5 px-3">
-            阅读理解<span className="text-xs text-muted-foreground tabular-nums">{setsOf('reading').length}</span>
-          </TabsTrigger>
-          <TabsTrigger value="listening" className="gap-1.5 px-3">
-            听力练习<span className="text-xs text-muted-foreground tabular-nums">{setsOf('listening').length}</span>
-          </TabsTrigger>
-          <TabsTrigger value="vocab" className="gap-1.5 px-3">
-            词汇理解<span className="text-xs text-muted-foreground tabular-nums">{setsOf('vocab').length}</span>
+          {/* 三种题组合成一个页签（D83：页签不超过 5 个），里面按阅读理解 / 听力练习 / 词汇理解切换 */}
+          <TabsTrigger value={modeOfTab(tab) ? tab : 'sets'} className="gap-1.5 px-3">
+            题组<span className="text-xs text-muted-foreground tabular-nums">{passage.questionSets.length}</span>
           </TabsTrigger>
           <TabsTrigger value="plans" className="gap-1.5 px-3">
             关联计划{linkedPlans && <span className="text-xs text-muted-foreground tabular-nums">{linkedPlans.length}</span>}
@@ -473,7 +470,15 @@ export const PassageDetailPage: React.FC<PassageDetailPageProps> = ({ passageId,
         </TabsContent>
 
         {!studying && (['reading', 'listening', 'vocab'] as const).map((mode) => (
-          <TabsContent key={mode} value={MODE_TAB[mode]}>
+          <TabsContent key={mode} value={MODE_TAB[mode]} className="space-y-4">
+            <ToggleGroup type="single" value={MODE_TAB[mode]} onValueChange={(v) => v && setTab(v)} className="w-fit rounded-lg bg-muted p-0.5" aria-label="题组类型">
+              {(['reading', 'listening', 'vocab'] as const).map((m) => (
+                <ToggleGroupItem key={m} value={MODE_TAB[m]} className="h-8 gap-1.5 rounded-md px-3 data-[state=on]:bg-background data-[state=on]:shadow-sm">
+                  {MODE_TAB_TITLE[m]}
+                  <span className="text-xs text-muted-foreground tabular-nums">{setsOf(m).length}</span>
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
             <QuestionSetList
               mode={mode}
               sets={setsOf(mode)}
