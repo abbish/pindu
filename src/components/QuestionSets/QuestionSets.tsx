@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { BookA, BookOpen, FileQuestion, Headphones, Loader2, MoreHorizontal, Pencil, Sparkles, Trash2 } from 'lucide-react';
 import {
   AlertDialog,
@@ -174,11 +175,12 @@ export const QuestionSetList: React.FC<QuestionSetListProps> = ({ mode, sets, pe
         </div>
       )}
 
-      <AlertDialog open={renamingSet !== null} onOpenChange={(o) => !o && setRenamingSet(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>改名</AlertDialogTitle>
-          </AlertDialogHeader>
+      {/* 改名是表单，用普通弹窗（确认弹窗只用于确认危险操作，D83） */}
+      <Dialog open={renamingSet !== null} onOpenChange={(o) => !o && setRenamingSet(null)}>
+        <DialogContent className="sm:max-w-md" aria-describedby={undefined}>
+          <DialogHeader>
+            <DialogTitle>题组改名</DialogTitle>
+          </DialogHeader>
           <Input
             value={renamingSet?.name ?? ''}
             maxLength={30}
@@ -191,14 +193,16 @@ export const QuestionSetList: React.FC<QuestionSetListProps> = ({ mode, sets, pe
             autoFocus
           />
           {renameError && <InlineError title="无法改名">{renameError}</InlineError>}
-          <AlertDialogFooter>
-            <AlertDialogCancel>取消</AlertDialogCancel>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setRenamingSet(null)}>
+              取消
+            </Button>
             <Button onClick={() => void renameSet()} disabled={!renamingSet?.name.trim()}>
               保存
             </Button>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <AlertDialog open={setToDelete !== null} onOpenChange={(open) => !open && setSetToDelete(null)}>
         <AlertDialogContent>

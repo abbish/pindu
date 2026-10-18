@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Check, ChevronDown, Clapperboard, Layers, Pencil, Plus, Trash2 } from 'lucide-react';
 import {
   AlertDialog,
@@ -116,11 +117,11 @@ export const PlanMenu: React.FC<PlanMenuProps> = ({
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <AlertDialog open={renaming} onOpenChange={setRenaming}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>规划改名</AlertDialogTitle>
-          </AlertDialogHeader>
+      <Dialog open={renaming} onOpenChange={setRenaming}>
+        <DialogContent className="sm:max-w-md" aria-describedby={undefined}>
+          <DialogHeader>
+            <DialogTitle>规划改名</DialogTitle>
+          </DialogHeader>
           <Input
             value={name}
             maxLength={30}
@@ -131,9 +132,11 @@ export const PlanMenu: React.FC<PlanMenuProps> = ({
               if (e.key === 'Enter' && name.trim() && (await onRename(name.trim()))) setRenaming(false);
             }}
           />
-          <AlertDialogFooter>
-            <AlertDialogCancel>取消</AlertDialogCancel>
-            <AlertDialogAction
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setRenaming(false)}>
+              取消
+            </Button>
+            <Button
               disabled={!name.trim()}
               onClick={async (e) => {
                 e.preventDefault();
@@ -141,10 +144,10 @@ export const PlanMenu: React.FC<PlanMenuProps> = ({
               }}
             >
               保存
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <AlertDialog open={deleting} onOpenChange={setDeleting}>
         <AlertDialogContent>

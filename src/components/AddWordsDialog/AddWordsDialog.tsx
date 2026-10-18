@@ -675,12 +675,13 @@ export const AddWordsDialog: React.FC<AddWordsDialogProps> = ({
       case 'select':
         return (
           <>
-            <Button variant="ghost" className="mr-auto" onClick={() => setPhase('source')}>
+            {/* 分步的底栏（与向导页一致，D83）：左边取消，右边上一步 / 主操作 */}
+            <Button variant="ghost" className="mr-auto" onClick={requestClose}>
+              取消
+            </Button>
+            <Button variant="outline" onClick={() => setPhase('source')}>
               <ArrowLeft />
               上一步
-            </Button>
-            <Button variant="outline" onClick={requestClose}>
-              取消
             </Button>
             <Button onClick={() => analyze(selected.map((c) => c.word))} disabled={selected.length === 0}>
               分析并保存 {selected.length} 个单词
@@ -717,7 +718,7 @@ export const AddWordsDialog: React.FC<AddWordsDialogProps> = ({
     <>
       <Dialog open={isOpen} onOpenChange={(open) => !open && requestClose()}>
         <DialogContent
-          className="flex h-[min(680px,88vh)] flex-col gap-0 p-0 sm:max-w-3xl"
+          className="flex h-[min(760px,88vh)] flex-col gap-0 p-0 sm:max-w-4xl"
           {...(bookTitle ? {} : { 'aria-describedby': undefined })}
           onInteractOutside={(e) => hasUnsavedWork && e.preventDefault()}
         >

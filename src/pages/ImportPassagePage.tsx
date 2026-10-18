@@ -1,18 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import {
-  BookOpen,
-  Check,
-  ChevronDown,
-  ChevronUp,
-  CircleAlert,
-  Loader2,
-  Merge,
-  Pencil,
-  RotateCw,
-  Scissors,
-  Sparkles,
-  X,
-} from 'lucide-react';
+import { ArrowLeft, BookOpen, Check, ChevronDown, ChevronUp, CircleAlert, Loader2, Merge, Pencil, RotateCw, Scissors, Sparkles, X } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -331,10 +318,12 @@ export const ImportPassagePage: React.FC<ImportPassagePageProps> = ({ onNavigate
 
           {prepareError && <InlineError title="无法整理这份材料">{prepareError}</InlineError>}
 
-          <div className="flex justify-end gap-2 border-t pt-4">
+          {/* 向导底栏（与 AI 写短文一致，D83）：左边取消，右边上一步 / 主操作 */}
+          <div className="flex items-center gap-2 border-t pt-4">
             <Button variant="ghost" onClick={() => onNavigate?.('passages')} disabled={preparing}>
               取消
             </Button>
+            <div className="flex-1" />
             <Button onClick={prepare} disabled={!hasMaterial || preparing || readingMaterial}>
               {preparing && <Loader2 className="animate-spin" />}
               {preparing ? '正在整理…' : '下一步'}
@@ -527,8 +516,13 @@ export const ImportPassagePage: React.FC<ImportPassagePageProps> = ({ onNavigate
             })}
           </ol>
 
-          <div className="flex justify-between gap-2">
+          <div className="flex items-center gap-2 border-t pt-4">
+            <Button variant="ghost" onClick={() => onNavigate?.('passages')}>
+              取消
+            </Button>
+            <div className="flex-1" />
             <Button variant="outline" onClick={() => setStep(0)}>
+              <ArrowLeft />
               上一步
             </Button>
             <Button onClick={startImport} disabled={items.length === 0}>
@@ -584,8 +578,12 @@ export const ImportPassagePage: React.FC<ImportPassagePageProps> = ({ onNavigate
             />
           )}
 
-          <div className="flex justify-end gap-2">
-            {!running && (
+          {!running && (
+          <div className="flex items-center gap-2 border-t pt-4">
+            <span className="min-w-0 flex-1 text-sm text-muted-foreground">
+              {doneItems.length > 0 ? `已导入 ${doneItems.length} 篇，放进了短文库` : '没有导入短文'}
+              {retryable.length > 0 ? `，${retryable.length} 篇没有完成` : ''}
+            </span>
               <>
                 {retryable.length > 0 && (
                   <Button variant="outline" onClick={() => runImport(retryable)}>
@@ -598,8 +596,8 @@ export const ImportPassagePage: React.FC<ImportPassagePageProps> = ({ onNavigate
                 </Button>
                 {doneItems.length === 1 && <Button onClick={() => onNavigate?.('passage-detail', { passageId: doneItems[0].passageId })}>打开短文</Button>}
               </>
-            )}
           </div>
+          )}
         </div>
       )}
     </div>

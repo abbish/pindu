@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { InlineError } from '@/components/InlineError';
 import { Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -69,6 +70,8 @@ export const PlanMaterialsEditor: React.FC<PlanMaterialsEditorProps> = ({ plan, 
   const [addedKeys, setAddedKeys] = useState<string[]>([]);
   const [drafts, setDrafts] = useState<PlanPassageDraft[]>([]);
   const [saving, setSaving] = useState(false);
+  /** 保存失败的原因：显示在保存条上面（表单内的失败不用轻提示，D83） */
+  const [saveError, setSaveError] = useState<{ title: string; message: string } | null>(null);
 
   const load = useCallback(async () => {
     const [cands, tasks, books] = await Promise.all([
@@ -174,13 +177,14 @@ export const PlanMaterialsEditor: React.FC<PlanMaterialsEditorProps> = ({ plan, 
 
   const save = async () => {
     if (empty) return;
+    setSaveError(null);
     setSaving(true);
     let summary: string | undefined;
     if (addsWords) {
       const added = await studyService.addPlanWordSources(plan.id, newSources);
       if (!added.success) {
         setSaving(false);
-        toast.showError('无法把素材里的词加进计划', added.error);
+        setSaveError({ title: '无法把素材里的词加进计划', message: added.error });
         return;
       }
       // 素材里的词都已在计划里时加了 0 个：不提，接着保存练习
@@ -193,7 +197,7 @@ export const PlanMaterialsEditor: React.FC<PlanMaterialsEditorProps> = ({ plan, 
         const prepared = await passageService.prepareWordBookPractice(d.wordBookId);
         if (!prepared.success) {
           setSaving(false);
-          toast.showError('无法保存练习内容', prepared.error);
+          setSaveError({ title: '无法保存练习内容', message: prepared.error });
           return;
         }
         ready.push({ ...d, passageId: prepared.data });
@@ -208,7 +212,7 @@ export const PlanMaterialsEditor: React.FC<PlanMaterialsEditorProps> = ({ plan, 
     });
     setSaving(false);
     if (!result.success) {
-      toast.showError('无法保存练习内容', result.error);
+      setSaveError({ title: '无法保存练习内容', message: result.error });
       return;
     }
     toast.showSuccess('已更新练习内容', [summary, pending > 0 ? `${pending} 项练习在后台出题` : null].filter(Boolean).join('；') || '没完成的练习按剩下的天数重新排');
@@ -244,6 +248,11 @@ export const PlanMaterialsEditor: React.FC<PlanMaterialsEditorProps> = ({ plan, 
           <PlanPassagePicker items={drafts} onChange={onArrangementChange} candidates={null} hideAdd alignEnd disabled={!editable || saving} />
           {pending > 0 && <p className="text-sm text-muted-foreground">{pending} 项练习还没有题，保存后自动出题，出好自动排上</p>}
         </SettingsRow>
+      )}
+      {dirty && saveError && (
+        <div className="px-4 pt-3">
+          <InlineError title={saveError.title}>{saveError.message}</InlineError>
+        </div>
       )}
       {dirty && (
         <div className="flex items-center gap-3 bg-accent/30 px-4 py-3">

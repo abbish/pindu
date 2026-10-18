@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { InlineError } from '@/components/InlineError';
 import { Info, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -52,13 +53,17 @@ export const PlanSettingsView: React.FC<PlanSettingsViewProps> = ({ plan, onChan
 
   const nameMissing = !name.trim();
 
+  /** 保存失败的原因：留在对应那一段里（表单内的失败不用轻提示，D83） */
+  const [infoError, setInfoError] = useState<string | null>(null);
+  const [periodError, setPeriodError] = useState<string | null>(null);
   const saveInfo = async () => {
     if (nameMissing) return;
+    setInfoError(null);
     setSavingInfo(true);
     const result = await studyService.updateStudyPlanBasicInfo(plan.id, { name: name.trim(), description: description.trim() });
     setSavingInfo(false);
     if (!result.success) {
-      toast.showError('无法保存计划信息', result.error);
+      setInfoError(result.error);
       return;
     }
     toast.showSuccess('已保存计划信息');
@@ -96,11 +101,12 @@ export const PlanSettingsView: React.FC<PlanSettingsViewProps> = ({ plan, onChan
   const tail = reviewTail(mode, days);
 
   const applyPeriod = async () => {
+    setPeriodError(null);
     setSavingPeriod(true);
     const result = await studyService.setPlanPeriod(plan.id, days, pendingMode ?? undefined);
     setSavingPeriod(false);
     if (!result.success) {
-      toast.showError('无法调整计划天数', result.error);
+      setPeriodError(result.error);
       return;
     }
     toast.showSuccess(pendingMode ? `已改为「${PRACTICE_MODE_LABEL[pendingMode]}」· ${daysText(pendingMode, days)}` : `已改为 ${daysText(mode, days)}`, paceSummary(result.data));
@@ -192,13 +198,18 @@ export const PlanSettingsView: React.FC<PlanSettingsViewProps> = ({ plan, onChan
             </ToggleGroup>
           ) : null}
         </SettingsRow>
+        {periodDirty && periodError && (
+          <div className="px-4 pt-3">
+            <InlineError title="无法调整计划天数">{periodError}</InlineError>
+          </div>
+        )}
         {periodDirty ? (
           <div className="flex items-center gap-3 bg-accent/30 px-4 py-3">
             <p className="flex-1 text-sm">
               {pendingMode ? `改为「${PRACTICE_MODE_LABEL[pendingMode]}」· ${daysText(pendingMode, days)}` : `${daysText(mode, currentDays)} → ${daysText(mode, days)}`}，还没学的词和没做的练习{started ? '从今天起' : ''}重新排
             </p>
-            <Button variant="ghost" size="sm" onClick={resetPeriod} disabled={savingPeriod}>
-              取消
+            <Button variant="ghost" size="sm" onClick={() => (resetPeriod(), setPeriodError(null))} disabled={savingPeriod}>
+              还原
             </Button>
             <Button size="sm" onClick={applyPeriod} disabled={savingPeriod}>
               {savingPeriod && <Loader2 className="animate-spin" />}
@@ -236,14 +247,22 @@ export const PlanSettingsView: React.FC<PlanSettingsViewProps> = ({ plan, onChan
         <SettingsRow label="描述" htmlFor="ps-desc" columns>
           <Textarea id="ps-desc" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="学习目标或备注" className="min-h-16 resize-none" />
         </SettingsRow>
+        {infoDirty && infoError && (
+          <div className="px-4 pt-3">
+            <InlineError title="无法保存计划信息">{infoError}</InlineError>
+          </div>
+        )}
         {infoDirty && (
-          <div className="flex justify-end gap-2 px-4 py-3">
+          // 与「练习内容」「学习节奏」同一个样式的保存条（D83）
+          <div className="flex items-center gap-3 bg-accent/30 px-4 py-3">
+            <p className="flex-1 text-sm">名称和描述改了还没保存</p>
             <Button
               variant="ghost"
               size="sm"
               onClick={() => {
                 setName(plan.name);
                 setDescription(plan.description ?? '');
+                setInfoError(null);
               }}
               disabled={savingInfo}
             >

@@ -51,7 +51,7 @@ export const LanPairRequest: React.FC = () => {
 
   return (
     <Dialog open={current !== undefined} onOpenChange={(open) => !open && void respond(false)}>
-      <DialogContent className="sm:max-w-sm">
+      <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>「{current?.alias}」想和这台电脑配对</DialogTitle>
           <DialogDescription>

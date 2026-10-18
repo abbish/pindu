@@ -133,7 +133,7 @@ export const UpdateBanner: React.FC = () => {
       )}
 
       <Dialog open={showNotes} onOpenChange={setShowNotes}>
-        <DialogContent className="max-w-lg">
+        <DialogContent className="sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>{info.version} 更新内容</DialogTitle>
             <DialogDescription>当前版本 {info.currentVersion}</DialogDescription>

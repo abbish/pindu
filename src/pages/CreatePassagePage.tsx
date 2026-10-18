@@ -1194,6 +1194,10 @@ export const CreatePassagePage: React.FC<CreatePassagePageProps> = ({ initial, o
                     {failedCount > 0 ? `${failedCount} 篇没有完成，可以重试` : skippedCount > 0 ? `规划里还有 ${skippedCount} 篇没生成` : '已经放进短文库，可以打开阅读、出题练习'}
                   </p>
                 </div>
+                {/* 结果卡片的去向放在标题行右边，不单独占一行（D83） */}
+                <Button className="shrink-0" onClick={() => leave(() => onNavigate?.('passages'))}>
+                  返回短文库
+                </Button>
               </div>
               <ul className="divide-y rounded-lg border">
                 {planItems.map((item, i) => {
@@ -1232,9 +1236,6 @@ export const CreatePassagePage: React.FC<CreatePassagePageProps> = ({ initial, o
                   );
                 })}
               </ul>
-              <div className="flex justify-end">
-                <Button onClick={() => leave(() => onNavigate?.('passages'))}>前往短文库</Button>
-              </div>
             </Card>
           )}
           {step === PLAN_STEP && !planning && planItems.length > 0 && !finished && (

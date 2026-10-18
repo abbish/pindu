@@ -59,14 +59,17 @@ export const TagManagerDialog: React.FC<TagManagerDialogProps> = ({ open, onOpen
     }
   }, [open]);
 
+  /** 改名 / 删除失败：留在弹窗里显示（弹窗内的失败不用轻提示，D83） */
+  const [actionError, setActionError] = useState<{ title: string; message: string } | null>(null);
   const rename = async () => {
     if (!editing) return;
+    setActionError(null);
     const before = tags?.find((t) => t.id === editing.id);
     setBusy(true);
     const r = await tagService.renameTag(editing.id, editing.name);
     setBusy(false);
     if (!r.success) {
-      toast.showError('无法改名', r.error);
+      setActionError({ title: '无法改名', message: r.error });
       return;
     }
     if (r.data.id !== editing.id) toast.showSuccess(`已合并到「${r.data.name}」`);
@@ -81,9 +84,10 @@ export const TagManagerDialog: React.FC<TagManagerDialogProps> = ({ open, onOpen
     const r = await tagService.deleteTag(deleting.id);
     setDeleting(null);
     if (!r.success) {
-      toast.showError('无法删除标签', r.error);
+      setActionError({ title: '无法删除标签', message: r.error });
       return;
     }
+    setActionError(null);
     await load();
     onChanged?.();
   };
@@ -149,6 +153,7 @@ export const TagManagerDialog: React.FC<TagManagerDialogProps> = ({ open, onOpen
               ))}
             </ul>
           )}
+          {actionError && <InlineError title={actionError.title}>{actionError.message}</InlineError>}
         </DialogContent>
       </Dialog>
       <AlertDialog open={deleting !== null} onOpenChange={(o) => !o && setDeleting(null)}>

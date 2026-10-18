@@ -111,7 +111,7 @@ export const SendToDeviceHost: React.FC<{ onNavigate: NavigateFn }> = ({ onNavig
   };
 
   return (
-    <Dialog open={request !== null} onOpenChange={(o) => !o && close()}>
+    <Dialog open={request !== null} onOpenChange={(o) => !o && !busy && close()}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>发送「{request?.title}」</DialogTitle>

@@ -203,7 +203,7 @@ export const ImportVideoDialog: React.FC<ImportVideoDialogProps> = ({ open, onOp
   }, [noSubtitle]);
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={(o) => (o || !submitting) && onOpenChange(o)}>
       <DialogContent className="min-w-0 sm:max-w-lg [&>*]:min-w-0">
         <DialogHeader>
           <DialogTitle>导入视频</DialogTitle>
@@ -312,7 +312,7 @@ export const ImportVideoDialog: React.FC<ImportVideoDialogProps> = ({ open, onOp
           </div>
         )}
 
-        {error && <InlineError>{error}</InlineError>}
+        {error && <InlineError title="无法导入视频">{error}</InlineError>}
 
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>

@@ -119,7 +119,7 @@ export const PromptCustomSection: React.FC = () => {
       </SettingsRow>
 
       <Dialog open={previews != null} onOpenChange={(open) => !open && setPreviews(null)}>
-        <DialogContent className="flex max-h-[85vh] flex-col gap-3 sm:max-w-3xl" aria-describedby={undefined}>
+        <DialogContent className="flex max-h-[85vh] flex-col gap-3 sm:max-w-4xl" aria-describedby={undefined}>
           <DialogHeader>
             <DialogTitle>系统提示词预览</DialogTitle>
           </DialogHeader>

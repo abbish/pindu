@@ -100,7 +100,7 @@ export const AiPlanDialog: React.FC<AiPlanDialogProps> = ({ open, onOpenChange, 
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={(o) => (o || !submitting) && onOpenChange(o)}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>AI 规划切分</DialogTitle>
@@ -150,7 +150,7 @@ export const AiPlanDialog: React.FC<AiPlanDialogProps> = ({ open, onOpenChange, 
             </div>
           </div>
         </div>
-        {error && <InlineError>{error}</InlineError>}
+        {error && <InlineError title="无法开始规划">{error}</InlineError>}
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             取消

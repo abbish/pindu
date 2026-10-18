@@ -231,31 +231,42 @@ export const RepickTargetWordsDialog: React.FC<RepickTargetWordsDialogProps> = (
           )}
         </div>
 
-        <DialogFooter className="border-t px-6 py-4 sm:justify-between">
-          {step === 'result' ? (
-            <Button variant="ghost" onClick={() => setStep('form')} disabled={saving}>
-              <SlidersHorizontal />
-              修改条件
+        {/* 底栏（D83）：等 AI 时只有「停止」；分步时左边取消，右边上一步（修改条件）/ 主操作 */}
+        <DialogFooter className="border-t px-6 py-4">
+          {step === 'picking' ? (
+            <Button
+              variant="outline"
+              onClick={() => {
+                request.current++;
+                setStep('form');
+              }}
+            >
+              停止
             </Button>
           ) : (
-            <span />
+            <>
+              <Button variant="ghost" className="sm:mr-auto" onClick={() => onOpenChange(false)} disabled={saving}>
+                取消
+              </Button>
+              {step === 'result' && (
+                <Button variant="outline" onClick={() => setStep('form')} disabled={saving}>
+                  <SlidersHorizontal />
+                  修改条件
+                </Button>
+              )}
+              {step === 'result' ? (
+                <Button onClick={save} disabled={saving || checked.size === 0}>
+                  {saving && <Loader2 className="animate-spin" />}
+                  换成选中的 {checked.size} 个
+                </Button>
+              ) : (
+                <Button onClick={() => void pick()}>
+                  <WandSparkles />
+                  开始挑选
+                </Button>
+              )}
+            </>
           )}
-          <div className="flex gap-2">
-            <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
-              取消
-            </Button>
-            {step === 'result' ? (
-              <Button onClick={save} disabled={saving || checked.size === 0}>
-                {saving && <Loader2 className="animate-spin" />}
-                换成选中的 {checked.size} 个
-              </Button>
-            ) : (
-              <Button onClick={() => void pick()} disabled={step === 'picking'}>
-                {step === 'picking' ? <Loader2 className="animate-spin" /> : <WandSparkles />}
-                开始挑选
-              </Button>
-            )}
-          </div>
         </DialogFooter>
       </DialogContent>
     </Dialog>

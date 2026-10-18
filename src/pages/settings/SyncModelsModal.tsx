@@ -33,6 +33,7 @@ export const SyncModelsModal: React.FC<SyncModelsModalProps> = ({ provider, onCl
   const [keyword, setKeyword] = useState('');
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [adding, setAdding] = useState(false);
+  const [addError, setAddError] = useState<{ title: string; message: string } | null>(null);
   const toast = useToast();
 
   useEffect(() => {
@@ -75,6 +76,7 @@ export const SyncModelsModal: React.FC<SyncModelsModalProps> = ({ provider, onCl
   const handleAdd = async () => {
     if (!provider || selected.size === 0) return;
     setAdding(true);
+    setAddError(null);
     const failures: string[] = [];
     let added = 0;
     for (const model of remoteModels.filter(m => selected.has(m.id))) {
@@ -101,8 +103,8 @@ export const SyncModelsModal: React.FC<SyncModelsModalProps> = ({ provider, onCl
       onAdded();
     }
     if (failures.length > 0) {
-      // 留在弹窗里，方便调整后重试
-      toast.showError(`有 ${failures.length} 个模型没能添加`, failures.length === 1 ? failures[0] : `${failures[0]} 等`);
+      // 留在弹窗里，方便调整后重试（弹窗内的失败显示在弹窗里，D83）
+      setAddError({ title: `有 ${failures.length} 个模型没能添加`, message: failures.length === 1 ? failures[0] : `${failures[0]} 等` });
       return;
     }
     onClose();
@@ -110,7 +112,7 @@ export const SyncModelsModal: React.FC<SyncModelsModalProps> = ({ provider, onCl
 
   return (
     <Dialog open={provider !== null} onOpenChange={(open) => !open && !adding && onClose()}>
-      <DialogContent className="flex max-h-[85vh] flex-col gap-0 p-0 sm:max-w-3xl" aria-describedby={undefined}>
+      <DialogContent className="flex max-h-[85vh] flex-col gap-0 p-0 sm:max-w-4xl" aria-describedby={undefined}>
         <DialogHeader className="border-b px-6 py-4">
           <DialogTitle>同步模型列表 · {provider?.displayName ?? ''}</DialogTitle>
         </DialogHeader>
@@ -123,6 +125,7 @@ export const SyncModelsModal: React.FC<SyncModelsModalProps> = ({ provider, onCl
           {error && (
             <InlineError title="无法读取模型列表">{error}</InlineError>
           )}
+          {addError && <InlineError title={addError.title}>{addError.message}</InlineError>}
           {!loading && !error && (
             <>
               <div className="relative">

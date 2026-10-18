@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { Laptop, Loader2, MoreHorizontal, Plus, RefreshCw } from 'lucide-react';
-import { Button, buttonVariants } from '@/components/ui/button';
+import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import {
@@ -256,7 +256,7 @@ export const LanSettings: React.FC = () => {
       )}
 
       <Dialog open={pairing !== null} onOpenChange={(open) => !open && cancelPairing()}>
-        <DialogContent className="sm:max-w-sm">
+        <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>与「{pairing?.alias}」配对</DialogTitle>
             <DialogDescription>两台电脑上显示的数字一致，才说明连上的是对方。</DialogDescription>
@@ -289,7 +289,7 @@ export const LanSettings: React.FC = () => {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>取消</AlertDialogCancel>
-            <AlertDialogAction className={buttonVariants({ variant: 'destructive' })} onClick={() => void unpair()}>
+            <AlertDialogAction variant="destructive" onClick={() => void unpair()}>
               取消配对
             </AlertDialogAction>
           </AlertDialogFooter>
@@ -325,7 +325,7 @@ const AddByAddressDialog: React.FC<{ open: boolean; onClose: () => void; onAdded
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="sm:max-w-sm">
+      <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>按地址添加</DialogTitle>
           <DialogDescription>在另一台电脑的这个设置里可以看到它的地址。</DialogDescription>
