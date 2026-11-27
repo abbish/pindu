@@ -59,6 +59,7 @@ const COUNT_OF: Record<MaterialListKind, (t: TagUsage) => number> = {
   passage: (t) => t.passages,
   clip: (t) => t.clips,
   video: (t) => t.videos,
+  exam: (t) => t.exams,
 };
 
 /** 标签筛选：只列这类素材用到的标签（带数量）；旁边是「管理标签」 */

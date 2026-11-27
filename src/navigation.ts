@@ -43,6 +43,17 @@ export interface RouteParams {
   /** 剪辑编辑器：预览、调整切分规划（整窗页面） */
   /** clipId：从某个场景片段打开（短文 id）：切到切出它的规划，选中那一段并定位到开头 */
   'video-editor': { videoId: number; clipId?: number };
+  /** 试卷库（模拟考试） */
+  exams: undefined;
+  /** 新建试卷：出卷方向 → AI 规划（或照已有试卷的结构） → 出题 */
+  'create-exam': { copyFromExamId?: number } | undefined;
+  /** 试卷详情：tab 打开时的页签 */
+  'exam-detail': { examId: number; tab?: ExamDetailTab };
+  /**
+   * 模拟考试（整窗）。examId：开始 / 接着考；attemptId：打开一次作答（交卷后是成绩报告）；
+   * planId：计划里的这场；returnTo：考完回到哪里（默认试卷详情）
+   */
+  'exam-practice': { examId?: number; attemptId?: number; planId?: number; returnTo?: PassagePracticeReturn };
   /** 标签：这个标签下的全部素材（侧边栏「标签」分组） */
   tag: { tagId: number };
   calendar: undefined;
@@ -63,11 +74,14 @@ export type PassagePracticeReturn = 'plan-detail' | 'home' | 'calendar';
 /** 短文详情的页签 */
 export type PassageDetailTab = 'video' | 'text' | 'words' | 'sets' | 'listening' | 'vocab';
 
+/** 试卷详情的页签 */
+export type ExamDetailTab = 'structure' | 'direction' | 'records';
+
 /** 后台任务页的页签 */
 export type JobsTab = 'active' | 'done' | 'failed';
 
 /** 顶部导航中的一级页面 */
-export type TopLevelPage = 'home' | 'plans' | 'wordbooks' | 'passages' | 'videos' | 'tag' | 'calendar' | 'tutor' | 'jobs' | 'settings';
+export type TopLevelPage = 'home' | 'plans' | 'wordbooks' | 'passages' | 'videos' | 'exams' | 'tag' | 'calendar' | 'tutor' | 'jobs' | 'settings';
 
 /** 从计划进入素材页面时带上的计划（面包屑显示「计划 › 计划名 › …」） */
 export interface PlanContext {
@@ -85,7 +99,7 @@ export type Route = { [K in PageKey]: { page: K; params?: RouteParams[K] } }[Pag
  * 专注模式页面：不进 AppShell（侧边栏 + 顶栏），页面自绘整窗框架（如单词拼读）。
  * 其余页面都由 AppShell 包裹，页面只渲染内容区。
  */
-export const FOCUS_PAGES: ReadonlySet<PageKey> = new Set<PageKey>(['word-practice', 'practice-result', 'today-summary', 'word-dictation', 'passage-practice', 'video-editor']);
+export const FOCUS_PAGES: ReadonlySet<PageKey> = new Set<PageKey>(['word-practice', 'practice-result', 'today-summary', 'word-dictation', 'passage-practice', 'video-editor', 'exam-practice']);
 
 /** 页面所属的一级导航（侧边栏高亮） */
 export const TOP_LEVEL_OF: Record<PageKey, TopLevelPage> = {
@@ -105,6 +119,10 @@ export const TOP_LEVEL_OF: Record<PageKey, TopLevelPage> = {
   'passage-practice': 'passages',
   videos: 'videos',
   'video-editor': 'videos',
+  exams: 'exams',
+  'create-exam': 'exams',
+  'exam-detail': 'exams',
+  'exam-practice': 'exams',
   tag: 'tag',
   calendar: 'calendar',
   tutor: 'tutor',
@@ -130,6 +148,10 @@ export const PAGE_TITLE: Record<PageKey, string> = {
   'passage-practice': '短文练习',
   videos: '视频库',
   'video-editor': '剪辑编辑器',
+  exams: '试卷库',
+  'create-exam': '新建试卷',
+  'exam-detail': '试卷详情',
+  'exam-practice': '模拟考试',
   tag: '标签',
   calendar: '学习日历',
   tutor: 'AI 老师',

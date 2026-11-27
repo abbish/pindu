@@ -24,7 +24,7 @@ export interface TagUsage extends Tag {
 export type MaterialKind = 'word_book' | 'passage' | 'video' | 'exam';
 
 /** 列表上的素材类别（标签筛选按它计数）：切片与短文分开 */
-export type MaterialListKind = 'word_book' | 'passage' | 'clip' | 'video';
+export type MaterialListKind = 'word_book' | 'passage' | 'clip' | 'video' | 'exam';
 
 /** 切片的播放信息 */
 export interface ClipBrief {

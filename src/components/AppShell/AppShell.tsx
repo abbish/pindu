@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { BookOpen, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Clapperboard, FileText, GraduationCap, Hash, Home, ListChecks, Moon, Settings, Sun } from 'lucide-react';
+import { BookOpen, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Clapperboard, ClipboardCheck, FileText, GraduationCap, Hash, Home, ListChecks, Moon, Settings, Sun } from 'lucide-react';
 import {
   Sidebar,
   SidebarContent,
@@ -76,6 +76,7 @@ const NAV_GROUPS: { label?: string; items: NavItem[] }[] = [
       { key: 'wordbooks', label: '词汇本', icon: BookOpen, jobs: 'wordbooks' },
       { key: 'passages', label: '短文库', icon: FileText, jobs: 'passages' },
       { key: 'videos', label: '视频库', icon: Clapperboard, jobs: 'videos' },
+      { key: 'exams', label: '试卷库', icon: ClipboardCheck, jobs: 'exams' },
     ],
   },
 ];

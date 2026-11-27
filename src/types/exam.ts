@@ -117,7 +117,7 @@ export interface ItemDraft {
 export type GroupMaterial =
   | { source: 'none' }
   | { source: 'passage'; passageId: Id }
-  | { source: 'new_passage'; brief: string }
+  | { source: 'new_passage'; brief: string; key?: string | null }
   | { source: 'word_book'; bookId: Id };
 
 /** 大纲里的一个题组 */
@@ -227,6 +227,14 @@ export interface ExamDirection {
   requirements: string | null;
   /** 样卷分析出的结构描述 */
   sample: string | null;
+  /** 学习者选的素材（规划时优先用来出对应的部分） */
+  materials: DirectionMaterial[];
+}
+
+/** 出卷方向里选的一份素材：passage（短文或场景片段）/ word_book（词汇本） */
+export interface DirectionMaterial {
+  kind: 'passage' | 'word_book';
+  id: Id;
 }
 
 /** 试卷状态：draft 还有题组没出题；ready 全部出好，可以考 */
@@ -337,4 +345,206 @@ export interface AddExamQuestionSetRequest {
 export interface UpdateExamItemRequest {
   itemId: Id;
   item: ItemDraft;
+}
+
+// ==================== 模拟考试（作答） ====================
+
+/** 作答页用的材料：短文的逐句英文（阅读题显示，听力题朗读） */
+export interface PaperPassage {
+  id: Id;
+  title: string;
+  sentences: string[];
+  /** 视频切出的场景片段 */
+  isClip: boolean;
+}
+
+/** 作答页的一道题（不含答案） */
+export interface PaperItem {
+  id: Id;
+  content: ItemContent;
+}
+
+/** 作答页的一组题 */
+export interface PaperGroup {
+  id: Id;
+  typeName: string;
+  instructions: string;
+  params: GroupParams;
+  points: number;
+  /** 听力材料最多播放几遍 */
+  plays: number | null;
+  passage: PaperPassage | null;
+  items: PaperItem[];
+}
+
+/** 作答页的一个部分 */
+export interface PaperSection {
+  id: Id;
+  skill: Skill;
+  title: string;
+  instructions: string | null;
+  timeLimitSec: number | null;
+  score: number;
+  groups: PaperGroup[];
+}
+
+/** 作答页拿到的试卷（不含答案） */
+export interface ExamPaper {
+  examId: Id;
+  title: string;
+  examStyle: string | null;
+  totalScore: number;
+  sections: PaperSection[];
+}
+
+/** 一个维度的得分 */
+export interface CriterionScore {
+  name: string;
+  score: number;
+  max: number;
+}
+
+/** 主观题的评语 */
+export interface ResponseFeedback {
+  criteria: CriterionScore[];
+  comment: string | null;
+  /** 改进示例 */
+  suggestion: string | null;
+  /** 口语：转写出来的文字 */
+  transcript: string | null;
+  /** 朗读：本机发音评估的分数（0–100） */
+  pronunciation: number | null;
+}
+
+/** 一道题的作答与得分（交卷前没有分数） */
+export interface ExamResponseView {
+  itemId: Id;
+  response: ItemResponse;
+  score: number | null;
+  maxScore: number | null;
+  feedback: ResponseFeedback | null;
+}
+
+/** 一个部分的成绩 */
+export interface SectionScore {
+  sectionId: Id;
+  title: string;
+  skill: Skill;
+  raw: number;
+  full: number;
+  /** 换算后的分数（这一部分有换算时） */
+  converted: number | null;
+}
+
+/** 作答状态：in_progress 作答中 / submitted 已交卷、主观题评分中 / graded 成绩已出 */
+export type ExamAttemptStatus = 'in_progress' | 'submitted' | 'graded';
+
+/** 一次作答（列表、对比用） */
+export interface ExamAttemptBrief {
+  id: Id;
+  examId: Id;
+  planId: Id | null;
+  status: ExamAttemptStatus;
+  score: number | null;
+  total: number | null;
+  reported: ReportedScore | null;
+  sections: SectionScore[];
+  startedAt: string;
+  submittedAt: string | null;
+  gradedAt: string | null;
+}
+
+/** 一道题的标准答案（交卷后才有） */
+export interface ExamAnswerView {
+  itemId: Id;
+  answer: ItemAnswer;
+  explanation: string | null;
+  /** 书面作答的参考范文 */
+  reference: string | null;
+}
+
+/** 一次作答的全部内容 */
+export interface ExamAttempt extends ExamAttemptBrief {
+  /** 各部分已用时间（部分编号 → 毫秒） */
+  sectionElapsed: Record<string, number>;
+  currentSection: Id | null;
+  gradingError: string | null;
+  responses: ExamResponseView[];
+  answers: ExamAnswerView[];
+}
+
+/** 一道题的作答；response 为 null 表示清掉 */
+export interface ResponseInput {
+  itemId: Id;
+  response: ItemResponse | null;
+}
+
+export interface SaveExamResponsesRequest {
+  attemptId: Id;
+  responses: ResponseInput[];
+  sectionElapsed: Record<string, number>;
+  currentSection: Id | null;
+}
+
+// ==================== 计划里的模拟考试 ====================
+
+/** 计划里一场模拟考试的状态：completed 已考 / due 今天 / overdue 过了日期还没考 / upcoming 以后 */
+export type PlanExamStatus = 'completed' | 'due' | 'overdue' | 'upcoming';
+
+/** 计划里的一场模拟考试 */
+export interface PlanExamTask {
+  id: Id;
+  planId: Id;
+  planName: string;
+  /** 计划状态（Active 等；暂停 / 结束时不能考） */
+  planStatus: string;
+  examId: Id;
+  title: string;
+  /** 试卷是否出好题（draft 时还不能考） */
+  examStatus: ExamStatus;
+  scheduledDate: string;
+  status: PlanExamStatus;
+  attemptId: Id | null;
+  completedAt: string | null;
+}
+
+export interface AddExamToPlanRequest {
+  planId: Id;
+  examId: Id;
+  /** 本地日期 YYYY-MM-DD */
+  scheduledDate: string;
+}
+
+// ==================== AI 规划、出题、样卷 ====================
+
+export interface StartExamPlanningRequest {
+  examId: Id;
+  /** 看过「它的理解」后的修改意见 */
+  feedback?: string | null;
+}
+
+export interface StartExamGenerationRequest {
+  examId: Id;
+  /** 只出这几组；为空出全部还没出好的 */
+  groupIds?: Id[];
+}
+
+export interface StartExamAnalysisRequest {
+  examId: Id;
+  /** 样卷文件路径（PDF、图片、Word） */
+  files: string[];
+}
+
+/** 样卷的分析结果（job.result） */
+export interface ExamSampleAnalysis {
+  structure: string;
+  examStyle: string | null;
+  skills: Skill[];
+}
+
+export interface SaveExamRecordingRequest {
+  attemptId: Id;
+  itemId: Id;
+  /** 16kHz 单声道 16 位 PCM 的 base64 */
+  audio: string;
 }

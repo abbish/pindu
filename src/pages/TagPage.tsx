@@ -11,19 +11,21 @@ import type { NavigateFn } from '@/navigation';
 import { PassageLibraryPage } from './PassageLibraryPage';
 import { VideoLibraryPage } from './VideoLibraryPage';
 import { WordBookPage } from './WordBookPage';
+import { ExamLibraryPage } from './ExamLibraryPage';
 
 export interface TagPageProps {
   tagId?: number;
   onNavigate: NavigateFn;
 }
 
-type Kind = 'clips' | 'passages' | 'wordbooks' | 'videos';
+type Kind = 'clips' | 'passages' | 'wordbooks' | 'videos' | 'exams';
 
 const KINDS: { key: Kind; label: string; count: (t: TagUsage) => number }[] = [
   { key: 'clips', label: '场景片段', count: (t) => t.clips },
   { key: 'passages', label: '短文', count: (t) => t.passages },
   { key: 'wordbooks', label: '词汇本', count: (t) => t.wordBooks },
   { key: 'videos', label: '原始视频', count: (t) => t.videos },
+  { key: 'exams', label: '试卷', count: (t) => t.exams },
 ];
 
 /**
@@ -51,6 +53,8 @@ export const TagPage: React.FC<TagPageProps> = ({ tagId, onNavigate }) => {
         return <PassageLibraryPage key={tagId} tagId={tagId} onNavigate={onNavigate} />;
       case 'wordbooks':
         return <WordBookPage key={tagId} tagId={tagId} onNavigate={onNavigate} />;
+      case 'exams':
+        return <ExamLibraryPage key={tagId} tagId={tagId} onNavigate={onNavigate} />;
     }
   };
 

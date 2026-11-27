@@ -113,9 +113,9 @@ export interface TransferClosed {
   reason: string;
 }
 
-/** 要发送的一项：word_book / passage / video / clip（短文编号）/ plan */
+/** 要发送的一项：word_book / passage / video / clip（短文编号）/ plan / exam */
 export interface ExportItem {
-  kind: 'word_book' | 'passage' | 'video' | 'clip' | 'plan';
+  kind: 'word_book' | 'passage' | 'video' | 'clip' | 'plan' | 'exam';
   id: number;
 }
 

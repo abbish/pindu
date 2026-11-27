@@ -3,7 +3,7 @@
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
 
 /** 任务属于哪个模块（侧边栏一级页面键），菜单上显示这个模块进行中的任务 */
-export type JobModule = 'wordbooks' | 'passages' | 'videos' | 'plans';
+export type JobModule = 'wordbooks' | 'passages' | 'videos' | 'plans' | 'exams';
 
 /** 「打开」结果时跳转的页面（navigation.ts 的页面键与参数） */
 export interface JobLink {

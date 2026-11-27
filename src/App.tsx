@@ -30,6 +30,10 @@ import { ImportPassagePage } from './pages/ImportPassagePage';
 import { PassageDetailPage } from './pages/PassageDetailPage';
 import { VideoLibraryPage } from './pages/VideoLibraryPage';
 import { TagPage } from './pages/TagPage';
+import { ExamLibraryPage } from './pages/ExamLibraryPage';
+import { CreateExamPage } from './pages/CreateExamPage';
+import { ExamDetailPage } from './pages/ExamDetailPage';
+import { ExamPracticePage } from './pages/ExamPracticePage';
 import { VideoEditorPage } from './pages/video-editor/VideoEditorPage';
 import { FOCUS_PAGES, type NavigateFn, type PageKey, type Route, type RouteParams } from './navigation';
 import { pushRoute, startHistory, stepRoute, stepTarget, type RouteHistory } from './utils/routeHistory';
@@ -137,6 +141,25 @@ function App() {
         return <VideoLibraryPage key={JSON.stringify(route.params ?? {})} tab={route.params?.tab} videoId={route.params?.videoId} onNavigate={navigate} />;
       case 'video-editor':
         return <VideoEditorPage key={`${route.params?.videoId}:${route.params?.clipId ?? ''}`} videoId={route.params?.videoId} clipId={route.params?.clipId} onNavigate={navigate} />;
+      case 'exams':
+        return <ExamLibraryPage onNavigate={navigate} />;
+      case 'create-exam':
+        return <CreateExamPage key={route.params?.copyFromExamId ?? 'new'} copyFromExamId={route.params?.copyFromExamId} onNavigate={navigate} />;
+      case 'exam-detail':
+        return route.params
+          ? <ExamDetailPage key={route.params.examId} examId={route.params.examId} tab={route.params.tab} onNavigate={navigate} />
+          : <ExamLibraryPage onNavigate={navigate} />;
+      case 'exam-practice':
+        return (
+          <ExamPracticePage
+            key={`${route.params?.examId ?? ''}:${route.params?.attemptId ?? ''}:${route.params?.planId ?? ''}`}
+            examId={route.params?.examId}
+            attemptId={route.params?.attemptId}
+            planId={route.params?.planId}
+            returnTo={route.params?.returnTo}
+            onNavigate={navigate}
+          />
+        );
       case 'tag':
         return <TagPage key={route.params?.tagId} tagId={route.params?.tagId} onNavigate={navigate} />;
       case 'calendar':
