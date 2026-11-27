@@ -62,6 +62,21 @@ pub fn clean_direction(direction: &ExamDirection) -> AppResult<ExamDirection> {
         topic: trimmed(&direction.topic),
         requirements: trimmed(&direction.requirements),
         sample: trimmed(&direction.sample),
+        materials: {
+            let mut seen = Vec::new();
+            for m in &direction.materials {
+                if !matches!(m.kind.as_str(), "passage" | "word_book") {
+                    return Err(AppError::ValidationError(format!(
+                        "素材种类不正确：{}",
+                        m.kind
+                    )));
+                }
+                if !seen.contains(m) {
+                    seen.push(m.clone());
+                }
+            }
+            seen
+        },
     };
     too_long(&clean.exam_style, STYLE_MAX, "参照的考试")?;
     too_long(&clean.difficulty, DIFFICULTY_MAX, "难度")?;
@@ -85,7 +100,7 @@ fn clean_title(title: &str) -> AppResult<String> {
 }
 
 /// 没给名称时的默认名
-fn default_title(direction: &ExamDirection) -> String {
+pub fn default_title(direction: &ExamDirection) -> String {
     match &direction.exam_style {
         Some(style) => format!("{style} 模拟卷"),
         None => "模拟试卷".to_string(),
@@ -609,6 +624,9 @@ impl ExamService {
 
     /// 删除试卷（连同部分、题组、题目、作答记录与标签）
     pub async fn delete(&self, id: Id) -> AppResult<()> {
+        crate::services::plan_exams::PlanExamService::new(self.pool.clone(), self.logger.clone())
+            .check_exam_unused(id)
+            .await?;
         if !self.repo.delete(id).await? {
             return Err(AppError::NotFound("试卷不存在，可能已被删除".to_string()));
         }

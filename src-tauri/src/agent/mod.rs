@@ -12,6 +12,7 @@
 pub mod catalog;
 pub mod chat;
 pub mod config;
+pub mod exam_tasks;
 pub mod follow_up;
 pub mod protocol;
 pub mod run_log;

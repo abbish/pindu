@@ -1,0 +1,244 @@
+//! 模拟试卷的 agent 任务：规划结构、写材料、出一组题、写作 / 口语评分、分析样卷。
+//! 出卷方向是提示词的组合（plan exam-library §3.2）：参照的考试、技能、难度、主题、要求、素材、样卷、修改意见
+//! 都放进用户消息，模型按自己对考试的了解来出；结构化结果经 `submit_exam_*` 交付，Rust 侧（`crate::exam::validate`）再校验。
+
+use super::config::{AgentPaths, AgentTask, TaskWorkspace};
+use super::protocol::AgentEvent;
+use super::tasks::{run_task_cancellable, run_task_in};
+use crate::error::{AppError, AppResult};
+use crate::logger::Logger;
+use crate::prompts::{self, MessageTemplate, PromptProfile, PromptTask};
+use crate::types::ai_model::AIModelConfig;
+use crate::types::exam::{ExamDirection, PrototypeInfo};
+use serde_json::Value;
+
+pub fn exam_plan_task(profile: &PromptProfile) -> AgentTask {
+    AgentTask {
+        name: "exam-plan",
+        system_prompt: prompts::system_prompt(PromptTask::ExamPlan, profile, &[]),
+        tools: &["submit_exam_plan"],
+        // 要回忆考试结构、对照方向取舍
+        default_thinking: "medium",
+    }
+}
+
+pub fn exam_passage_task(profile: &PromptProfile) -> AgentTask {
+    AgentTask {
+        name: "exam-passage",
+        system_prompt: prompts::system_prompt(PromptTask::ExamPassage, profile, &[]),
+        tools: &["submit_exam_passage"],
+        default_thinking: "low",
+    }
+}
+
+pub fn exam_items_task(profile: &PromptProfile) -> AgentTask {
+    AgentTask {
+        name: "exam-items",
+        system_prompt: prompts::system_prompt(PromptTask::ExamItems, profile, &[]),
+        tools: &["submit_exam_items"],
+        // 干扰项、答案唯一要想清楚
+        default_thinking: "medium",
+    }
+}
+
+pub fn exam_grade_task(profile: &PromptProfile) -> AgentTask {
+    AgentTask {
+        name: "exam-grade",
+        system_prompt: prompts::system_prompt(PromptTask::ExamGrade, profile, &[]),
+        tools: &["submit_exam_grade"],
+        default_thinking: "low",
+    }
+}
+
+pub fn exam_analyze_task(profile: &PromptProfile) -> AgentTask {
+    AgentTask {
+        name: "exam-analyze",
+        system_prompt: prompts::system_prompt(PromptTask::ExamAnalyze, profile, &[]),
+        tools: &[
+            "list_material",
+            "read_pdf_text",
+            "view_pdf_page",
+            "view_image",
+            "read_text",
+            "submit_exam_sample",
+        ],
+        default_thinking: "medium",
+    }
+}
+
+/// 出卷方向写成给模型看的几行
+pub fn direction_text(direction: &ExamDirection) -> String {
+    let mut lines = Vec::new();
+    match &direction.exam_style {
+        Some(style) => lines.push(format!("参照的考试：{style}")),
+        None => lines.push("参照的考试：没有指定，按学习者的水平和要求设计".to_string()),
+    }
+    let skills: Vec<&str> = direction.skills.iter().map(|s| s.label()).collect();
+    lines.push(format!("要考的技能：{}", skills.join("、")));
+    if let Some(d) = &direction.difficulty {
+        lines.push(format!("难度：{d}"));
+    }
+    if let Some(t) = &direction.topic {
+        lines.push(format!("主题：{t}"));
+    }
+    if let Some(r) = &direction.requirements {
+        lines.push(format!("其它要求：{r}"));
+    }
+    lines.join("\n")
+}
+
+/// 原型说明（说明 + 参数示例 + 一道题示例），放在消息末尾
+pub fn prototypes_text(infos: &[PrototypeInfo]) -> String {
+    infos
+        .iter()
+        .map(|p| {
+            format!(
+                "- `{}`（{}）：{}\n  params 示例：{}\n  一道题示例：{}",
+                p.prototype.as_str(),
+                p.label,
+                p.description,
+                p.params_example,
+                p.item_example
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// 跑一个只交一次 `submit_*` 的任务，返回提交的参数
+#[allow(clippy::too_many_arguments)]
+pub async fn run_submit(
+    paths: &AgentPaths,
+    task: &AgentTask,
+    model: &AIModelConfig,
+    message: &str,
+    tool: &str,
+    logger: &Logger,
+    cancelled: impl Fn() -> bool,
+    empty: &str,
+) -> AppResult<Value> {
+    let run = run_task_cancellable(paths, task, model, message, logger, cancelled, |_| {}).await?;
+    let submission = run
+        .outcome
+        .last_successful_call(tool)
+        .ok_or_else(|| AppError::ExternalServiceError(empty.to_string()))?;
+    Ok(submission.details.clone())
+}
+
+pub fn plan_message(
+    direction: &ExamDirection,
+    materials: &str,
+    previous: Option<(&str, &str)>,
+    prototypes: &str,
+) -> String {
+    let (previous, feedback) = previous.unwrap_or(("", ""));
+    prompts::message(
+        MessageTemplate::ExamPlan,
+        &[
+            ("direction", &direction_text(direction)),
+            ("sample", direction.sample.as_deref().unwrap_or("")),
+            ("materials", materials),
+            ("previous", previous),
+            ("feedback", feedback),
+            ("prototypes", prototypes),
+        ],
+    )
+}
+
+pub fn passage_message(
+    direction: &ExamDirection,
+    section: &str,
+    skill: &str,
+    brief: &str,
+    groups: &str,
+) -> String {
+    prompts::message(
+        MessageTemplate::ExamPassage,
+        &[
+            ("direction", &direction_text(direction)),
+            ("section", section),
+            ("skill", skill),
+            ("brief", brief),
+            ("groups", groups),
+        ],
+    )
+}
+
+/// 出一组题的消息
+pub struct ItemsSpec<'a> {
+    pub direction: &'a ExamDirection,
+    pub section: &'a str,
+    pub skill: &'a str,
+    pub type_name: &'a str,
+    pub prototype: &'a str,
+    pub count: u32,
+    pub instructions: &'a str,
+    pub brief: &'a str,
+    pub params: &'a str,
+    pub material: &'a str,
+    pub feedback: &'a str,
+    pub prototypes: &'a str,
+}
+
+pub fn items_message(spec: &ItemsSpec) -> String {
+    let count = spec.count.to_string();
+    prompts::message(
+        MessageTemplate::ExamItems,
+        &[
+            ("direction", &direction_text(spec.direction)),
+            ("section", spec.section),
+            ("skill", spec.skill),
+            ("type_name", spec.type_name),
+            ("prototype", spec.prototype),
+            ("count", &count),
+            ("instructions", spec.instructions),
+            ("brief", spec.brief),
+            ("params", spec.params),
+            ("material", spec.material),
+            ("feedback", spec.feedback),
+            ("prototypes", spec.prototypes),
+        ],
+    )
+}
+
+pub fn grade_message(exam_style: Option<&str>, answers: &str) -> String {
+    prompts::message(
+        MessageTemplate::ExamGrade,
+        &[
+            ("exam_style", exam_style.unwrap_or("")),
+            ("answers", answers),
+        ],
+    )
+}
+
+/// 分析样卷：在准备好的工作目录里读文件，返回 `submit_exam_sample` 的参数
+#[allow(clippy::too_many_arguments)]
+pub async fn analyze_sample(
+    paths: &AgentPaths,
+    model: &AIModelConfig,
+    profile: &PromptProfile,
+    workspace: &TaskWorkspace,
+    message: &str,
+    logger: &Logger,
+    cancelled: impl Fn() -> bool,
+    on_event: impl FnMut(&AgentEvent),
+) -> AppResult<Value> {
+    let run = run_task_in(
+        paths,
+        &exam_analyze_task(profile),
+        model,
+        message,
+        logger,
+        Some(workspace),
+        cancelled,
+        on_event,
+    )
+    .await?;
+    let submission = run
+        .outcome
+        .last_successful_call("submit_exam_sample")
+        .ok_or_else(|| {
+            AppError::ExternalServiceError("没有读出这份试卷的结构，请再试一次".to_string())
+        })?;
+    Ok(submission.details.clone())
+}

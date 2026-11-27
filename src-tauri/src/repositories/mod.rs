@@ -4,6 +4,7 @@ pub mod ai_model_repository;
 pub mod calendar_repository;
 #[cfg(debug_assertions)]
 pub mod diagnostics_repository;
+pub mod exam_attempt_repository;
 pub mod exam_repository;
 pub mod lan_package_repository;
 pub mod lan_repository;
@@ -11,6 +12,7 @@ pub mod material_word_repository;
 pub mod passage_guide_repository;
 pub mod passage_repository;
 pub mod passage_word_repository;
+pub mod plan_exam_repository;
 pub mod plan_pace_repository;
 pub mod plan_passage_repository;
 pub mod practice_metrics;

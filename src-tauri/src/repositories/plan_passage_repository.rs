@@ -323,8 +323,10 @@ impl PlanPassageRepository {
 
     /// 还没完成的短文任务数
     pub async fn pending_count_conn(conn: &mut SqliteConnection, plan_id: Id) -> AppResult<i64> {
+        // 短文任务与模拟考试（B8）都完成才算
         Ok(sqlx::query_scalar(
-            "SELECT COUNT(*) FROM study_plan_passages WHERE plan_id = ? AND completed_at IS NULL",
+            "SELECT (SELECT COUNT(*) FROM study_plan_passages WHERE plan_id = ?1 AND completed_at IS NULL)
+                  + (SELECT COUNT(*) FROM study_plan_exams WHERE plan_id = ?1 AND completed_at IS NULL)",
         )
         .bind(plan_id)
         .fetch_one(&mut *conn)

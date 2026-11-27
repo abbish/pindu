@@ -19,6 +19,9 @@ const MAX_SEGMENTS: usize = 12;
 const MAX_CRITERIA: usize = 6;
 const MAX_TABLE_STEPS: usize = 40;
 const MAX_PLAYS: u32 = 5;
+/// 朗读题：本机发音评估一次最多 20 秒 / 40 词，留一点余量
+const MAX_READ_ALOUD_SEC: u32 = 30;
+const MAX_READ_ALOUD_WORDS: usize = 40;
 
 /// 空位标记 `[[n]]` 里的编号，按出现顺序
 pub fn blank_markers(text: &str) -> Vec<u32> {
@@ -210,8 +213,9 @@ fn group_problems(skill: Skill, group: &OutlineGroup) -> Vec<String> {
     if skill == Skill::Listening && group.material == GroupMaterial::None {
         problems.push("听力题组要有材料（已有的短文 / 片段，或要写的新文章）".to_string());
     }
-    if let GroupMaterial::NewPassage { brief } = &group.material {
-        if blank(brief) {
+    if let GroupMaterial::NewPassage { brief, key } = &group.material {
+        // 共用一篇新文章的几组只要有一组写了说明（出题前会补齐）
+        if blank(brief) && key.as_deref().is_none_or(blank) {
             problems.push("要写的新文章缺少说明".to_string());
         }
     }
@@ -228,7 +232,8 @@ fn group_problems(skill: Skill, group: &OutlineGroup) -> Vec<String> {
             }
         }
         GroupParams::Match { bank, reuse } => {
-            if bank.len() < 2 || bank.len() > MAX_BANK {
+            // 选项池跟着文章走：规划时可以先空着，出题时写（小题校验要求有）
+            if !bank.is_empty() && (bank.len() < 2 || bank.len() > MAX_BANK) {
                 problems.push(format!("选项池要有 2–{MAX_BANK} 个选项"));
             }
             if bank.iter().any(|b| blank(&b.key) || blank(&b.text)) {
@@ -238,7 +243,7 @@ fn group_problems(skill: Skill, group: &OutlineGroup) -> Vec<String> {
             if !distinct(&keys) {
                 problems.push("选项池的编号重复".to_string());
             }
-            if !reuse && (group.count as usize) > bank.len() {
+            if !bank.is_empty() && !reuse && (group.count as usize) > bank.len() {
                 problems.push("选项不能重复使用时，条目不能比选项多".to_string());
             }
         }
@@ -298,6 +303,9 @@ fn group_problems(skill: Skill, group: &OutlineGroup) -> Vec<String> {
         } => {
             if !(5..=600).contains(speak_sec) {
                 problems.push("作答时间要在 5 秒到 10 分钟之间".to_string());
+            }
+            if *mode == SpeakMode::ReadAloud && *speak_sec > MAX_READ_ALOUD_SEC {
+                problems.push(format!("朗读题的作答时间最多 {MAX_READ_ALOUD_SEC} 秒"));
             }
             if prep_sec.is_some_and(|p| p > 600) {
                 problems.push("准备时间最多 10 分钟".to_string());
@@ -373,6 +381,9 @@ pub fn validate_items(group: &OutlineGroup, items: &[ItemDraft]) -> Vec<String> 
                 ItemContent::Match { prompt },
                 ItemAnswer::Match { key },
             ) => {
+                if bank.len() < 2 {
+                    p("选项池要有至少 2 个选项");
+                }
                 if blank(prompt) {
                     p("缺少条目文字");
                 }
@@ -462,8 +473,15 @@ pub fn validate_items(group: &OutlineGroup, items: &[ItemDraft]) -> Vec<String> 
                 if blank(prompt) {
                     p("缺少题目");
                 }
-                if *mode == SpeakMode::ReadAloud && text.as_deref().is_none_or(blank) {
-                    p("朗读题缺少要读的文字");
+                if *mode == SpeakMode::ReadAloud {
+                    match text.as_deref() {
+                        Some(t) if !blank(t) => {
+                            if word_count(t) > MAX_READ_ALOUD_WORDS {
+                                p(&format!("朗读的文字最多 {MAX_READ_ALOUD_WORDS} 个词"));
+                            }
+                        }
+                        _ => p("朗读题缺少要读的文字"),
+                    }
                 }
             }
             _ => p(&format!("要按「{}」出题", prototype.label())),

@@ -48,8 +48,8 @@ pub const SRS_MASTERED_BOX: i64 = 4;
 /// 已学（完成过一次含该词的练习）的记忆等级下限：用于学习单词数、首页计划进度
 pub const SRS_LEARNED_BOX: i64 = 1;
 
-/// 学习活动：单词拼读完成、计划里的短文作答完成、只朗读的短文任务读完（不含素材上的自由练习）。
-/// 列 plan_id, at（完成时刻，UTC）, active_ms（有效时长；只朗读的是记下的朗读时长）, kind（words / passage）。
+/// 学习活动：单词拼读完成、计划里的短文作答完成、只朗读的短文任务读完、计划里的模拟考试交卷（不含素材上的自由练习）。
+/// 列 plan_id, at（完成时刻，UTC）, active_ms（有效时长；只朗读的是记下的朗读时长，模拟考试是各部分用时之和）, kind（words / passage / exam）。
 /// 学习日、连续学习、练习时长、热力图都按它算
 pub const ACTIVITY_CTE: &str = r#"
     activity AS (
@@ -64,6 +64,11 @@ pub const ACTIVITY_CTE: &str = r#"
         SELECT spp.plan_id, spp.completed_at, spp.read_ms, 'passage'
         FROM study_plan_passages spp
         WHERE spp.completed_at IS NOT NULL AND spp.attempt_id IS NULL
+        UNION ALL
+        SELECT ea.plan_id, ea.submitted_at,
+               COALESCE((SELECT SUM(je.value) FROM json_each(ea.section_elapsed) je), 0), 'exam'
+        FROM exam_attempts ea
+        WHERE ea.status != 'in_progress' AND ea.plan_id IS NOT NULL AND ea.submitted_at IS NOT NULL
     )"#;
 
 /// 学习日：有学习活动的本地日期（全部计划或一个计划，不含已删除计划）。连续天数等按此计算。

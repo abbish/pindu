@@ -645,4 +645,137 @@ impl ExamRepository {
             .await?;
         Ok(())
     }
+
+    // ---------- AI 规划与出题 ----------
+
+    /// 规划结果：模型的理解、用的模型；`title` 为 Some 时同时改名
+    pub async fn set_plan_meta_conn(
+        conn: &mut SqliteConnection,
+        id: Id,
+        understanding: &str,
+        model_name: Option<&str>,
+        title: Option<&str>,
+    ) -> AppResult<()> {
+        sqlx::query(
+            "UPDATE exams SET understanding = ?, model_name = COALESCE(?, model_name),
+                 title = COALESCE(?, title), updated_at = ? WHERE id = ?",
+        )
+        .bind(understanding)
+        .bind(model_name)
+        .bind(title)
+        .bind(crate::time::now_utc())
+        .bind(id)
+        .execute(&mut *conn)
+        .await?;
+        Ok(())
+    }
+
+    /// 题组的材料换了（新文章写好后指向短文库里的那篇）
+    pub async fn set_group_material_conn(
+        conn: &mut SqliteConnection,
+        group_id: Id,
+        material: &GroupMaterial,
+    ) -> AppResult<()> {
+        sqlx::query("UPDATE exam_groups SET material = ?, passage_id = ? WHERE id = ?")
+            .bind(json(material)?)
+            .bind(passage_of(material))
+            .bind(group_id)
+            .execute(&mut *conn)
+            .await?;
+        Ok(())
+    }
+
+    /// 出好题：参数换成出题时写全的（选项池、版式），状态 ready
+    pub async fn set_group_generated_conn(
+        conn: &mut SqliteConnection,
+        group_id: Id,
+        params: &crate::types::exam::GroupParams,
+    ) -> AppResult<()> {
+        sqlx::query(
+            "UPDATE exam_groups SET params = ?, prototype = ?, status = 'ready', error = NULL WHERE id = ?",
+        )
+        .bind(json(params)?)
+        .bind(params.prototype().as_str())
+        .bind(group_id)
+        .execute(&mut *conn)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn set_group_status_conn(
+        conn: &mut SqliteConnection,
+        group_id: Id,
+        status: &str,
+        error: Option<&str>,
+    ) -> AppResult<()> {
+        sqlx::query("UPDATE exam_groups SET status = ?, error = ? WHERE id = ?")
+            .bind(status)
+            .bind(error)
+            .bind(group_id)
+            .execute(&mut *conn)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn set_model_name(&self, id: Id, model_name: &str) -> AppResult<()> {
+        sqlx::query("UPDATE exams SET model_name = ? WHERE id = ?")
+            .bind(model_name)
+            .bind(id)
+            .execute(self.pool.as_ref())
+            .await?;
+        Ok(())
+    }
+
+    /// 给模型看的短文摘要：标题、水平、词数、是不是场景片段
+    pub async fn passage_summary(&self, id: Id) -> AppResult<Option<(String, String, i64, bool)>> {
+        let row = sqlx::query(
+            "SELECT p.title, p.level, p.word_count,
+                    EXISTS (SELECT 1 FROM video_clips c WHERE c.passage_id = p.id) AS is_clip
+             FROM passages p WHERE p.id = ? AND p.word_book_id IS NULL",
+        )
+        .bind(id)
+        .fetch_optional(self.pool.as_ref())
+        .await?;
+        Ok(row.map(|r| {
+            (
+                r.get("title"),
+                r.get("level"),
+                r.get("word_count"),
+                r.get::<i64, _>("is_clip") != 0,
+            )
+        }))
+    }
+
+    /// 词汇本的名字与词数（没删除的）
+    pub async fn book_summary(&self, id: Id) -> AppResult<Option<(String, i64)>> {
+        let row = sqlx::query(
+            "SELECT b.title, (SELECT COUNT(*) FROM words w WHERE w.word_book_id = b.id) AS n
+             FROM word_books b WHERE b.id = ? AND b.deleted_at IS NULL",
+        )
+        .bind(id)
+        .fetch_optional(self.pool.as_ref())
+        .await?;
+        Ok(row.map(|r| (r.get("title"), r.get("n"))))
+    }
+
+    /// 词汇本里的词与释义（出题材料），最多 `limit` 个
+    pub async fn book_words(&self, id: Id, limit: i64) -> AppResult<Vec<(String, String)>> {
+        Ok(sqlx::query_as(
+            "SELECT word, meaning FROM words WHERE word_book_id = ? ORDER BY id LIMIT ?",
+        )
+        .bind(id)
+        .bind(limit)
+        .fetch_all(self.pool.as_ref())
+        .await?)
+    }
+
+    /// 一份试卷所有作答的编号（删除试卷时一并删录音）
+    pub async fn attempt_ids(&self, exam_id: Id) -> AppResult<Vec<Id>> {
+        Ok(
+            sqlx::query_scalar("SELECT id FROM exam_attempts WHERE exam_id = ?")
+                .bind(exam_id)
+                .fetch_all(self.pool.as_ref())
+                .await?,
+        )
+    }
 }

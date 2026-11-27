@@ -604,8 +604,7 @@ impl StudyPlanRepository {
                     "原始视频不关联学习计划，请查看它的场景片段".to_string(),
                 ))
             }
-            // 计划里的模拟考试在 B8（study_plan_exams）接入；在那之前没有计划用到试卷
-            MaterialKind::Exam => return Ok(Vec::new()),
+            MaterialKind::Exam => "SELECT pe.plan_id FROM study_plan_exams pe WHERE pe.exam_id = ?",
         };
         let query = format!(
             "{LINKED_PLAN_SELECT} WHERE sp.id IN ({plan_ids}) AND sp.deleted_at IS NULL
@@ -903,6 +902,9 @@ impl StudyPlanRepository {
             // 短文：任务回到未完成；作答记录保留为自由练习（短文统计不受影响）
             "UPDATE study_plan_passages SET completed_at = NULL, attempt_id = NULL, read_ms = 0 WHERE plan_id = ?",
             "UPDATE passage_attempts SET plan_id = NULL WHERE plan_id = ?",
+            // 模拟考试同样回到未考，计划内的作答转为自由作答
+            "UPDATE study_plan_exams SET completed_at = NULL, attempt_id = NULL WHERE plan_id = ?",
+            "UPDATE exam_attempts SET plan_id = NULL WHERE plan_id = ?",
             // 发音统计跟着这一轮练习重新开始
             "DELETE FROM pronunciation_attempts WHERE plan_id = ?",
         ] {

@@ -77,6 +77,18 @@ pub enum Skill {
     Language,
 }
 
+impl Skill {
+    pub fn label(self) -> &'static str {
+        match self {
+            Skill::Reading => "阅读",
+            Skill::Listening => "听力",
+            Skill::Writing => "写作",
+            Skill::Speaking => "口语",
+            Skill::Language => "语言知识",
+        }
+    }
+}
+
 /// 口头作答的方式
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -289,8 +301,6 @@ impl ItemAnswer {
 }
 
 /// 学习者的作答
-// 作答与成绩（B4）接上之前没有调用方
-#[allow(dead_code)]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(
     tag = "prototype",
@@ -323,7 +333,6 @@ pub enum ItemResponse {
     },
 }
 
-#[allow(dead_code)]
 impl ItemResponse {
     pub fn prototype(&self) -> Prototype {
         match self {
@@ -361,8 +370,14 @@ pub enum GroupMaterial {
     None,
     /// 短文库里的一篇（含场景片段）
     Passage { passage_id: Id },
-    /// 要写一篇新文章（存进短文库），`brief` 是写什么样的
-    NewPassage { brief: String },
+    /// 要写一篇新文章（存进短文库），`brief` 是写什么样的；同一篇出几组题时这几组的 `key` 相同
+    NewPassage {
+        /// 同 `key` 的几组只要一组写了就行，其余可以空着
+        #[serde(default)]
+        brief: String,
+        #[serde(default)]
+        key: Option<String>,
+    },
     /// 用词汇本里的词出题
     WordBook { book_id: Id },
 }
@@ -479,7 +494,6 @@ pub struct ExamScale {
 }
 
 /// 换算后的参考分
-#[allow(dead_code)]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ReportedScore {
@@ -515,6 +529,18 @@ pub struct ExamDirection {
     /// 样卷分析出的结构描述（上传样卷后写入，规划时优先于模型自己的了解）
     #[serde(default)]
     pub sample: Option<String>,
+    /// 学习者选的素材（规划时优先用来出对应的部分）
+    #[serde(default)]
+    pub materials: Vec<DirectionMaterial>,
+}
+
+/// 出卷方向里选的一份素材
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DirectionMaterial {
+    /// passage（短文或场景片段）/ word_book（词汇本）
+    pub kind: String,
+    pub id: Id,
 }
 
 /// 试卷列表项
@@ -654,4 +680,260 @@ pub struct AddExamQuestionSetRequest {
 pub struct UpdateExamItemRequest {
     pub item_id: Id,
     pub item: ItemDraft,
+}
+
+// ==================== 作答（模拟考试） ====================
+
+/// 作答页用的材料：短文的英文（阅读题显示，听力题朗读）；场景片段另由 get_passage_video 取播放地址
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PaperPassage {
+    pub id: Id,
+    pub title: String,
+    /// 逐句英文
+    pub sentences: Vec<String>,
+    /// 是视频切出的场景片段（听力播原声）
+    pub is_clip: bool,
+}
+
+/// 作答页的一道题（不含答案）
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PaperItem {
+    pub id: Id,
+    pub content: ItemContent,
+}
+
+/// 作答页的一组题
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PaperGroup {
+    pub id: Id,
+    pub type_name: String,
+    pub instructions: String,
+    pub params: GroupParams,
+    pub points: f64,
+    pub plays: Option<u32>,
+    pub passage: Option<PaperPassage>,
+    pub items: Vec<PaperItem>,
+}
+
+/// 作答页的一个部分
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PaperSection {
+    pub id: Id,
+    pub skill: Skill,
+    pub title: String,
+    pub instructions: Option<String>,
+    pub time_limit_sec: Option<u32>,
+    pub score: f64,
+    pub groups: Vec<PaperGroup>,
+}
+
+/// 作答页拿到的试卷（不含答案）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExamPaper {
+    pub exam_id: Id,
+    pub title: String,
+    pub exam_style: Option<String>,
+    pub total_score: f64,
+    pub sections: Vec<PaperSection>,
+}
+
+/// 一道题的作答与得分
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExamResponseView {
+    pub item_id: Id,
+    pub response: ItemResponse,
+    /// 得分（主观题评分前为空）
+    pub score: Option<f64>,
+    pub max_score: Option<f64>,
+    pub feedback: Option<ResponseFeedback>,
+}
+
+/// 主观题的评语
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ResponseFeedback {
+    /// 各维度得分（与评分标准的维度一一对应）
+    #[serde(default)]
+    pub criteria: Vec<CriterionScore>,
+    #[serde(default)]
+    pub comment: Option<String>,
+    /// 改进示例
+    #[serde(default)]
+    pub suggestion: Option<String>,
+    /// 口语：转写出来的文字
+    #[serde(default)]
+    pub transcript: Option<String>,
+    /// 朗读：本机发音评估的分数（0–100）
+    #[serde(default)]
+    pub pronunciation: Option<f64>,
+}
+
+/// 一个维度的得分
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CriterionScore {
+    pub name: String,
+    pub score: f64,
+    pub max: f64,
+}
+
+/// 一个部分的成绩
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SectionScore {
+    pub section_id: Id,
+    pub title: String,
+    pub skill: Skill,
+    pub raw: f64,
+    pub full: f64,
+    /// 换算后的分数（这一部分有换算时）
+    pub converted: Option<f64>,
+}
+
+/// 作答状态：in_progress 作答中 / submitted 已交卷、主观题评分中 / graded 成绩已出
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExamAttemptBrief {
+    pub id: Id,
+    pub exam_id: Id,
+    pub plan_id: Option<Id>,
+    pub status: String,
+    pub score: Option<f64>,
+    pub total: Option<f64>,
+    pub reported: Option<ReportedScore>,
+    pub sections: Vec<SectionScore>,
+    pub started_at: String,
+    pub submitted_at: Option<String>,
+    pub graded_at: Option<String>,
+}
+
+/// 一次作答的全部内容（交卷后带标准答案与解析）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExamAttempt {
+    #[serde(flatten)]
+    pub brief: ExamAttemptBrief,
+    /// 各部分已用时间（部分编号 → 毫秒）
+    pub section_elapsed: std::collections::HashMap<String, i64>,
+    pub current_section: Option<Id>,
+    pub grading_error: Option<String>,
+    pub responses: Vec<ExamResponseView>,
+    /// 交卷后的标准答案与解析
+    pub answers: Vec<ExamAnswerView>,
+}
+
+/// 一道题的标准答案（交卷后才给）
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExamAnswerView {
+    pub item_id: Id,
+    pub answer: ItemAnswer,
+    pub explanation: Option<String>,
+    /// 书面作答的参考范文
+    pub reference: Option<String>,
+}
+
+/// 保存作答（定时与切题时）
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveExamResponsesRequest {
+    pub attempt_id: Id,
+    #[serde(default)]
+    pub responses: Vec<ResponseInput>,
+    #[serde(default)]
+    pub section_elapsed: std::collections::HashMap<String, i64>,
+    #[serde(default)]
+    pub current_section: Option<Id>,
+}
+
+/// 一道题的作答；`response` 为空表示清掉
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResponseInput {
+    pub item_id: Id,
+    #[serde(default)]
+    pub response: Option<ItemResponse>,
+}
+
+// ==================== 计划里的模拟考试 ====================
+
+/// 计划里的一场模拟考试
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanExamTask {
+    pub id: Id,
+    pub plan_id: Id,
+    pub plan_name: String,
+    /// 计划状态（Active 等；暂停 / 结束时不能考）
+    pub plan_status: String,
+    pub exam_id: Id,
+    pub title: String,
+    /// 试卷是否出好题（draft 时还不能考）
+    pub exam_status: String,
+    pub scheduled_date: String,
+    /// completed 已考 / due 今天 / overdue 过了日期还没考 / upcoming 以后
+    pub status: String,
+    pub attempt_id: Option<Id>,
+    pub completed_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddExamToPlanRequest {
+    pub plan_id: Id,
+    pub exam_id: Id,
+    /// 哪天考（本地日期 YYYY-MM-DD）
+    pub scheduled_date: String,
+}
+
+// ==================== AI 规划、出题、评分、样卷 ====================
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartExamPlanningRequest {
+    pub exam_id: Id,
+    /// 看过「它的理解」后的修改意见；有上一版规划时按意见改
+    #[serde(default)]
+    pub feedback: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartExamGenerationRequest {
+    pub exam_id: Id,
+    /// 只出这几组；为空出全部还没出好的
+    #[serde(default)]
+    pub group_ids: Vec<Id>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartExamAnalysisRequest {
+    pub exam_id: Id,
+    /// 样卷文件（PDF、图片、Word；几张照片可以一起）
+    pub files: Vec<String>,
+}
+
+/// 样卷的分析结果
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExamSampleAnalysis {
+    pub structure: String,
+    pub exam_style: Option<String>,
+    pub skills: Vec<Skill>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveExamRecordingRequest {
+    pub attempt_id: Id,
+    pub item_id: Id,
+    /// 16kHz 单声道 16 位 PCM 的 base64
+    pub audio: String,
 }

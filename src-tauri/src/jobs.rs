@@ -74,6 +74,7 @@ pub enum JobModule {
     Passages,
     Videos,
     Plans,
+    Exams,
 }
 
 /// 「打开」结果时跳转的页面（`navigation.ts` 的页面键与参数）
@@ -993,11 +994,12 @@ mod tests {
             JobModule::Passages,
             JobModule::Videos,
             JobModule::Plans,
+            JobModule::Exams,
         ]
         .iter()
         .map(|m| serde_json::to_value(m).unwrap())
         .collect();
-        assert_eq!(keys, ["wordbooks", "passages", "videos", "plans"]);
+        assert_eq!(keys, ["wordbooks", "passages", "videos", "plans", "exams"]);
     }
 
     #[test]

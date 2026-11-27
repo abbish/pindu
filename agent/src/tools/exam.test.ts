@@ -1,0 +1,107 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { itemsProblems, planProblems } from './exam.ts';
+
+type Plan = Parameters<typeof planProblems>[0];
+type Items = Parameters<typeof itemsProblems>[0];
+
+const plan = (): Plan => ({
+  understanding: '雅思学术类阅读一篇，三组题。',
+  sections: [
+    {
+      skill: 'reading',
+      title: 'Reading Passage 1',
+      timeLimitSec: 1200,
+      conversion: { kind: 'linear', max: 9 },
+      groups: [
+        {
+          typeName: 'Matching Headings',
+          instructions: 'Choose the correct heading for each paragraph.',
+          params: { prototype: 'match', reuse: false },
+          count: 4,
+          points: 1,
+          material: { source: 'new_passage', brief: 'An academic text about urban farming, 700 words', key: 'p1' },
+        },
+        {
+          typeName: 'True / False / Not Given',
+          instructions: 'Write TRUE, FALSE or NOT GIVEN.',
+          params: { prototype: 'select', options: ['True', 'False', 'Not Given'] },
+          count: 3,
+          points: 1,
+          material: { source: 'new_passage', key: 'p1' },
+        },
+      ],
+    },
+  ],
+  scale: { label: '雅思阅读', aggregate: { kind: 'average', roundTo: 0.5 } },
+});
+
+test('规划：选项池与版式可以留到出题时写；同一篇新文章的几组共用 key', () => {
+  assert.deepEqual(planProblems(plan()), []);
+});
+
+test('规划：缺材料、放错部分、取平均缺换算、共用 key 没写 brief 都会指出', () => {
+  const p = plan();
+  p.sections[0].groups[0].material = { source: 'new_passage', key: 'p2' };
+  p.sections[0].conversion = undefined;
+  p.sections.push({
+    skill: 'listening',
+    title: 'Listening',
+    conversion: { kind: 'linear', max: 9 },
+    groups: [{ typeName: 'Speak here', instructions: '', params: { prototype: 'speak', mode: 'respond', speakSec: 60 }, count: 1, points: 1, material: { source: 'none' } }],
+  });
+  const problems = planProblems(p).join('\n');
+  assert.match(problems, /新文章「p2」没有一组写了 brief/);
+  assert.match(problems, /取平均时每个部分都要有 conversion/);
+  assert.match(problems, /口头作答只能放在口语部分/);
+  assert.match(problems, /听力题组要有材料/);
+  assert.match(problems, /回答题要有评分维度/);
+});
+
+test('出题：匹配要写选项池、答案不重复；填空的版式与 blank 对上', () => {
+  const ok: Items = {
+    expected_count: 2,
+    params: { prototype: 'fill', layout: 'Name: [[1]]\n\nDay: [[2]]', maxWords: 2 },
+    items: [
+      { content: { prototype: 'fill', blank: 1 }, answer: { prototype: 'fill', accepted: ['Sarah Lee'] } },
+      { content: { prototype: 'fill', blank: 2 }, answer: { prototype: 'fill', accepted: ['Monday'] } },
+    ],
+  };
+  assert.deepEqual(itemsProblems(ok), []);
+
+  const bad: Items = {
+    expected_count: 2,
+    params: { prototype: 'match', reuse: false, bank: [{ key: 'i', text: 'A' }, { key: 'ii', text: 'B' }] },
+    items: [
+      { content: { prototype: 'match', prompt: 'Paragraph A' }, answer: { prototype: 'match', key: 'i' } },
+      { content: { prototype: 'match', prompt: 'Paragraph B' }, answer: { prototype: 'match', key: 'I' } },
+    ],
+  };
+  assert.match(itemsProblems(bad).join('\n'), /第 2 题：选项不能重复使用/);
+
+  const wrongBlanks: Items = { ...ok, items: [ok.items[0], { ...ok.items[1], content: { prototype: 'fill', blank: 1 } }] };
+  const text = itemsProblems(wrongBlanks).join('\n');
+  assert.match(text, /blank 编号重复/);
+  assert.match(text, /各题的 blank 要正好是 1 到 2/);
+});
+
+test('出题：单选只能一个答案，排序不能已经是正确顺序', () => {
+  const sub: Items = {
+    expected_count: 2,
+    params: { prototype: 'select', options: ['True', 'False', 'Not Given'] },
+    items: [
+      { content: { prototype: 'select', stem: 'A' }, answer: { prototype: 'select', correct: [0, 1] } },
+      { content: { prototype: 'select', stem: 'B' }, answer: { prototype: 'select', correct: [3] } },
+    ],
+  };
+  const text = itemsProblems(sub).join('\n');
+  assert.match(text, /第 1 题：单选题只能有一个正确答案/);
+  assert.match(text, /第 2 题：correct 要是选项的下标/);
+
+  const order: Items = {
+    expected_count: 1,
+    params: { prototype: 'order' },
+    items: [{ content: { prototype: 'order', segments: ['a', 'b', 'c'] }, answer: { prototype: 'order', order: [0, 1, 2] } }],
+  };
+  assert.match(itemsProblems(order).join('\n'), /显示的顺序不能已经是正确顺序/);
+});

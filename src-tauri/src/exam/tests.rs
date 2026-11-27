@@ -96,7 +96,8 @@ fn outline_json_from_model_parses_and_is_valid() {
     assert_eq!(
         group.material,
         GroupMaterial::NewPassage {
-            brief: "A phone call booking a hotel room".into()
+            brief: "A phone call booking a hotel room".into(),
+            key: None,
         }
     );
     // 没写 material 的默认不要材料

@@ -158,6 +158,18 @@ pub async fn delete_exam_group(app: AppHandle, group_id: i64) -> AppResult<ExamD
 pub async fn delete_exam(app: AppHandle, exam_id: i64) -> AppResult<()> {
     let logger = app.state::<Logger>();
     logger.api_request("delete_exam", Some(&format!("exam_id: {exam_id}")));
-    let result = service(&app).delete(exam_id).await;
+    let result = async {
+        let attempts = crate::repositories::exam_repository::ExamRepository::new(Arc::new(
+            app.state::<SqlitePool>().inner().clone(),
+        ))
+        .attempt_ids(exam_id)
+        .await?;
+        service(&app).delete(exam_id).await?;
+        for id in attempts {
+            crate::services::exam_grading::remove_attempt_files(&app, id);
+        }
+        Ok(())
+    }
+    .await;
     finish(&logger, "delete_exam", result)
 }

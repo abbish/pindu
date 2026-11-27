@@ -25,10 +25,11 @@ pub enum AgentTaskKind {
     Examples,
     Passage,
     Video,
+    Exam,
 }
 
 impl AgentTaskKind {
-    pub const ALL: [AgentTaskKind; 9] = [
+    pub const ALL: [AgentTaskKind; 10] = [
         AgentTaskKind::Extract,
         AgentTaskKind::Phonics,
         AgentTaskKind::Examples,
@@ -38,6 +39,7 @@ impl AgentTaskKind {
         AgentTaskKind::Chat,
         AgentTaskKind::Passage,
         AgentTaskKind::Video,
+        AgentTaskKind::Exam,
     ];
 
     pub fn key(self) -> &'static str {
@@ -51,6 +53,7 @@ impl AgentTaskKind {
             AgentTaskKind::Examples => "examples",
             AgentTaskKind::Passage => "passage",
             AgentTaskKind::Video => "video",
+            AgentTaskKind::Exam => "exam",
         }
     }
 
@@ -69,6 +72,7 @@ impl AgentTaskKind {
             AgentTaskKind::Examples => "例句补充",
             AgentTaskKind::Passage => "短文库",
             AgentTaskKind::Video => "视频库",
+            AgentTaskKind::Exam => "试卷库",
         }
     }
 
@@ -87,6 +91,7 @@ impl AgentTaskKind {
             }
             AgentTaskKind::Passage => "写阅读短文、出阅读理解题、给开放题评分、读取导入的讲义和照片；建议用能力强、能看图片的模型",
             AgentTaskKind::Video => "整理字幕、规划切分视频；没有单独设置时用「短文库」的模型",
+            AgentTaskKind::Exam => "规划模拟试卷、写材料、出题、给写作和口语评分、分析上传的样卷；出卷靠模型对各类考试的了解，建议用知识面广、能看图片的模型。没有单独设置时用「短文库」的模型",
         }
     }
 
@@ -94,6 +99,7 @@ impl AgentTaskKind {
     fn fallback(self) -> Option<AgentTaskKind> {
         match self {
             AgentTaskKind::Video => Some(AgentTaskKind::Passage),
+            AgentTaskKind::Exam => Some(AgentTaskKind::Passage),
             AgentTaskKind::Chat => Some(AgentTaskKind::Tutor),
             _ => None,
         }

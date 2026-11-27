@@ -37,6 +37,16 @@ pub struct ExamDirectionArgs {
     /// Other requirements: duration, number of questions, focus
     #[serde(default)]
     pub requirements: Option<String>,
+    /// The learner's own materials to use first: passages / clips (list_passages, get_clips) and word books
+    #[serde(default)]
+    pub materials: Vec<ExamMaterialArg>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ExamMaterialArg {
+    /// passage (a passage or a video clip) / word_book
+    pub kind: String,
+    pub id: i64,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -112,6 +122,14 @@ impl ExamDirectionArgs {
             topic: self.topic.clone(),
             requirements: self.requirements.clone(),
             sample: None,
+            materials: self
+                .materials
+                .iter()
+                .map(|m| crate::types::exam::DirectionMaterial {
+                    kind: m.kind.trim().to_string(),
+                    id: m.id,
+                })
+                .collect(),
         })
     }
 }
@@ -284,12 +302,14 @@ impl PinduTools {
     ) -> Result<CallToolResult, ErrorData> {
         let outline: ExamOutline = match serde_json::from_value(args.outline) {
             Ok(o) => o,
-            Err(e) => return needs_revision(
-                format!(
+            Err(e) => {
+                return needs_revision(
+                    format!(
                     "The outline does not match the format: {e}. See exam_prototypes for params."
                 ),
-                "核对试卷大纲的格式".to_string(),
-            ),
+                    "核对试卷大纲的格式".to_string(),
+                )
+            }
         };
         let request = SaveExamOutlineRequest {
             exam_id: args.exam_id,

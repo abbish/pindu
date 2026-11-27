@@ -147,7 +147,7 @@ impl StatisticsRepository {
                  SELECT DATE(a.at, 'localtime') AS d, COUNT(*) AS n
                  FROM activity a
                  JOIN study_plans sp ON sp.id = a.plan_id
-                 WHERE a.kind = 'passage' AND sp.deleted_at IS NULL
+                 WHERE a.kind IN ('passage', 'exam') AND sp.deleted_at IS NULL
                    AND DATE(a.at, 'localtime') >= ?
                  GROUP BY d
              ),

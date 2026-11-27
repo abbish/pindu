@@ -14,6 +14,10 @@ pub mod clip_guide;
 #[cfg(debug_assertions)]
 pub mod diagnostics;
 pub mod exam;
+pub mod exam_analysis;
+pub mod exam_attempt;
+pub mod exam_generation;
+pub mod exam_grading;
 pub mod lan_export;
 pub mod lan_import;
 pub mod lan_settings;
@@ -26,6 +30,7 @@ pub mod passage_import_files;
 pub mod passage_import_service;
 pub mod passage_rules;
 pub mod phonics_analysis;
+pub mod plan_exams;
 pub mod plan_materials;
 pub mod plan_naming;
 pub mod plan_pace;

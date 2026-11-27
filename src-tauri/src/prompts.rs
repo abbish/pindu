@@ -355,10 +355,15 @@ pub enum PromptTask {
     MaterialRead,
     Chat,
     PlanName,
+    ExamPlan,
+    ExamPassage,
+    ExamItems,
+    ExamGrade,
+    ExamAnalyze,
 }
 
 impl PromptTask {
-    pub const ALL: [PromptTask; 24] = [
+    pub const ALL: [PromptTask; 29] = [
         PromptTask::Extract,
         PromptTask::Generate,
         PromptTask::Phonics,
@@ -383,6 +388,11 @@ impl PromptTask {
         PromptTask::MaterialRead,
         PromptTask::Chat,
         PromptTask::PlanName,
+        PromptTask::ExamPlan,
+        PromptTask::ExamPassage,
+        PromptTask::ExamItems,
+        PromptTask::ExamGrade,
+        PromptTask::ExamAnalyze,
     ];
 
     pub fn key(self) -> &'static str {
@@ -411,6 +421,11 @@ impl PromptTask {
             PromptTask::MaterialRead => "material_read",
             PromptTask::Chat => "chat",
             PromptTask::PlanName => "plan_name",
+            PromptTask::ExamPlan => "exam_plan",
+            PromptTask::ExamPassage => "exam_passage",
+            PromptTask::ExamItems => "exam_items",
+            PromptTask::ExamGrade => "exam_grade",
+            PromptTask::ExamAnalyze => "exam_analyze",
         }
     }
 
@@ -440,6 +455,11 @@ impl PromptTask {
             PromptTask::MaterialRead => "素材：阅读与整理",
             PromptTask::Chat => "AI 老师对话",
             PromptTask::PlanName => "学习计划：起名字和说明",
+            PromptTask::ExamPlan => "试卷：规划结构",
+            PromptTask::ExamPassage => "试卷：写材料",
+            PromptTask::ExamItems => "试卷：出题",
+            PromptTask::ExamGrade => "试卷：写作与口语评分",
+            PromptTask::ExamAnalyze => "试卷：分析样卷",
         }
     }
 
@@ -471,6 +491,11 @@ impl PromptTask {
             PromptTask::MaterialRead => include_str!("prompts/agent/material_read.md"),
             PromptTask::Chat => include_str!("prompts/agent/tutor_chat.md"),
             PromptTask::PlanName => include_str!("prompts/agent/plan_name.md"),
+            PromptTask::ExamPlan => include_str!("prompts/agent/exam_plan.md"),
+            PromptTask::ExamPassage => include_str!("prompts/agent/exam_passage.md"),
+            PromptTask::ExamItems => include_str!("prompts/agent/exam_items.md"),
+            PromptTask::ExamGrade => include_str!("prompts/agent/exam_grade.md"),
+            PromptTask::ExamAnalyze => include_str!("prompts/agent/exam_analyze.md"),
         }
     }
 }
@@ -650,6 +675,10 @@ pub enum MessageTemplate {
     VocabSuggest,
     PassageSceneSuggest,
     PassageTargetWords,
+    ExamPlan,
+    ExamPassage,
+    ExamItems,
+    ExamGrade,
 }
 
 pub fn message(template: MessageTemplate, vars: &[(&str, &str)]) -> String {
@@ -687,6 +716,10 @@ pub fn message(template: MessageTemplate, vars: &[(&str, &str)]) -> String {
         MessageTemplate::PassageTargetWords => {
             include_str!("prompts/messages/passage_target_words.md")
         }
+        MessageTemplate::ExamPlan => include_str!("prompts/messages/exam_plan.md"),
+        MessageTemplate::ExamPassage => include_str!("prompts/messages/exam_passage.md"),
+        MessageTemplate::ExamItems => include_str!("prompts/messages/exam_items.md"),
+        MessageTemplate::ExamGrade => include_str!("prompts/messages/exam_grade.md"),
     };
     render(text, vars)
 }
@@ -858,6 +891,11 @@ mod tests {
             (PromptTask::MaterialRead, "material_read.md"),
             (PromptTask::Chat, "tutor_chat.md"),
             (PromptTask::PlanName, "plan_name.md"),
+            (PromptTask::ExamPlan, "exam_plan.md"),
+            (PromptTask::ExamPassage, "exam_passage.md"),
+            (PromptTask::ExamItems, "exam_items.md"),
+            (PromptTask::ExamGrade, "exam_grade.md"),
+            (PromptTask::ExamAnalyze, "exam_analyze.md"),
         ];
         let stopwords = crate::agent::tasks::FOCUS_STOPWORDS;
         for preset in ["primary", "secondary", "adult"] {
