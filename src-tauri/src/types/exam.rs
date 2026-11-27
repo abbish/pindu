@@ -77,18 +77,6 @@ pub enum Skill {
     Language,
 }
 
-impl Skill {
-    pub fn label(self) -> &'static str {
-        match self {
-            Skill::Reading => "阅读",
-            Skill::Listening => "听力",
-            Skill::Writing => "写作",
-            Skill::Speaking => "口语",
-            Skill::Language => "语言知识",
-        }
-    }
-}
-
 /// 口头作答的方式
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -301,6 +289,8 @@ impl ItemAnswer {
 }
 
 /// 学习者的作答
+// 作答与成绩（B4）接上之前没有调用方
+#[allow(dead_code)]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(
     tag = "prototype",
@@ -333,6 +323,7 @@ pub enum ItemResponse {
     },
 }
 
+#[allow(dead_code)]
 impl ItemResponse {
     pub fn prototype(&self) -> Prototype {
         match self {
@@ -380,6 +371,9 @@ pub enum GroupMaterial {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct OutlineGroup {
+    /// 已保存的题组的编号；新的为空（模型规划时不写）。改大纲时带着它，题目没受影响的就保留
+    #[serde(default)]
+    pub id: Option<Id>,
     /// 题型名称，如「标题匹配」「Matching Headings」
     pub type_name: String,
     /// 给学习者的作答说明
@@ -407,6 +401,9 @@ pub struct OutlineGroup {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct OutlineSection {
+    /// 已保存的部分的编号；新的为空
+    #[serde(default)]
+    pub id: Option<Id>,
     pub skill: Skill,
     pub title: String,
     #[serde(default)]
@@ -482,6 +479,7 @@ pub struct ExamScale {
 }
 
 /// 换算后的参考分
+#[allow(dead_code)]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ReportedScore {
@@ -491,4 +489,169 @@ pub struct ReportedScore {
     pub max: Option<f64>,
     /// 各部分换算后的分数（没有换算的为 None）
     pub sections: Vec<Option<f64>>,
+}
+
+// ==================== 试卷（存储与命令） ====================
+
+/// 出卷方向：每一项都是提示词里的一个变量（plan §3.2）
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExamDirection {
+    /// 参照的考试（自由文字，如「雅思学术类」「江苏中考」）；为空按水平与要求设计
+    #[serde(default)]
+    pub exam_style: Option<String>,
+    /// 要考的技能
+    #[serde(default)]
+    pub skills: Vec<Skill>,
+    /// 难度（自由文字，如「比真题简单一些」）
+    #[serde(default)]
+    pub difficulty: Option<String>,
+    /// 主题
+    #[serde(default)]
+    pub topic: Option<String>,
+    /// 其它要求（时长、题量、侧重点……）
+    #[serde(default)]
+    pub requirements: Option<String>,
+    /// 样卷分析出的结构描述（上传样卷后写入，规划时优先于模型自己的了解）
+    #[serde(default)]
+    pub sample: Option<String>,
+}
+
+/// 试卷列表项
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExamSummary {
+    pub id: Id,
+    pub title: String,
+    pub description: Option<String>,
+    pub status: String,
+    pub exam_style: Option<String>,
+    pub skills: Vec<Skill>,
+    pub section_count: i64,
+    pub group_count: i64,
+    /// 还没出好题的题组数
+    pub pending_groups: i64,
+    pub item_count: i64,
+    pub total_score: f64,
+    /// 各部分限时之和（秒）；都没限时为空
+    pub time_limit_sec: Option<i64>,
+    pub tags: Vec<crate::types::material::Tag>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+/// 一道已保存的小题
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExamItem {
+    pub id: Id,
+    pub content: ItemContent,
+    pub answer: ItemAnswer,
+    pub explanation: Option<String>,
+}
+
+/// 已保存的题组：大纲里的题组 + 出题状态 + 小题
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExamGroupDetail {
+    #[serde(flatten)]
+    pub group: OutlineGroup,
+    /// pending 还没出题 / ready 出好了 / failed 出题失败
+    pub status: String,
+    pub error: Option<String>,
+    pub items: Vec<ExamItem>,
+}
+
+/// 已保存的部分
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExamSectionDetail {
+    pub id: Id,
+    pub skill: Skill,
+    pub title: String,
+    pub instructions: Option<String>,
+    pub time_limit_sec: Option<u32>,
+    pub conversion: Option<SectionConversion>,
+    pub groups: Vec<ExamGroupDetail>,
+}
+
+/// 试卷详情（含答案，给详情页与 AI 老师；作答页另有不含答案的版本）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExamDetail {
+    #[serde(flatten)]
+    pub summary: ExamSummary,
+    pub direction: ExamDirection,
+    /// 模型对这场考试的理解（Markdown）
+    pub understanding: Option<String>,
+    pub scale: Option<ExamScale>,
+    pub model_name: Option<String>,
+    pub sections: Vec<ExamSectionDetail>,
+}
+
+/// 一种作答原型的说明（界面的大纲编辑、AI 老师拼大纲时看）
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrototypeInfo {
+    pub prototype: Prototype,
+    pub label: String,
+    pub description: String,
+    /// 代码能否判分（书面 / 口头作答由 AI 评分）
+    pub objective: bool,
+    /// 一个题组的 params 示例
+    pub params_example: serde_json::Value,
+    /// 一道小题的示例（content + answer）
+    pub item_example: serde_json::Value,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateExamRequest {
+    /// 为空时按参照的考试起名
+    #[serde(default)]
+    pub title: Option<String>,
+    pub direction: ExamDirection,
+    /// 照这份试卷的结构（复制部分与题组，不复制题目）
+    #[serde(default)]
+    pub copy_from_exam_id: Option<Id>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateExamDirectionRequest {
+    pub exam_id: Id,
+    pub direction: ExamDirection,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateExamInfoRequest {
+    pub exam_id: Id,
+    pub title: String,
+    #[serde(default)]
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveExamOutlineRequest {
+    pub exam_id: Id,
+    pub outline: ExamOutline,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddExamQuestionSetRequest {
+    pub exam_id: Id,
+    pub set_id: Id,
+    /// 放进哪个部分；为空时按题组的练习方式新建一个部分
+    #[serde(default)]
+    pub section_id: Option<Id>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateExamItemRequest {
+    pub item_id: Id,
+    pub item: ItemDraft,
 }

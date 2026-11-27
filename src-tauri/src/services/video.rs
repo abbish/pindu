@@ -413,6 +413,10 @@ pub async fn delete(
             in_plans.join("」「")
         )));
     }
+    for clip in &clips {
+        crate::services::exam::ExamService::check_passage_unused(pool.clone(), clip.passage_id)
+            .await?;
+    }
     let passages = crate::repositories::passage_repository::PassageRepository::new(pool.clone());
     for clip in &clips {
         passages.delete(clip.passage_id).await?;

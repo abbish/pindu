@@ -19,6 +19,7 @@ use sqlx::SqlitePool;
 use std::sync::Arc;
 use tauri::{AppHandle, Manager};
 
+mod exams;
 mod organize;
 mod passages;
 mod plans;
@@ -425,6 +426,7 @@ impl PinduTools {
             + Self::plans_router()
             + Self::videos_router()
             + Self::organize_router()
+            + Self::exams_router()
     }
 
     /// 给模型的工具清单：展开嵌套 schema 的引用，加上 `reason`

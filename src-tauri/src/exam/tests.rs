@@ -219,6 +219,7 @@ fn blank_markers_are_read_in_order() {
 
 fn group(params: GroupParams, count: u32) -> OutlineGroup {
     OutlineGroup {
+        id: None,
         type_name: "题".into(),
         instructions: String::new(),
         params,
@@ -739,6 +740,7 @@ fn q(kind: &str, stem: &str, options: &[&str], answer: Option<&str>) -> PassageQ
 
 fn as_outline_group(m: &MappedGroup) -> OutlineGroup {
     OutlineGroup {
+        id: None,
         type_name: m.type_name.clone(),
         instructions: m.instructions.clone(),
         params: m.params.clone(),

@@ -3,6 +3,7 @@
  * 程序只固定作答原型；考试的结构与题型由模型按出卷方向给出，写在大纲里。
  */
 import type { Id } from './common';
+import type { Tag } from './material';
 
 /** 作答原型：选择 / 匹配 / 填空 / 排序 / 书面作答 / 口头作答 */
 export type Prototype = 'select' | 'match' | 'fill' | 'order' | 'write' | 'speak';
@@ -121,6 +122,8 @@ export type GroupMaterial =
 
 /** 大纲里的一个题组 */
 export interface OutlineGroup {
+  /** 已保存的题组的编号；新的为 null */
+  id?: Id | null;
   /** 题型名称（考试里的叫法） */
   typeName: string;
   /** 给学习者的作答说明 */
@@ -152,6 +155,8 @@ export interface ScaleStep {
 
 /** 大纲里的一个部分 */
 export interface OutlineSection {
+  /** 已保存的部分的编号；新的为 null */
+  id?: Id | null;
   skill: Skill;
   title: string;
   instructions: string | null;
@@ -207,3 +212,129 @@ export const SKILL_LABEL: Record<Skill, string> = {
   speaking: '口语',
   language: '语言知识',
 };
+
+// ==================== 试卷（存储与命令） ====================
+
+/** 出卷方向：每一项都是提示词里的一个变量 */
+export interface ExamDirection {
+  /** 参照的考试（自由文字，如「雅思学术类」）；为空按水平与要求设计 */
+  examStyle: string | null;
+  skills: Skill[];
+  /** 难度（自由文字） */
+  difficulty: string | null;
+  topic: string | null;
+  /** 其它要求（时长、题量、侧重点……） */
+  requirements: string | null;
+  /** 样卷分析出的结构描述 */
+  sample: string | null;
+}
+
+/** 试卷状态：draft 还有题组没出题；ready 全部出好，可以考 */
+export type ExamStatus = 'draft' | 'ready';
+
+/** 试卷列表项 */
+export interface ExamSummary {
+  id: Id;
+  title: string;
+  description: string | null;
+  status: ExamStatus;
+  examStyle: string | null;
+  skills: Skill[];
+  sectionCount: number;
+  groupCount: number;
+  /** 还没出好题的题组数 */
+  pendingGroups: number;
+  itemCount: number;
+  totalScore: number;
+  /** 各部分限时之和（秒）；都没限时为 null */
+  timeLimitSec: number | null;
+  tags: Tag[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** 一道已保存的小题 */
+export interface ExamItem {
+  id: Id;
+  content: ItemContent;
+  answer: ItemAnswer;
+  explanation: string | null;
+}
+
+/** 题组的出题状态 */
+export type ExamGroupStatus = 'pending' | 'ready' | 'failed';
+
+/** 已保存的题组：大纲里的题组 + 出题状态 + 小题 */
+export interface ExamGroupDetail extends OutlineGroup {
+  status: ExamGroupStatus;
+  error: string | null;
+  items: ExamItem[];
+}
+
+/** 已保存的部分 */
+export interface ExamSectionDetail {
+  id: Id;
+  skill: Skill;
+  title: string;
+  instructions: string | null;
+  timeLimitSec: number | null;
+  conversion: SectionConversion | null;
+  groups: ExamGroupDetail[];
+}
+
+/** 试卷详情（含答案） */
+export interface ExamDetail extends ExamSummary {
+  direction: ExamDirection;
+  /** 模型对这场考试的理解（Markdown） */
+  understanding: string | null;
+  scale: ExamScale | null;
+  modelName: string | null;
+  sections: ExamSectionDetail[];
+}
+
+/** 一种作答原型的说明与示例 */
+export interface PrototypeInfo {
+  prototype: Prototype;
+  label: string;
+  description: string;
+  /** 代码能否判分 */
+  objective: boolean;
+  paramsExample: GroupParams;
+  itemExample: ItemDraft;
+}
+
+export interface CreateExamRequest {
+  /** 为空时按参照的考试起名 */
+  title?: string | null;
+  direction: ExamDirection;
+  /** 照这份试卷的结构（不复制题目） */
+  copyFromExamId?: Id | null;
+}
+
+export interface UpdateExamDirectionRequest {
+  examId: Id;
+  direction: ExamDirection;
+}
+
+export interface UpdateExamInfoRequest {
+  examId: Id;
+  title: string;
+  description?: string | null;
+}
+
+export interface SaveExamOutlineRequest {
+  examId: Id;
+  outline: ExamOutline;
+}
+
+export interface AddExamQuestionSetRequest {
+  examId: Id;
+  setId: Id;
+  /** 放进哪个部分；为空按题组的练习方式新建一个部分 */
+  sectionId?: Id | null;
+}
+
+export interface UpdateExamItemRequest {
+  itemId: Id;
+  item: ItemDraft;
+}

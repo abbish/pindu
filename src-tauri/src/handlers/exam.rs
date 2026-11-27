@@ -1,0 +1,163 @@
+//! 试卷（模拟考试）命令：新建、出卷方向、大纲、复制已有题组、改题、删除。
+//! 界面与 AI 老师（`mcp/tools/exams.rs`）调同一组。
+
+use super::finish;
+use crate::error::AppResult;
+use crate::logger::Logger;
+use crate::services::exam::{self, ExamService};
+use crate::types::exam::{
+    AddExamQuestionSetRequest, CreateExamRequest, ExamDetail, ExamSummary, PrototypeInfo,
+    SaveExamOutlineRequest, UpdateExamDirectionRequest, UpdateExamInfoRequest,
+    UpdateExamItemRequest,
+};
+use sqlx::SqlitePool;
+use std::sync::Arc;
+use tauri::{AppHandle, Manager};
+
+fn service(app: &AppHandle) -> ExamService {
+    ExamService::new(
+        Arc::new(app.state::<SqlitePool>().inner().clone()),
+        Arc::new(app.state::<Logger>().inner().clone()),
+    )
+}
+
+/// 作答原型的说明与示例（大纲编辑、AI 老师拼大纲时看）
+#[tauri::command]
+pub async fn get_exam_prototypes(app: AppHandle) -> AppResult<Vec<PrototypeInfo>> {
+    let logger = app.state::<Logger>();
+    logger.api_request("get_exam_prototypes", None);
+    finish(&logger, "get_exam_prototypes", Ok(exam::prototypes()))
+}
+
+/// 试卷库：全部试卷（最近改过的在前）
+#[tauri::command]
+pub async fn get_exams(app: AppHandle) -> AppResult<Vec<ExamSummary>> {
+    let logger = app.state::<Logger>();
+    logger.api_request("get_exams", None);
+    let result = service(&app).list().await;
+    finish(&logger, "get_exams", result)
+}
+
+/// 试卷详情：出卷方向、模型的理解、部分 → 题组 → 题目（含答案）
+#[tauri::command]
+pub async fn get_exam(app: AppHandle, exam_id: i64) -> AppResult<ExamDetail> {
+    let logger = app.state::<Logger>();
+    logger.api_request("get_exam", Some(&format!("exam_id: {exam_id}")));
+    let result = service(&app).get(exam_id).await;
+    finish(&logger, "get_exam", result)
+}
+
+/// 新建试卷（草稿）；`copyFromExamId` 照那份试卷的结构
+#[tauri::command]
+pub async fn create_exam(app: AppHandle, request: CreateExamRequest) -> AppResult<ExamDetail> {
+    let logger = app.state::<Logger>();
+    logger.api_request(
+        "create_exam",
+        Some(&format!(
+            "style: {:?}, skills: {:?}, copy_from: {:?}",
+            request.direction.exam_style, request.direction.skills, request.copy_from_exam_id
+        )),
+    );
+    let result = service(&app).create(&request).await;
+    finish(&logger, "create_exam", result)
+}
+
+/// 改出卷方向
+#[tauri::command]
+pub async fn update_exam_direction(
+    app: AppHandle,
+    request: UpdateExamDirectionRequest,
+) -> AppResult<ExamDetail> {
+    let logger = app.state::<Logger>();
+    logger.api_request(
+        "update_exam_direction",
+        Some(&format!("exam_id: {}", request.exam_id)),
+    );
+    let result = service(&app).update_direction(&request).await;
+    finish(&logger, "update_exam_direction", result)
+}
+
+/// 改名称与说明
+#[tauri::command]
+pub async fn update_exam_info(
+    app: AppHandle,
+    request: UpdateExamInfoRequest,
+) -> AppResult<ExamDetail> {
+    let logger = app.state::<Logger>();
+    logger.api_request(
+        "update_exam_info",
+        Some(&format!("exam_id: {}", request.exam_id)),
+    );
+    let result = service(&app).update_info(&request).await;
+    finish(&logger, "update_exam_info", result)
+}
+
+/// 整体替换大纲（题目没受影响的题组保留题目）
+#[tauri::command]
+pub async fn save_exam_outline(
+    app: AppHandle,
+    request: SaveExamOutlineRequest,
+) -> AppResult<ExamDetail> {
+    let logger = app.state::<Logger>();
+    logger.api_request(
+        "save_exam_outline",
+        Some(&format!(
+            "exam_id: {}, sections: {}",
+            request.exam_id,
+            request.outline.sections.len()
+        )),
+    );
+    let result = service(&app).save_outline(&request).await;
+    finish(&logger, "save_exam_outline", result)
+}
+
+/// 复制一套已有题组进试卷
+#[tauri::command]
+pub async fn add_exam_question_set(
+    app: AppHandle,
+    request: AddExamQuestionSetRequest,
+) -> AppResult<ExamDetail> {
+    let logger = app.state::<Logger>();
+    logger.api_request(
+        "add_exam_question_set",
+        Some(&format!(
+            "exam_id: {}, set_id: {}, section_id: {:?}",
+            request.exam_id, request.set_id, request.section_id
+        )),
+    );
+    let result = service(&app).add_question_set(&request).await;
+    finish(&logger, "add_exam_question_set", result)
+}
+
+/// 改一道题
+#[tauri::command]
+pub async fn update_exam_item(
+    app: AppHandle,
+    request: UpdateExamItemRequest,
+) -> AppResult<ExamDetail> {
+    let logger = app.state::<Logger>();
+    logger.api_request(
+        "update_exam_item",
+        Some(&format!("item_id: {}", request.item_id)),
+    );
+    let result = service(&app).update_item(&request).await;
+    finish(&logger, "update_exam_item", result)
+}
+
+/// 删一组题
+#[tauri::command]
+pub async fn delete_exam_group(app: AppHandle, group_id: i64) -> AppResult<ExamDetail> {
+    let logger = app.state::<Logger>();
+    logger.api_request("delete_exam_group", Some(&format!("group_id: {group_id}")));
+    let result = service(&app).delete_group(group_id).await;
+    finish(&logger, "delete_exam_group", result)
+}
+
+/// 删除试卷（连同作答记录）
+#[tauri::command]
+pub async fn delete_exam(app: AppHandle, exam_id: i64) -> AppResult<()> {
+    let logger = app.state::<Logger>();
+    logger.api_request("delete_exam", Some(&format!("exam_id: {exam_id}")));
+    let result = service(&app).delete(exam_id).await;
+    finish(&logger, "delete_exam", result)
+}

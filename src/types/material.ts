@@ -16,10 +16,12 @@ export interface TagUsage extends Tag {
   clips: number;
   /** 原始视频 */
   videos: number;
+  /** 试卷 */
+  exams: number;
 }
 
 /** 素材种类（存储上的；视频切片的标签存在 passage 下） */
-export type MaterialKind = 'word_book' | 'passage' | 'video';
+export type MaterialKind = 'word_book' | 'passage' | 'video' | 'exam';
 
 /** 列表上的素材类别（标签筛选按它计数）：切片与短文分开 */
 export type MaterialListKind = 'word_book' | 'passage' | 'clip' | 'video';

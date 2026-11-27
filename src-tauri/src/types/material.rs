@@ -22,6 +22,8 @@ pub struct TagUsage {
     pub clips: i64,
     /// 原始视频
     pub videos: i64,
+    /// 试卷
+    pub exams: i64,
 }
 
 /// 素材种类：material_tags.kind
@@ -31,6 +33,8 @@ pub enum MaterialKind {
     WordBook,
     Passage,
     Video,
+    /// 试卷（迁移 080）
+    Exam,
 }
 
 impl MaterialKind {
@@ -39,6 +43,7 @@ impl MaterialKind {
             MaterialKind::WordBook => "word_book",
             MaterialKind::Passage => "passage",
             MaterialKind::Video => "video",
+            MaterialKind::Exam => "exam",
         }
     }
 
@@ -47,6 +52,7 @@ impl MaterialKind {
             "word_book" => Some(MaterialKind::WordBook),
             "passage" => Some(MaterialKind::Passage),
             "video" => Some(MaterialKind::Video),
+            "exam" => Some(MaterialKind::Exam),
             _ => None,
         }
     }

@@ -154,6 +154,7 @@ impl PassageService {
 
     /// 删除短文：被没结束的计划用着时不能删；只被已结束的计划用到时，计划里的这项任务与作答一并删除
     pub async fn delete(&self, id: Id) -> AppResult<()> {
+        crate::services::exam::ExamService::check_passage_unused(self.pool.clone(), id).await?;
         let plans = PlanPassageRepository::new(self.pool.clone())
             .unfinished_plans_using_passage(id)
             .await?;

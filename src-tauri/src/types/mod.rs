@@ -7,8 +7,6 @@
 
 pub mod ai_model;
 pub mod common;
-// 试卷类型（feat/exam-library B1）：B2 接上 service 之前还没有调用方
-#[allow(dead_code)]
 pub mod exam;
 pub mod lan;
 pub mod material;

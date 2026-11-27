@@ -13,6 +13,7 @@ pub mod clip_alignment;
 pub mod clip_guide;
 #[cfg(debug_assertions)]
 pub mod diagnostics;
+pub mod exam;
 pub mod lan_export;
 pub mod lan_import;
 pub mod lan_settings;

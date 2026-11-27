@@ -31,6 +31,7 @@ pub mod calendar;
 #[cfg(debug_assertions)]
 pub mod diagnostics;
 pub mod dictation;
+pub mod exam;
 pub mod jobs;
 pub mod lan;
 pub mod material;
@@ -60,6 +61,7 @@ pub use calendar::*;
 #[cfg(debug_assertions)]
 pub use diagnostics::*;
 pub use dictation::*;
+pub use exam::*;
 pub use jobs::*;
 pub use lan::*;
 pub use material::*;

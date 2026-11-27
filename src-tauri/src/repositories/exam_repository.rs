@@ -1,0 +1,648 @@
+//! 试卷的数据访问：exams / exam_sections / exam_groups / exam_items 的唯一 SQL owner（迁移 079）。
+//! 作答（exam_attempts / exam_responses）在 B4 加。
+
+use crate::error::{AppError, AppResult};
+use crate::repositories::tag_repository::TagRepository;
+use crate::types::common::Id;
+use crate::types::exam::{
+    ExamDirection, ExamGroupDetail, ExamItem, ExamScale, ExamSectionDetail, ExamSummary,
+    GroupMaterial, ItemDraft, OutlineGroup, OutlineSection, Skill,
+};
+use crate::types::material::MaterialKind;
+use serde::de::DeserializeOwned;
+use serde::Serialize;
+use sqlx::sqlite::SqliteRow;
+use sqlx::{Row, SqliteConnection, SqlitePool};
+use std::sync::Arc;
+
+fn json<T: Serialize>(value: &T) -> AppResult<String> {
+    serde_json::to_string(value).map_err(|e| AppError::InternalError(e.to_string()))
+}
+
+/// 读出 JSON 列：存进去的都经过校验，读不出来说明数据坏了，报内部错误而不是悄悄换成默认值
+fn from_json<T: DeserializeOwned>(raw: &str, what: &str) -> AppResult<T> {
+    serde_json::from_str(raw)
+        .map_err(|e| AppError::InternalError(format!("试卷数据读不出来（{what}）：{e}")))
+}
+
+fn opt_json<T: DeserializeOwned>(raw: Option<String>, what: &str) -> AppResult<Option<T>> {
+    raw.map(|r| from_json(&r, what)).transpose()
+}
+
+fn skill_from(raw: &str) -> AppResult<Skill> {
+    from_json(&format!("\"{raw}\""), "技能")
+}
+
+fn skill_str(skill: Skill) -> AppResult<String> {
+    Ok(json(&skill)?.trim_matches('"').to_string())
+}
+
+/// 材料里引用的短文（存进 passage_id 列，删除短文前据此检查）
+fn passage_of(material: &GroupMaterial) -> Option<Id> {
+    match material {
+        GroupMaterial::Passage { passage_id } => Some(*passage_id),
+        _ => None,
+    }
+}
+
+/// 试卷行（不含结构）
+#[derive(Debug, Clone)]
+pub struct ExamRow {
+    pub id: Id,
+    pub title: String,
+    pub description: Option<String>,
+    pub status: String,
+    pub direction: ExamDirection,
+    pub understanding: Option<String>,
+    pub scale: Option<ExamScale>,
+    pub model_name: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+const SUMMARY_SELECT: &str = "SELECT e.id, e.title, e.description, e.status, e.direction, e.understanding,
+        e.scale, e.model_name, e.created_at, e.updated_at,
+        (SELECT COUNT(*) FROM exam_sections s WHERE s.exam_id = e.id) AS section_count,
+        (SELECT COUNT(*) FROM exam_groups g JOIN exam_sections s ON s.id = g.section_id
+          WHERE s.exam_id = e.id) AS group_count,
+        (SELECT COUNT(*) FROM exam_groups g JOIN exam_sections s ON s.id = g.section_id
+          WHERE s.exam_id = e.id AND g.status != 'ready') AS pending_groups,
+        (SELECT COALESCE(SUM(g.count), 0) FROM exam_groups g JOIN exam_sections s ON s.id = g.section_id
+          WHERE s.exam_id = e.id) AS item_count,
+        (SELECT COALESCE(SUM(g.count * g.points), 0.0) FROM exam_groups g
+          JOIN exam_sections s ON s.id = g.section_id WHERE s.exam_id = e.id) AS total_score,
+        (SELECT SUM(s.time_limit_sec) FROM exam_sections s WHERE s.exam_id = e.id) AS time_limit_sec
+     FROM exams e";
+
+fn row_to_exam(r: &SqliteRow) -> AppResult<ExamRow> {
+    Ok(ExamRow {
+        id: r.get("id"),
+        title: r.get("title"),
+        description: r.get("description"),
+        status: r.get("status"),
+        direction: from_json(&r.get::<String, _>("direction"), "出卷方向")?,
+        understanding: r.get("understanding"),
+        scale: opt_json(r.get("scale"), "参考分")?,
+        model_name: r.get("model_name"),
+        created_at: r.get("created_at"),
+        updated_at: r.get("updated_at"),
+    })
+}
+
+fn row_to_summary(r: &SqliteRow) -> AppResult<(ExamRow, ExamSummary)> {
+    let exam = row_to_exam(r)?;
+    let summary = ExamSummary {
+        id: exam.id,
+        title: exam.title.clone(),
+        description: exam.description.clone(),
+        status: exam.status.clone(),
+        exam_style: exam.direction.exam_style.clone(),
+        skills: exam.direction.skills.clone(),
+        section_count: r.get("section_count"),
+        group_count: r.get("group_count"),
+        pending_groups: r.get("pending_groups"),
+        item_count: r.get("item_count"),
+        total_score: r.get("total_score"),
+        time_limit_sec: r.get("time_limit_sec"),
+        tags: Vec::new(),
+        created_at: exam.created_at.clone(),
+        updated_at: exam.updated_at.clone(),
+    };
+    Ok((exam, summary))
+}
+
+fn row_to_group(r: &SqliteRow) -> AppResult<ExamGroupDetail> {
+    let plays: Option<i64> = r.get("plays");
+    Ok(ExamGroupDetail {
+        group: OutlineGroup {
+            id: Some(r.get("id")),
+            type_name: r.get("type_name"),
+            instructions: r.get("instructions"),
+            params: from_json(&r.get::<String, _>("params"), "题组参数")?,
+            count: r.get::<i64, _>("count") as u32,
+            points: r.get("points"),
+            material: from_json(&r.get::<String, _>("material"), "题组材料")?,
+            brief: r.get("brief"),
+            plays: plays.map(|p| p as u32),
+            source_set_id: r.get("source_set_id"),
+        },
+        status: r.get("status"),
+        error: r.get("error"),
+        items: Vec::new(),
+    })
+}
+
+fn row_to_item(r: &SqliteRow) -> AppResult<ExamItem> {
+    Ok(ExamItem {
+        id: r.get("id"),
+        content: from_json(&r.get::<String, _>("content"), "题目内容")?,
+        answer: from_json(&r.get::<String, _>("answer"), "答案")?,
+        explanation: r.get("explanation"),
+    })
+}
+
+pub struct ExamRepository {
+    pool: Arc<SqlitePool>,
+}
+
+impl ExamRepository {
+    pub fn new(pool: Arc<SqlitePool>) -> Self {
+        Self { pool }
+    }
+
+    pub async fn begin(&self) -> AppResult<sqlx::Transaction<'static, sqlx::Sqlite>> {
+        Ok(self.pool.begin().await?)
+    }
+
+    // ---------- 试卷 ----------
+
+    pub async fn insert_exam_conn(
+        conn: &mut SqliteConnection,
+        title: &str,
+        description: Option<&str>,
+        direction: &ExamDirection,
+        scale: Option<&ExamScale>,
+    ) -> AppResult<Id> {
+        let now = crate::time::now_utc();
+        let id = sqlx::query(
+            "INSERT INTO exams (title, description, direction, status, scale, created_at, updated_at)
+             VALUES (?, ?, ?, 'draft', ?, ?, ?)",
+        )
+        .bind(title)
+        .bind(description)
+        .bind(json(direction)?)
+        .bind(scale.map(json).transpose()?)
+        .bind(&now)
+        .bind(&now)
+        .execute(&mut *conn)
+        .await?
+        .last_insert_rowid();
+        Ok(id)
+    }
+
+    /// 列表（最近改过的在前），带标签
+    pub async fn list(&self) -> AppResult<Vec<ExamSummary>> {
+        let rows = sqlx::query(&format!(
+            "{SUMMARY_SELECT} ORDER BY e.updated_at DESC, e.id DESC"
+        ))
+        .fetch_all(self.pool.as_ref())
+        .await?;
+        let mut tags = TagRepository::new(self.pool.clone())
+            .tags_of_kind(MaterialKind::Exam)
+            .await?;
+        rows.iter()
+            .map(|r| {
+                let (_, mut summary) = row_to_summary(r)?;
+                summary.tags = tags.remove(&summary.id).unwrap_or_default();
+                Ok(summary)
+            })
+            .collect()
+    }
+
+    /// 试卷行与列表项；不存在返回 None
+    pub async fn find(&self, id: Id) -> AppResult<Option<(ExamRow, ExamSummary)>> {
+        let row = sqlx::query(&format!("{SUMMARY_SELECT} WHERE e.id = ?"))
+            .bind(id)
+            .fetch_optional(self.pool.as_ref())
+            .await?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let (exam, mut summary) = row_to_summary(&row)?;
+        summary.tags = TagRepository::new(self.pool.clone())
+            .tags_of(MaterialKind::Exam, id)
+            .await?;
+        Ok(Some((exam, summary)))
+    }
+
+    /// 部分 → 题组 → 小题，按顺序
+    pub async fn structure(&self, exam_id: Id) -> AppResult<Vec<ExamSectionDetail>> {
+        let mut conn = self.pool.acquire().await?;
+        Self::structure_conn(&mut conn, exam_id).await
+    }
+
+    pub async fn structure_conn(
+        conn: &mut SqliteConnection,
+        exam_id: Id,
+    ) -> AppResult<Vec<ExamSectionDetail>> {
+        let section_rows = sqlx::query(
+            "SELECT id, skill, title, instructions, time_limit_sec, conversion
+             FROM exam_sections WHERE exam_id = ? ORDER BY sort_order, id",
+        )
+        .bind(exam_id)
+        .fetch_all(&mut *conn)
+        .await?;
+        let mut sections = Vec::with_capacity(section_rows.len());
+        for r in &section_rows {
+            let limit: Option<i64> = r.get("time_limit_sec");
+            sections.push(ExamSectionDetail {
+                id: r.get("id"),
+                skill: skill_from(&r.get::<String, _>("skill"))?,
+                title: r.get("title"),
+                instructions: r.get("instructions"),
+                time_limit_sec: limit.map(|t| t as u32),
+                conversion: opt_json(r.get("conversion"), "部分换算")?,
+                groups: Vec::new(),
+            });
+        }
+        let group_rows = sqlx::query(
+            "SELECT g.id, g.section_id, g.type_name, g.instructions, g.params, g.count, g.points,
+                    g.material, g.brief, g.plays, g.source_set_id, g.status, g.error
+             FROM exam_groups g JOIN exam_sections s ON s.id = g.section_id
+             WHERE s.exam_id = ? ORDER BY s.sort_order, s.id, g.sort_order, g.id",
+        )
+        .bind(exam_id)
+        .fetch_all(&mut *conn)
+        .await?;
+        let item_rows = sqlx::query(
+            "SELECT i.id, i.group_id, i.content, i.answer, i.explanation
+             FROM exam_items i JOIN exam_groups g ON g.id = i.group_id
+             JOIN exam_sections s ON s.id = g.section_id
+             WHERE s.exam_id = ? ORDER BY i.group_id, i.sort_order, i.id",
+        )
+        .bind(exam_id)
+        .fetch_all(&mut *conn)
+        .await?;
+        let mut items: std::collections::HashMap<Id, Vec<ExamItem>> =
+            std::collections::HashMap::new();
+        for r in &item_rows {
+            items
+                .entry(r.get("group_id"))
+                .or_default()
+                .push(row_to_item(r)?);
+        }
+        for r in &group_rows {
+            let section_id: Id = r.get("section_id");
+            let mut group = row_to_group(r)?;
+            group.items = group
+                .group
+                .id
+                .and_then(|id| items.remove(&id))
+                .unwrap_or_default();
+            if let Some(section) = sections.iter_mut().find(|s| s.id == section_id) {
+                section.groups.push(group);
+            }
+        }
+        Ok(sections)
+    }
+
+    pub async fn update_info(
+        &self,
+        id: Id,
+        title: &str,
+        description: Option<&str>,
+    ) -> AppResult<bool> {
+        let n =
+            sqlx::query("UPDATE exams SET title = ?, description = ?, updated_at = ? WHERE id = ?")
+                .bind(title)
+                .bind(description)
+                .bind(crate::time::now_utc())
+                .bind(id)
+                .execute(self.pool.as_ref())
+                .await?
+                .rows_affected();
+        Ok(n > 0)
+    }
+
+    pub async fn update_direction(&self, id: Id, direction: &ExamDirection) -> AppResult<bool> {
+        let n = sqlx::query("UPDATE exams SET direction = ?, updated_at = ? WHERE id = ?")
+            .bind(json(direction)?)
+            .bind(crate::time::now_utc())
+            .bind(id)
+            .execute(self.pool.as_ref())
+            .await?
+            .rows_affected();
+        Ok(n > 0)
+    }
+
+    pub async fn update_scale_conn(
+        conn: &mut SqliteConnection,
+        id: Id,
+        scale: Option<&ExamScale>,
+    ) -> AppResult<()> {
+        sqlx::query("UPDATE exams SET scale = ?, updated_at = ? WHERE id = ?")
+            .bind(scale.map(json).transpose()?)
+            .bind(crate::time::now_utc())
+            .bind(id)
+            .execute(&mut *conn)
+            .await?;
+        Ok(())
+    }
+
+    /// 按题组状态重算试卷状态：至少一组、全部出好题才是 ready
+    pub async fn refresh_status_conn(conn: &mut SqliteConnection, id: Id) -> AppResult<()> {
+        sqlx::query(
+            "UPDATE exams SET updated_at = ?, status = CASE
+                 WHEN EXISTS (SELECT 1 FROM exam_groups g JOIN exam_sections s ON s.id = g.section_id
+                              WHERE s.exam_id = exams.id)
+                  AND NOT EXISTS (SELECT 1 FROM exam_groups g JOIN exam_sections s ON s.id = g.section_id
+                              WHERE s.exam_id = exams.id AND g.status != 'ready')
+                 THEN 'ready' ELSE 'draft' END
+             WHERE id = ?",
+        )
+        .bind(crate::time::now_utc())
+        .bind(id)
+        .execute(&mut *conn)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn delete(&self, id: Id) -> AppResult<bool> {
+        let n = sqlx::query("DELETE FROM exams WHERE id = ?")
+            .bind(id)
+            .execute(self.pool.as_ref())
+            .await?
+            .rows_affected();
+        Ok(n > 0)
+    }
+
+    /// 用到某篇短文的试卷名
+    pub async fn exams_using_passage(&self, passage_id: Id) -> AppResult<Vec<String>> {
+        Ok(sqlx::query_scalar(
+            "SELECT DISTINCT e.title FROM exams e JOIN exam_sections s ON s.exam_id = e.id
+             JOIN exam_groups g ON g.section_id = s.id WHERE g.passage_id = ? ORDER BY e.title",
+        )
+        .bind(passage_id)
+        .fetch_all(self.pool.as_ref())
+        .await?)
+    }
+
+    /// 这些短文里存在的（词汇本的练习载体不算短文）
+    pub async fn existing_passages(&self, ids: &[Id]) -> AppResult<Vec<Id>> {
+        let mut found = Vec::new();
+        for id in ids {
+            let n: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM passages WHERE id = ? AND word_book_id IS NULL",
+            )
+            .bind(id)
+            .fetch_one(self.pool.as_ref())
+            .await?;
+            if n > 0 {
+                found.push(*id);
+            }
+        }
+        Ok(found)
+    }
+
+    /// 这些词汇本里存在且没删除的
+    pub async fn existing_books(&self, ids: &[Id]) -> AppResult<Vec<Id>> {
+        let mut found = Vec::new();
+        for id in ids {
+            let n: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM word_books WHERE id = ? AND deleted_at IS NULL",
+            )
+            .bind(id)
+            .fetch_one(self.pool.as_ref())
+            .await?;
+            if n > 0 {
+                found.push(*id);
+            }
+        }
+        Ok(found)
+    }
+
+    // ---------- 部分与题组 ----------
+
+    pub async fn insert_section_conn(
+        conn: &mut SqliteConnection,
+        exam_id: Id,
+        sort_order: usize,
+        section: &OutlineSection,
+    ) -> AppResult<Id> {
+        Ok(sqlx::query(
+            "INSERT INTO exam_sections (exam_id, sort_order, skill, title, instructions, time_limit_sec, conversion)
+             VALUES (?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(exam_id)
+        .bind(sort_order as i64)
+        .bind(skill_str(section.skill)?)
+        .bind(section.title.trim())
+        .bind(section.instructions.as_deref())
+        .bind(section.time_limit_sec.map(i64::from))
+        .bind(section.conversion.as_ref().map(json).transpose()?)
+        .execute(&mut *conn)
+        .await?
+        .last_insert_rowid())
+    }
+
+    pub async fn update_section_conn(
+        conn: &mut SqliteConnection,
+        id: Id,
+        sort_order: usize,
+        section: &OutlineSection,
+    ) -> AppResult<()> {
+        sqlx::query(
+            "UPDATE exam_sections SET sort_order = ?, skill = ?, title = ?, instructions = ?,
+                 time_limit_sec = ?, conversion = ? WHERE id = ?",
+        )
+        .bind(sort_order as i64)
+        .bind(skill_str(section.skill)?)
+        .bind(section.title.trim())
+        .bind(section.instructions.as_deref())
+        .bind(section.time_limit_sec.map(i64::from))
+        .bind(section.conversion.as_ref().map(json).transpose()?)
+        .bind(id)
+        .execute(&mut *conn)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn insert_group_conn(
+        conn: &mut SqliteConnection,
+        section_id: Id,
+        sort_order: usize,
+        group: &OutlineGroup,
+        status: &str,
+    ) -> AppResult<Id> {
+        Ok(sqlx::query(
+            "INSERT INTO exam_groups (section_id, sort_order, type_name, prototype, instructions, params,
+                 count, points, material, passage_id, brief, plays, source_set_id, status)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(section_id)
+        .bind(sort_order as i64)
+        .bind(group.type_name.trim())
+        .bind(group.params.prototype().as_str())
+        .bind(group.instructions.trim())
+        .bind(json(&group.params)?)
+        .bind(i64::from(group.count))
+        .bind(group.points)
+        .bind(json(&group.material)?)
+        .bind(passage_of(&group.material))
+        .bind(group.brief.as_deref())
+        .bind(group.plays.map(i64::from))
+        .bind(group.source_set_id)
+        .bind(status)
+        .execute(&mut *conn)
+        .await?
+        .last_insert_rowid())
+    }
+
+    /// 改题组；`status` 跟着题目是否保留（保留 ready，清掉 pending），清掉出题失败的原因
+    pub async fn update_group_conn(
+        conn: &mut SqliteConnection,
+        id: Id,
+        section_id: Id,
+        sort_order: usize,
+        group: &OutlineGroup,
+        status: &str,
+    ) -> AppResult<()> {
+        sqlx::query(
+            "UPDATE exam_groups SET section_id = ?, sort_order = ?, type_name = ?, prototype = ?,
+                 instructions = ?, params = ?, count = ?, points = ?, material = ?, passage_id = ?,
+                 brief = ?, plays = ?, source_set_id = ?, status = ?, error = NULL
+             WHERE id = ?",
+        )
+        .bind(section_id)
+        .bind(sort_order as i64)
+        .bind(group.type_name.trim())
+        .bind(group.params.prototype().as_str())
+        .bind(group.instructions.trim())
+        .bind(json(&group.params)?)
+        .bind(i64::from(group.count))
+        .bind(group.points)
+        .bind(json(&group.material)?)
+        .bind(passage_of(&group.material))
+        .bind(group.brief.as_deref())
+        .bind(group.plays.map(i64::from))
+        .bind(group.source_set_id)
+        .bind(status)
+        .bind(id)
+        .execute(&mut *conn)
+        .await?;
+        Ok(())
+    }
+
+    /// 删掉这份试卷里不在 `keep` 里的题组（连同小题）
+    pub async fn delete_groups_except_conn(
+        conn: &mut SqliteConnection,
+        exam_id: Id,
+        keep: &[Id],
+    ) -> AppResult<()> {
+        let ids: Vec<Id> = sqlx::query_scalar(
+            "SELECT g.id FROM exam_groups g JOIN exam_sections s ON s.id = g.section_id WHERE s.exam_id = ?",
+        )
+        .bind(exam_id)
+        .fetch_all(&mut *conn)
+        .await?;
+        for id in ids.into_iter().filter(|id| !keep.contains(id)) {
+            sqlx::query("DELETE FROM exam_groups WHERE id = ?")
+                .bind(id)
+                .execute(&mut *conn)
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// 删掉这份试卷里不在 `keep` 里的部分（连同题组与小题）
+    pub async fn delete_sections_except_conn(
+        conn: &mut SqliteConnection,
+        exam_id: Id,
+        keep: &[Id],
+    ) -> AppResult<()> {
+        let ids: Vec<Id> = sqlx::query_scalar("SELECT id FROM exam_sections WHERE exam_id = ?")
+            .bind(exam_id)
+            .fetch_all(&mut *conn)
+            .await?;
+        for id in ids.into_iter().filter(|id| !keep.contains(id)) {
+            sqlx::query("DELETE FROM exam_sections WHERE id = ?")
+                .bind(id)
+                .execute(&mut *conn)
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// 删一个题组；返回它所在的试卷与部分（不存在返回 None）
+    pub async fn delete_group_conn(
+        conn: &mut SqliteConnection,
+        group_id: Id,
+    ) -> AppResult<Option<(Id, Id)>> {
+        let found: Option<(Id, Id)> = sqlx::query_as(
+            "SELECT s.exam_id, s.id FROM exam_groups g JOIN exam_sections s ON s.id = g.section_id
+             WHERE g.id = ?",
+        )
+        .bind(group_id)
+        .fetch_optional(&mut *conn)
+        .await?;
+        if found.is_some() {
+            sqlx::query("DELETE FROM exam_groups WHERE id = ?")
+                .bind(group_id)
+                .execute(&mut *conn)
+                .await?;
+        }
+        Ok(found)
+    }
+
+    /// 部分里还剩几组题
+    pub async fn group_count_conn(conn: &mut SqliteConnection, section_id: Id) -> AppResult<i64> {
+        Ok(
+            sqlx::query_scalar("SELECT COUNT(*) FROM exam_groups WHERE section_id = ?")
+                .bind(section_id)
+                .fetch_one(&mut *conn)
+                .await?,
+        )
+    }
+
+    pub async fn delete_section_conn(conn: &mut SqliteConnection, section_id: Id) -> AppResult<()> {
+        sqlx::query("DELETE FROM exam_sections WHERE id = ?")
+            .bind(section_id)
+            .execute(&mut *conn)
+            .await?;
+        Ok(())
+    }
+
+    // ---------- 小题 ----------
+
+    /// 换掉一组的全部小题
+    pub async fn replace_items_conn(
+        conn: &mut SqliteConnection,
+        group_id: Id,
+        items: &[ItemDraft],
+    ) -> AppResult<()> {
+        sqlx::query("DELETE FROM exam_items WHERE group_id = ?")
+            .bind(group_id)
+            .execute(&mut *conn)
+            .await?;
+        for (i, item) in items.iter().enumerate() {
+            sqlx::query(
+                "INSERT INTO exam_items (group_id, sort_order, content, answer, explanation)
+                 VALUES (?, ?, ?, ?, ?)",
+            )
+            .bind(group_id)
+            .bind(i as i64)
+            .bind(json(&item.content)?)
+            .bind(json(&item.answer)?)
+            .bind(item.explanation.as_deref())
+            .execute(&mut *conn)
+            .await?;
+        }
+        Ok(())
+    }
+
+    /// 小题所在的试卷与题组
+    pub async fn item_owner(&self, item_id: Id) -> AppResult<Option<(Id, Id)>> {
+        Ok(sqlx::query_as(
+            "SELECT s.exam_id, g.id FROM exam_items i JOIN exam_groups g ON g.id = i.group_id
+             JOIN exam_sections s ON s.id = g.section_id WHERE i.id = ?",
+        )
+        .bind(item_id)
+        .fetch_optional(self.pool.as_ref())
+        .await?)
+    }
+
+    pub async fn update_item_conn(
+        conn: &mut SqliteConnection,
+        item_id: Id,
+        item: &ItemDraft,
+    ) -> AppResult<()> {
+        sqlx::query("UPDATE exam_items SET content = ?, answer = ?, explanation = ? WHERE id = ?")
+            .bind(json(&item.content)?)
+            .bind(json(&item.answer)?)
+            .bind(item.explanation.as_deref())
+            .bind(item_id)
+            .execute(&mut *conn)
+            .await?;
+        Ok(())
+    }
+}

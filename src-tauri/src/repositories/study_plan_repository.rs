@@ -604,6 +604,8 @@ impl StudyPlanRepository {
                     "原始视频不关联学习计划，请查看它的场景片段".to_string(),
                 ))
             }
+            // 计划里的模拟考试在 B8（study_plan_exams）接入；在那之前没有计划用到试卷
+            MaterialKind::Exam => return Ok(Vec::new()),
         };
         let query = format!(
             "{LINKED_PLAN_SELECT} WHERE sp.id IN ({plan_ids}) AND sp.deleted_at IS NULL

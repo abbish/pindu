@@ -33,7 +33,8 @@ impl TagRepository {
                       AND m.ref_id NOT IN (SELECT passage_id FROM video_clips)) AS passages,
                     (SELECT COUNT(*) FROM material_tags m WHERE m.tag_id = t.id AND m.kind = 'passage'
                       AND m.ref_id IN (SELECT passage_id FROM video_clips)) AS clips,
-                    (SELECT COUNT(*) FROM material_tags m WHERE m.tag_id = t.id AND m.kind = 'video') AS videos
+                    (SELECT COUNT(*) FROM material_tags m WHERE m.tag_id = t.id AND m.kind = 'video') AS videos,
+                    (SELECT COUNT(*) FROM material_tags m WHERE m.tag_id = t.id AND m.kind = 'exam') AS exams
              FROM tags t
              ORDER BY t.name COLLATE NOCASE",
         )
@@ -47,6 +48,7 @@ impl TagRepository {
                 passages: r.get("passages"),
                 clips: r.get("clips"),
                 videos: r.get("videos"),
+                exams: r.get("exams"),
             })
             .collect())
     }
@@ -221,6 +223,7 @@ impl TagRepository {
             MaterialKind::WordBook => "word_books",
             MaterialKind::Passage => "passages",
             MaterialKind::Video => "videos",
+            MaterialKind::Exam => "exams",
         };
         let n: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table} WHERE id = ?"))
             .bind(ref_id)

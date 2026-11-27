@@ -3,8 +3,6 @@ mod app_paths;
 mod database;
 mod dictation;
 mod error;
-// 试卷领域（feat/exam-library B1）：B2 接上 service 之前还没有调用方
-#[allow(dead_code)]
 mod exam;
 mod handlers;
 mod jobs;
@@ -444,6 +442,17 @@ pub fn run() {
                 get_passage,
                 get_passage_words,
                 delete_passage,
+                get_exam_prototypes,
+                get_exams,
+                get_exam,
+                create_exam,
+                update_exam_direction,
+                update_exam_info,
+                save_exam_outline,
+                add_exam_question_set,
+                update_exam_item,
+                delete_exam_group,
+                delete_exam,
                 start_question_set_generation,
                 get_question_set,
                 rename_question_set,
