@@ -208,6 +208,8 @@ pub struct QuestionSetSummary {
     /// 完成的作答次数
     pub completed_attempts: i64,
     pub last_attempt: Option<PassageAttemptBrief>,
+    /// 有没做完的自由练习（「开始练习」会接着做这一次，D86）
+    pub has_open_attempt: bool,
 }
 
 /// 题组（练习用：含题目与选词填空词库）
@@ -959,4 +961,142 @@ pub struct ClipGuide {
     pub content: String,
     pub model_name: Option<String>,
     pub generated_at: String,
+}
+
+// ==================== 题组练习记录与统计（D86） ====================
+
+/// 查练习记录：都不给 = 全部；给几项取交集
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PracticeRecordQuery {
+    /// 一篇短文 / 场景片段（词汇本的练习载体也可以）
+    #[serde(default)]
+    pub passage_id: Option<Id>,
+    /// 一套题
+    #[serde(default)]
+    pub set_id: Option<Id>,
+    /// 一个词汇本的词汇理解题
+    #[serde(default)]
+    pub word_book_id: Option<Id>,
+    /// 素材种类：passage 短文 / clip 场景片段 / word_book 词汇本
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// reading / listening / vocab
+    #[serde(default)]
+    pub mode: Option<String>,
+    /// plan 计划里做的 / free 自由练习
+    #[serde(default)]
+    pub source: Option<String>,
+    /// completed / in_progress（空 = 都要）
+    #[serde(default)]
+    pub status: Option<String>,
+    /// 每页条数（默认 20，最多 100）
+    #[serde(default)]
+    pub limit: Option<i64>,
+    #[serde(default)]
+    pub offset: Option<i64>,
+}
+
+/// 一次作答（列表用）
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PracticeRecord {
+    pub attempt_id: Id,
+    pub set_id: Id,
+    pub set_name: String,
+    pub passage_id: Id,
+    /// 短文 / 片段标题；词汇本的题是词汇本名
+    pub passage_title: String,
+    /// passage / clip / word_book
+    pub kind: String,
+    pub word_book_id: Option<Id>,
+    pub mode: String,
+    /// completed / in_progress
+    pub status: String,
+    pub plan_id: Option<Id>,
+    /// 计划名（计划删了为空）
+    pub plan_name: Option<String>,
+    pub objective_correct: i64,
+    pub objective_total: i64,
+    pub open_score: Option<i64>,
+    pub open_total: Option<i64>,
+    /// 正确率 0–100（完成的才有；口径同前端 attemptPercent）
+    pub percent: Option<f64>,
+    /// 毫秒
+    pub active_time: i64,
+    pub started_at: String,
+    pub completed_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PracticeRecordPage {
+    pub items: Vec<PracticeRecord>,
+    pub total: i64,
+}
+
+/// 练习统计的范围：都不给 = 全部
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PracticeStatsQuery {
+    #[serde(default)]
+    pub passage_id: Option<Id>,
+    #[serde(default)]
+    pub word_book_id: Option<Id>,
+    #[serde(default)]
+    pub set_id: Option<Id>,
+    #[serde(default)]
+    pub mode: Option<String>,
+}
+
+/// 成绩变化里的一次
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PracticeTrendPoint {
+    pub attempt_id: Id,
+    pub completed_at: String,
+    pub percent: f64,
+}
+
+/// 一套题的练习情况
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PracticeSetStats {
+    pub set_id: Id,
+    pub set_name: String,
+    pub mode: String,
+    /// 完成次数
+    pub attempts: i64,
+    pub best_percent: Option<f64>,
+    pub latest_percent: Option<f64>,
+    pub latest_at: Option<String>,
+}
+
+/// 词汇理解里答错过的词
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PracticeWrongWord {
+    pub word: String,
+    pub wrong: i64,
+    pub total: i64,
+}
+
+/// 练习统计（只算完成的作答；没做完的只计数）
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PracticeStats {
+    pub attempts: i64,
+    pub unfinished: i64,
+    /// 毫秒
+    pub total_time: i64,
+    pub average_percent: Option<f64>,
+    pub best_percent: Option<f64>,
+    pub latest_percent: Option<f64>,
+    /// 最近 20 次，旧到新
+    pub trend: Vec<PracticeTrendPoint>,
+    pub sets: Vec<PracticeSetStats>,
+    /// 按题型（与计划统计同一口径）
+    pub by_kind: Vec<PassageKindStatistics>,
+    /// 错得最多的 10 个词
+    pub wrong_words: Vec<PracticeWrongWord>,
 }

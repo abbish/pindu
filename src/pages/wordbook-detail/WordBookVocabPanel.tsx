@@ -3,6 +3,7 @@ import { Loader2, Sparkles } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { QuestionSetDialog } from '@/components/QuestionSetDialog';
 import { QuestionSetList } from '@/components/QuestionSets';
+import { PracticeRecordsDialog, PracticeStatsCard } from '@/components/PracticeHistory';
 import { jobErrorText } from '@/components/Jobs';
 import { useToast } from '@/components/Toast/ToastContainer';
 import { useJobs, useOnJobFinished } from '@/hooks/useJobs';
@@ -32,6 +33,7 @@ export const WordBookVocabPanel: React.FC<WordBookVocabPanelProps> = ({ bookId, 
   const [practice, setPractice] = useState<WordBookPractice | null>(null);
   const [dialogPassage, setDialogPassage] = useState<number | null>(null);
   const [preparing, setPreparing] = useState(false);
+  const [recordsOpen, setRecordsOpen] = useState(false);
   const jobs = useJobs();
   const pending = jobs.filter((j) => isBookJob(j, bookId) && isJobActive(j));
 
@@ -82,6 +84,8 @@ export const WordBookVocabPanel: React.FC<WordBookVocabPanelProps> = ({ bookId, 
           </Button>
         </div>
       )}
+      <PracticeStatsCard query={{ wordBookId: bookId }} refreshKey={practice} onOpenRecords={() => setRecordsOpen(true)} />
+      <PracticeRecordsDialog open={recordsOpen} onOpenChange={setRecordsOpen} title="词汇理解的练习记录" query={{ wordBookId: bookId }} onNavigate={onNavigate} />
       <QuestionSetList
         mode="vocab"
         sets={sets}
@@ -91,6 +95,7 @@ export const WordBookVocabPanel: React.FC<WordBookVocabPanelProps> = ({ bookId, 
         onGenerate={() => void openGenerate()}
         onStart={(setId) => onNavigate?.('passage-practice', { setId, mode: 'vocab' })}
         onChanged={() => void load()}
+        onNavigate={onNavigate}
       />
       {dialogPassage !== null && (
         <QuestionSetDialog

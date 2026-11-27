@@ -772,7 +772,7 @@ impl PinduTools {
     }
 
     #[tool(
-        description = "Learning statistics: words learned, accuracy, streak days, words practised / mastered per day over the last N days (default 14), and the words got wrong most in that period.",
+        description = "Learning statistics and achievements: how many English words the learner knows (known: practised in spelling or answered right in vocabulary questions; mastered: can spell) and the next milestone, words read, total study time and days, streak, the weekly goal (3 days of 10+ minutes) this week, this week vs last week, recent improvements, the six levelled badges (level 0-5 each, what the next level needs and how much is left); plus accuracy, words practised / mastered per day over the last N days (default 14) and the words got wrong most in that period. Use it to praise progress with real numbers.",
         annotations(read_only_hint = true)
     )]
     async fn study_stats(
@@ -796,15 +796,24 @@ impl PinduTools {
             .collect();
         let stats = crate::handlers::get_study_statistics(self.app.clone()).await;
         let days = crate::handlers::get_daily_learning_activity(self.app.clone(), days_back).await;
-        match (stats, days) {
-            (Ok(stats), Ok(days)) => done(
-                json!({ "totalWordsLearned": stats.total_words_learned, "averageAccuracy": stats.average_accuracy,
-                        "streakDays": stats.streak_days, "daily": serde_json::to_value(&days).unwrap_or(Value::Null),
-                        "troubleWords": trouble }),
+        let growth = crate::handlers::get_learning_growth(self.app.clone()).await;
+        let badges = crate::handlers::get_badges(self.app.clone()).await;
+        match (stats, days, growth, badges) {
+            (Ok(stats), Ok(days), Ok(g), Ok(b)) => done(
+                {
+                    let mut v = growth_json(&g, &b);
+                    v["totalWordsLearned"] = json!(stats.total_words_learned);
+                    v["averageAccuracy"] = json!(stats.average_accuracy);
+                    v["daily"] = serde_json::to_value(&days).unwrap_or(Value::Null);
+                    v["troubleWords"] = json!(trouble);
+                    v
+                },
                 "看了学习统计".to_string(),
                 None,
             ),
-            (Err(e), _) | (_, Err(e)) => failed("没能查看学习统计", e),
+            (Err(e), _, _, _) | (_, Err(e), _, _) | (_, _, Err(e), _) | (_, _, _, Err(e)) => {
+                failed("没能查看学习统计", e)
+            }
         }
     }
 
@@ -1088,4 +1097,50 @@ impl PinduTools {
             Err(e) => failed("没能放弃这次练习", e),
         }
     }
+}
+
+/// 学习统计里的词汇量与成就（D87 / D88）：给 AI 老师用真实数字夸进步
+fn growth_json(g: &crate::types::LearningGrowth, b: &crate::types::BadgeOverview) -> Value {
+    let week = |w: &crate::types::GrowthWeek| json!({ "known": w.known_new, "wordsRead": w.words_read_new, "minutes": w.active_ms_new / 60000, "passages": w.passages_new });
+    let badges: Vec<Value> = b.badges.iter().map(badge_json).collect();
+    json!({
+        "known": g.known,
+        "mastered": g.mastered,
+        "seenOnly": g.seen_only,
+        "knownThisWeek": g.known_this_week,
+        "knownLastWeek": g.known_last_week,
+        "nextMilestone": g.milestones.iter().find(|m| m.reached_date.is_none()).map(|m| m.count),
+        "wordsRead": g.words_read,
+        "passagesRead": g.passages_read,
+        "studyMinutes": g.total_active_ms / 60000,
+        "studyDays": g.study_days,
+        "firstStudyDate": g.first_study_date,
+        "streakDays": g.streak_days,
+        "thisWeek": g.weeks.last().map(week),
+        "lastWeek": g.weeks.iter().rev().nth(1).map(week),
+        "improvements": serde_json::to_value(&g.highlights).unwrap_or(Value::Null),
+        "weekGoal": { "daysThisWeek": g.week_goal_dates.len(), "daysNeeded": crate::services::growth::GOAL_DAYS_PER_WEEK, "weeksReached": g.goal_weeks },
+        "badges": { "list": badges, "levelsEarned": b.earned, "levelsTotal": b.total },
+    })
+}
+
+/// 一枚徽章：现在几级、下一级要多少（学习时长换成分钟）
+fn badge_json(x: &crate::types::Badge) -> Value {
+    let (scale, unit) = if x.id == "time" {
+        (60_000, "分钟")
+    } else {
+        (1, x.unit.as_str())
+    };
+    let next = x.targets.get(x.level as usize).copied();
+    json!({
+        "name": x.name,
+        "how": x.description,
+        "level": x.level,
+        "maxLevel": x.targets.len(),
+        "current": x.current / scale,
+        "nextLevelAt": next.map(|t| t / scale),
+        "leftToNext": next.map(|t| ((t - x.current).max(0) + scale - 1) / scale),
+        "unit": unit,
+        "lastLevelDate": x.level_dates.iter().rev().flatten().next(),
+    })
 }

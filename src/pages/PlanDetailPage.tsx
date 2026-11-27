@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { notifyGrowthChanged } from '@/utils/badges';
 import { DetailHeader } from '@/components/DetailHeader';
 import { CalendarDays, CircleCheckBig, ClipboardCheck, Flame, Info, List, Loader2, MoreHorizontal, Pause, Play, RotateCw, Trash2 } from 'lucide-react';
 import {
@@ -309,6 +310,7 @@ export const PlanDetailPage: React.FC<PlanDetailPageProps> = ({ planId, initialT
       return;
     }
     toast.showSuccess(`已完成「${item.title}」`);
+    notifyGrowthChanged();
     await loadAll();
   };
 

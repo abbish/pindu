@@ -4,6 +4,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { Card } from '@/components/ui/card';
 import { MetricCard } from '@/components/MetricCard/MetricCard';
 import { formatDuration } from '@/utils/datetime';
+import { QUESTION_KIND_LABEL } from '@/utils/passage';
 import { partOfSpeechLabel } from '@/utils/partOfSpeech';
 import { memoryBoxLabel } from '@/utils/memoryLevel';
 import { passageService } from '@/services/passageService';
@@ -32,8 +33,6 @@ export interface PlanStatisticsViewProps {
   /** 练习方法：掌握与周期的说明按它写 */
   practiceMode: PracticeMode;
 }
-
-const KIND_LABEL: Record<string, string> = { cloze: '选词填空', choice: '选择', true_false: '判断', open: '开放题', word_meaning: '看词选释义', word_context: '语境义', word_synonym: '近义替换', word_fill: '选词完成句子', word_match: '词义配对' };
 
 /** 一条进度对比条 */
 const ProgressRow: React.FC<{ label: string; value: number; barClass: string; tip?: string }> = ({ label, value, barClass, tip }) => (
@@ -205,7 +204,7 @@ export const PlanStatisticsView: React.FC<PlanStatisticsViewProps> = ({ planId, 
               {passageStats.byKind.map((k) => (
                 <div key={k.kind} className="space-y-1">
                   <div className="flex justify-between text-sm">
-                    <span>{KIND_LABEL[k.kind] ?? k.kind}</span>
+                    <span>{QUESTION_KIND_LABEL[k.kind] ?? k.kind}</span>
                     <span className="tabular-nums text-muted-foreground">
                       {k.answered} 题 · {k.kind === 'open' ? '得分率' : '答对'} {Math.round(k.rate)}%
                     </span>

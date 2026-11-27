@@ -12,6 +12,8 @@ import { UpdateWatcher } from './components/UpdateBanner';
 import { HomePage } from './pages/HomePage';
 import { StudyPlansPage } from './pages/StudyPlansPage';
 import { CreatePlanHost } from './pages/create-plan/CreatePlanHost';
+import { BadgesPage } from './pages/BadgesPage';
+import { BadgeCelebration } from './components/Badges';
 import { PlanDetailPage } from './pages/PlanDetailPage';
 import { WordBookPage } from './pages/WordBookPage';
 import { WordBookDetailPage } from './pages/WordBookDetailPage';
@@ -23,6 +25,7 @@ import { CalendarPage } from './pages/CalendarPage';
 import { TutorPage } from './pages/TutorPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { JobsPage } from './pages/JobsPage';
+import { PracticeRecordsPage } from './pages/PracticeRecordsPage';
 import { PassagePracticePage } from './pages/PassagePracticePage';
 import { PassageLibraryPage } from './pages/PassageLibraryPage';
 import { CreatePassagePage } from './pages/CreatePassagePage';
@@ -129,10 +132,12 @@ function App() {
         return (
           // key：切换题组 / 模式时重新挂载
           <PassagePracticePage
-            key={`${route.params?.setId}-${route.params?.mode}-${route.params?.planId ?? ''}`}
+            key={`${route.params?.setId}-${route.params?.mode}-${route.params?.planId ?? ''}-${route.params?.attemptId ?? ''}`}
             setId={route.params?.setId}
             mode={route.params?.mode}
             planId={route.params?.planId}
+            attemptId={route.params?.attemptId}
+            fromRecords={route.params?.fromRecords}
             returnTo={route.params?.returnTo}
             onNavigate={navigate}
           />
@@ -166,6 +171,10 @@ function App() {
         return <CalendarPage onNavigate={navigate} />;
       case 'tutor':
         return <TutorPage key={route.params?.at} initialPrompt={route.params?.prompt} conversationId={route.params?.conversationId} openAt={route.params?.openAt} onNavigate={navigate} />;
+      case 'practice-records':
+        return <PracticeRecordsPage onNavigate={navigate} />;
+      case 'badges':
+        return <BadgesPage />;
       case 'jobs':
         // 每次打开（菜单、失败提示的「查看」）重新选页签
         return <JobsPage key={route.params?.at} tab={route.params?.tab} onNavigate={navigate} />;
@@ -210,6 +219,8 @@ function App() {
           )}
           {/* 新建学习计划（全局弹窗，任何页面都能打开） */}
           <CreatePlanHost onNavigate={navigate} />
+          {/* 得到新徽章的庆祝（D88） */}
+          <BadgeCelebration page={route.page} onNavigate={navigate} />
           {/* 后台任务：状态同步、任务面板、完成提示、退出确认 */}
           <JobCenter onNavigate={navigate} />
           {/* AI 老师在界面上的动作：打开页面、开始练习、朗读 */}

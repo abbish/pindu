@@ -2,9 +2,10 @@
  * 短文库的纯函数：选词填空的空位定位、成绩与题组文案。
  * 空位按 sentenceIndex + 词定位到该句中第一个写法一致（忽略大小写）的整词。
  */
-import type { PassageAttempt, PassageAttemptBrief, PassageMode, PickDifficulty, PickFrequency, PickStatus, PlanWordScope, QuestionDifficulty, QuestionSetSpec } from '../types/passage';
+import type { PassageAttempt, PassageAttemptBrief, PassageMode, PracticeRecord, QuestionSetSummary, PickDifficulty, PickFrequency, PickStatus, PlanWordScope, QuestionDifficulty, QuestionSetSpec } from '../types/passage';
 import { isFormOf } from '../../shared/lemma/morphy';
 import { isPhrasePart, phraseSpans } from '../../shared/lemma/phrase';
+import { attemptPercent } from './practiceGrade';
 
 /** 练习方式文案（唯一 owner） */
 export const MODE_LABEL: Record<PassageMode, string> = { reading: '阅读', listening: '听力', vocab: '词汇理解' };
@@ -268,4 +269,37 @@ export function canAddTarget(raw: string, targets: string[]): boolean {
     if (isPhrase(t) !== isPhrase(text)) return false;
     return textUses(text, t) || textUses(t, text);
   });
+}
+
+// ==================== 题组练习记录（D86） ====================
+
+/** 题型文案（统计按题型显示时用；唯一 owner） */
+export const QUESTION_KIND_LABEL: Record<string, string> = {
+  cloze: '选词填空',
+  choice: '选择',
+  true_false: '判断',
+  open: '开放题',
+  word_meaning: '看词选释义',
+  word_context: '语境义',
+  word_synonym: '近义替换',
+  word_fill: '选词完成句子',
+  word_match: '词义配对',
+};
+
+/** 练习记录的素材种类文案 */
+export const PRACTICE_KIND_LABEL: Record<PracticeRecord['kind'], string> = { passage: '短文', clip: '场景片段', word_book: '词汇本' };
+
+/** 一次作答在哪做的：计划「名字」/ 自由练习（计划删了时说明） */
+export function recordSource(r: Pick<PracticeRecord, 'planId' | 'planName'>): string {
+  if (r.planId == null) return '自由练习';
+  return r.planName ? `计划「${r.planName}」` : '计划（已删除）';
+}
+
+/** 百分比取整显示，没有时为「—」 */
+export const percentText = (p: number | null | undefined): string => (p == null ? '—' : `${Math.round(p)}%`);
+
+/** 题组列表上的练习情况一句：「做过 3 次 · 最近 80%」/「做到一半」/「还没练过」 */
+export function setPracticeLine(set: Pick<QuestionSetSummary, 'completedAttempts' | 'lastAttempt' | 'hasOpenAttempt'>): string {
+  if (set.completedAttempts === 0 || !set.lastAttempt) return set.hasOpenAttempt ? '做到一半' : '还没练过';
+  return `做过 ${set.completedAttempts} 次 · 最近 ${percentText(attemptPercent(set.lastAttempt))}`;
 }

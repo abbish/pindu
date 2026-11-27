@@ -355,6 +355,7 @@ pub enum PromptTask {
     MaterialRead,
     Chat,
     PlanName,
+    GrowthNote,
     ExamPlan,
     ExamPassage,
     ExamItems,
@@ -363,7 +364,7 @@ pub enum PromptTask {
 }
 
 impl PromptTask {
-    pub const ALL: [PromptTask; 29] = [
+    pub const ALL: [PromptTask; 30] = [
         PromptTask::Extract,
         PromptTask::Generate,
         PromptTask::Phonics,
@@ -388,6 +389,7 @@ impl PromptTask {
         PromptTask::MaterialRead,
         PromptTask::Chat,
         PromptTask::PlanName,
+        PromptTask::GrowthNote,
         PromptTask::ExamPlan,
         PromptTask::ExamPassage,
         PromptTask::ExamItems,
@@ -421,6 +423,7 @@ impl PromptTask {
             PromptTask::MaterialRead => "material_read",
             PromptTask::Chat => "chat",
             PromptTask::PlanName => "plan_name",
+            PromptTask::GrowthNote => "growth_note",
             PromptTask::ExamPlan => "exam_plan",
             PromptTask::ExamPassage => "exam_passage",
             PromptTask::ExamItems => "exam_items",
@@ -455,6 +458,7 @@ impl PromptTask {
             PromptTask::MaterialRead => "素材：阅读与整理",
             PromptTask::Chat => "AI 老师对话",
             PromptTask::PlanName => "学习计划：起名字和说明",
+            PromptTask::GrowthNote => "首页：AI 老师的观察",
             PromptTask::ExamPlan => "试卷：规划结构",
             PromptTask::ExamPassage => "试卷：写材料",
             PromptTask::ExamItems => "试卷：出题",
@@ -491,6 +495,7 @@ impl PromptTask {
             PromptTask::MaterialRead => include_str!("prompts/agent/material_read.md"),
             PromptTask::Chat => include_str!("prompts/agent/tutor_chat.md"),
             PromptTask::PlanName => include_str!("prompts/agent/plan_name.md"),
+            PromptTask::GrowthNote => include_str!("prompts/agent/growth_note.md"),
             PromptTask::ExamPlan => include_str!("prompts/agent/exam_plan.md"),
             PromptTask::ExamPassage => include_str!("prompts/agent/exam_passage.md"),
             PromptTask::ExamItems => include_str!("prompts/agent/exam_items.md"),
@@ -895,6 +900,7 @@ mod tests {
             (PromptTask::MaterialRead, "material_read.md"),
             (PromptTask::Chat, "tutor_chat.md"),
             (PromptTask::PlanName, "plan_name.md"),
+            (PromptTask::GrowthNote, "growth_note.md"),
             (PromptTask::ExamPlan, "exam_plan.md"),
             (PromptTask::ExamPassage, "exam_passage.md"),
             (PromptTask::ExamItems, "exam_items.md"),

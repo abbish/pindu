@@ -37,7 +37,8 @@ export interface RouteParams {
    * 按题组练习（阅读 / 听力）。planId：从计划里的短文任务进入（完成后计入计划）；
    * returnTo：练完 / 退出回到哪里（默认短文详情）
    */
-  'passage-practice': { setId: number; mode: PassageMode; planId?: number; returnTo?: PassagePracticeReturn };
+  /** attemptId：回看完成的那一次（只读，D86） */
+  'passage-practice': { setId: number; mode: PassageMode; planId?: number; attemptId?: number; returnTo?: PassagePracticeReturn; fromRecords?: boolean };
   /** 视频库：tab 片段（默认）/ 原始视频；videoId 只看这个视频切出的片段 */
   videos: { tab?: 'clips' | 'sources'; videoId?: number } | undefined;
   /** 剪辑编辑器：预览、调整切分规划（整窗页面） */
@@ -64,6 +65,10 @@ export interface RouteParams {
   tutor: { prompt?: string; at?: number; conversationId?: string; openAt?: number } | undefined;
   /** 后台任务：进行中与已结束的全部任务。tab：打开哪个页签（失败提示的「查看」打开「失败」）；at 区分两次打开 */
   jobs: { tab?: JobsTab; at?: number } | undefined;
+  /** 题组练习记录（D86） */
+  'practice-records': undefined;
+  /** 我的徽章（D88） */
+  badges: undefined;
   settings: undefined;
 }
 
@@ -127,6 +132,8 @@ export const TOP_LEVEL_OF: Record<PageKey, TopLevelPage> = {
   calendar: 'calendar',
   tutor: 'tutor',
   jobs: 'jobs',
+  'practice-records': 'home',
+  badges: 'home',
   settings: 'settings',
 };
 
@@ -156,6 +163,8 @@ export const PAGE_TITLE: Record<PageKey, string> = {
   calendar: '学习日历',
   tutor: 'AI 老师',
   jobs: '后台任务',
+  'practice-records': '练习记录',
+  badges: '我的徽章',
   settings: '设置',
 };
 

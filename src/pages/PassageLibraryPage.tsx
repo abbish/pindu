@@ -27,7 +27,7 @@ const ORIGINS = [
 
 /**
  * 素材库 · 短文库：顶部统计（短文 / 阅读理解题组 / 听力题组）+ 搜索 + 短文卡片网格。
- * 素材是题库与自由练习，不统计练没练（练习跟踪在学习计划里）；次要数据，加载失败时静默（不挡住列表）。
+ * 顶部只统计素材本身（练习情况在短文详情的题组页签与「练习记录」页，D86）；次要数据，加载失败时静默（不挡住列表）。
  */
 export const PassageLibraryPage: React.FC<PassageLibraryPageProps> = ({ onNavigate, tagId }) => {
   const embedded = tagId !== undefined;
@@ -51,7 +51,7 @@ export const PassageLibraryPage: React.FC<PassageLibraryPageProps> = ({ onNaviga
     loadStats();
   }, [loadStats]);
 
-  // 素材是题库与自由练习：只统计素材本身，练习跟踪在学习计划里
+  // 只统计素材本身；练习情况在题组页签与「练习记录」页（D86）
   const metrics = [
     { label: '短文', value: stats?.totalPassages ?? 0, unit: '篇', icon: FileText },
     { label: '阅读理解题组', value: stats?.readingSets ?? 0, unit: '套', icon: BookOpen },

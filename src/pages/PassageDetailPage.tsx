@@ -25,6 +25,7 @@ import { LinkedPlanList, useLinkedPlans } from '@/components/LinkedPlans';
 import { PageError } from '@/components/PageError';
 import { QuestionSetDialog } from '@/components/QuestionSetDialog';
 import { QuestionSetList } from '@/components/QuestionSets';
+import { PracticeRecordsDialog, PracticeStatsCard } from '@/components/PracticeHistory';
 import { TargetWordsPanel } from './passage-detail/TargetWordsPanel';
 import { ReadAloudPanel } from './passage-detail/ReadAloudPanel';
 import { ClipStudyPanel } from './passage-detail/ClipStudyPanel';
@@ -117,6 +118,8 @@ export const PassageDetailPage: React.FC<PassageDetailPageProps> = ({ passageId,
   /** 用到这篇的学习计划（「关联计划」页签；在计划里学习时不显示） */
   const { plans: linkedPlans, error: linkedPlansError, reload: reloadLinkedPlans } = useLinkedPlans('passage', studying ? null : passageId);
   const [showGenerate, setShowGenerate] = useState(false);
+  /** 打开哪种练习方式的练习记录 */
+  const [recordsMode, setRecordsMode] = useState<PassageMode | null>(null);
   /** 生成题组弹窗打开时选中的方式 */
   const [generateMode, setGenerateMode] = useState<PassageMode>('reading');
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -479,6 +482,7 @@ export const PassageDetailPage: React.FC<PassageDetailPageProps> = ({ passageId,
                 </ToggleGroupItem>
               ))}
             </ToggleGroup>
+            <PracticeStatsCard query={{ passageId: passage.id, mode }} refreshKey={passage} onOpenRecords={() => setRecordsMode(mode)} />
             <QuestionSetList
               mode={mode}
               sets={setsOf(mode)}
@@ -488,6 +492,7 @@ export const PassageDetailPage: React.FC<PassageDetailPageProps> = ({ passageId,
               onGenerate={() => openGenerate(mode)}
               onStart={(setId) => startPractice(setId, mode)}
               onChanged={() => void load()}
+              onNavigate={onNavigate}
             />
           </TabsContent>
         ))}
@@ -504,6 +509,16 @@ export const PassageDetailPage: React.FC<PassageDetailPageProps> = ({ passageId,
           </TabsContent>
         )}
       </Tabs>
+
+      {passage && (
+        <PracticeRecordsDialog
+          open={recordsMode !== null}
+          onOpenChange={(o) => !o && setRecordsMode(null)}
+          title={`${recordsMode ? MODE_TAB_TITLE[recordsMode] : ''}的练习记录`}
+          query={{ passageId: passage.id, mode: recordsMode ?? undefined }}
+          onNavigate={onNavigate}
+        />
+      )}
 
       <QuestionSetDialog
         isOpen={showGenerate}

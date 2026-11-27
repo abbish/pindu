@@ -7,10 +7,11 @@ use tauri::Emitter;
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct OpenPageArgs {
     /// word_book / passage / plan / video / exam（试卷详情）/ practice（开始这个计划今天的练习）/ passage_practice（做某套题，id 为题组 id）/
-    /// exam_practice（开始或接着考这份试卷）/ exam_attempt（打开一次模拟考试的成绩，id 为作答 id）/ continue_practice（接着没练完的那次），
-    /// 或 word_books / passages / videos / exams / plans / calendar / home
+    /// exam_practice（开始或接着考这份试卷）/ exam_attempt（打开一次模拟考试的成绩，id 为作答 id）/ continue_practice（接着没练完的那次）/
+    /// practice_attempt（回看做完的一次题组练习，id 为 practice_records 的 attemptId），
+    /// 或 word_books / passages / videos / exams / plans / calendar / home / practice_records（题组练习记录）/ badges（我的徽章）
     pub target: String,
-    /// The id of the word book / passage / plan / video / question set
+    /// The id of the word book / passage / plan / video / question set / attempt
     #[serde(default)]
     pub id: Option<i64>,
     /// passage_practice: reading or listening (must match the question set)
@@ -48,6 +49,8 @@ pub fn page_of(target: &str, id: Option<i64>, mode: Option<&str>) -> Option<(&'s
         "plans" => Some(("plans", Value::Null)),
         "calendar" => Some(("calendar", Value::Null)),
         "home" => Some(("home", Value::Null)),
+        "practice_records" => Some(("practice-records", Value::Null)),
+        "badges" => Some(("badges", Value::Null)),
         _ => None,
     }
 }
@@ -112,7 +115,7 @@ pub struct MaterialArgs {
 #[tool_router(router = organize_router, vis = "pub(super)")]
 impl PinduTools {
     #[tool(
-        description = "Open a page of the app for the learner: a word book, passage, study plan or video (clip editor) by id; `practice` starts today's practice of a plan (id = plan id, same as the plan's Start button); `passage_practice` opens a question set to answer (id = set id, mode reading / listening); `continue_practice` continues an unfinished practice (session_id from unfinished_practice); or a list page (word_books / passages / videos / plans / calendar / home). Use when the learner asks to open / go to / start something.",
+        description = "Open a page of the app for the learner: a word book, passage, study plan or video (clip editor) by id; `practice` starts today's practice of a plan (id = plan id, same as the plan's Start button); `passage_practice` opens a question set to answer (id = set id, mode reading / listening); `continue_practice` continues an unfinished practice (session_id from unfinished_practice); `practice_attempt` shows a finished question set attempt again with its answers (id = attemptId from practice_records); or a list page (word_books / passages / videos / plans / calendar / home / practice_records / badges = the learner's badges). Use when the learner asks to open / go to / start something.",
         annotations(read_only_hint = true)
     )]
     async fn open_page(
@@ -161,6 +164,37 @@ impl PinduTools {
             return done(
                 json!({ "opened": "word-practice" }),
                 "接着上次的练习".to_string(),
+                None,
+            );
+        }
+        // 回看做完的一次题组练习：要先查出是哪套题、哪种练习
+        if args.target.trim() == "practice_attempt" {
+            let Some(attempt_id) = args.id else {
+                return failed(
+                    "没能打开这次练习",
+                    AppError::ValidationError("缺少练习记录 id".to_string()),
+                );
+            };
+            let attempt =
+                match crate::handlers::get_passage_attempt(self.app.clone(), attempt_id).await {
+                    Ok(a) => a,
+                    Err(e) => return failed("没能打开这次练习", e),
+                };
+            if attempt.status != "completed" {
+                return failed(
+                    "没能打开这次练习",
+                    AppError::ValidationError(
+                        "这次还没做完，用 passage_practice 接着做".to_string(),
+                    ),
+                );
+            }
+            let _ = self.app.emit(
+                "tutor-open-page",
+                json!({ "page": "passage-practice", "params": { "setId": attempt.set_id, "mode": attempt.mode, "attemptId": attempt.id } }),
+            );
+            return done(
+                json!({ "opened": "passage-practice" }),
+                "打开了这次练习".to_string(),
                 None,
             );
         }

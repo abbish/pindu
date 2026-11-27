@@ -107,12 +107,13 @@ fn parse_spec(raw: String) -> QuestionSetSpec {
     })
 }
 
-/// 最近一次完成作答的列（别名前缀 la_）
-/// 题组摘要：最近一次完成（列前缀 la）与完成次数
+/// 题组摘要：最近一次完成（列前缀 la）、完成次数、有没有没做完的自由练习
 const SET_SUMMARY_SELECT: &str =
     "SELECT qs.id, qs.passage_id, qs.name, qs.mode, qs.spec, qs.created_at,
         (SELECT COUNT(*) FROM passage_attempts a
          WHERE a.set_id = qs.id AND a.status = 'completed') AS completed_attempts,
+        EXISTS (SELECT 1 FROM passage_attempts a
+         WHERE a.set_id = qs.id AND a.status = 'in_progress' AND a.plan_id IS NULL) AS has_open_attempt,
         la.id AS la_id, la.mode AS la_mode, la.objective_correct AS la_correct,
         la.objective_total AS la_total, la.open_score AS la_open, la.open_total AS la_open_total,
         la.completed_at AS la_completed_at
@@ -537,6 +538,7 @@ impl PassageRepository {
                 created_at: r.get("created_at"),
                 completed_attempts: r.get("completed_attempts"),
                 last_attempt: brief_from_row(r),
+                has_open_attempt: r.get("has_open_attempt"),
             })
             .collect())
     }
@@ -559,6 +561,7 @@ impl PassageRepository {
                 created_at: r.get("created_at"),
                 completed_attempts: r.get("completed_attempts"),
                 last_attempt: brief_from_row(r),
+                has_open_attempt: r.get("has_open_attempt"),
             };
             out.entry(summary.passage_id).or_default().push(summary);
         }
@@ -967,16 +970,21 @@ impl PassageRepository {
         Ok(row.as_ref().map(Self::attempt_from_row))
     }
 
-    pub async fn create_attempt(
+    /// 没有未完成的作答时新建一条。查与插在同一条语句里，两次同时开始（如界面重复加载）也只会有一条
+    pub async fn create_attempt_if_none(
         &self,
         set_id: Id,
         passage_id: Id,
         mode: &str,
         plan_id: Option<Id>,
-    ) -> AppResult<Id> {
-        Ok(sqlx::query(
+    ) -> AppResult<()> {
+        sqlx::query(
             "INSERT INTO passage_attempts (set_id, passage_id, plan_id, mode, status, started_at)
-             VALUES (?, ?, ?, ?, 'in_progress', ?)",
+             SELECT ?1, ?2, ?3, ?4, 'in_progress', ?5
+             WHERE NOT EXISTS (
+                 SELECT 1 FROM passage_attempts
+                 WHERE set_id = ?1 AND mode = ?4 AND status = 'in_progress' AND plan_id IS ?3
+             )",
         )
         .bind(set_id)
         .bind(passage_id)
@@ -984,8 +992,8 @@ impl PassageRepository {
         .bind(mode)
         .bind(crate::time::now_utc())
         .execute(self.pool.as_ref())
-        .await?
-        .last_insert_rowid())
+        .await?;
+        Ok(())
     }
 
     /// 写入判分结果并标记完成（只更新进行中的作答；返回是否更新）
@@ -1109,27 +1117,15 @@ impl PassageRepository {
         .bind(plan_id)
         .fetch_all(self.pool.as_ref())
         .await?;
-        // 题目编号 → (答对 / 得分, 满分)
-        let mut results: Vec<(Id, i64, i64)> = Vec::new();
-        for raw in answers.iter().flatten() {
-            let stored: StoredAnswers = serde_json::from_str(raw).unwrap_or_default();
-            results.extend(
-                stored
-                    .cloze_results
-                    .iter()
-                    .map(|r| (r.question_id, r.correct as i64, 1)),
-            );
-            for r in &stored.question_results {
-                match (r.correct, r.score) {
-                    (Some(correct), _) => results.push((r.question_id, correct as i64, 1)),
-                    (None, Some(score)) => {
-                        results.push((r.question_id, score, passage_rules::OPEN_MAX_SCORE))
-                    }
-                    _ => {}
-                }
-            }
-        }
-        if results.is_empty() {
+        let stored: Vec<StoredAnswers> = answers
+            .iter()
+            .flatten()
+            .map(|raw| serde_json::from_str(raw).unwrap_or_default())
+            .collect();
+        if stored
+            .iter()
+            .all(|a| a.cloze_results.is_empty() && a.question_results.is_empty())
+        {
             return Ok(Vec::new());
         }
         let kinds: HashMap<Id, String> =
@@ -1142,43 +1138,68 @@ impl PassageRepository {
             .await?
             .into_iter()
             .collect();
-        let mut by_kind: Vec<(String, i64, i64, i64)> = Vec::new();
-        for (question_id, got, full) in results {
-            let Some(kind) = kinds.get(&question_id) else {
-                continue;
-            };
-            match by_kind.iter_mut().find(|(k, ..)| k == kind) {
-                Some(entry) => {
-                    entry.1 += 1;
-                    entry.2 += got;
-                    entry.3 += full;
-                }
-                None => by_kind.push((kind.clone(), 1, got, full)),
-            }
-        }
-        const ORDER: [&str; 9] = [
-            "cloze",
-            "choice",
-            "true_false",
-            "open",
-            "word_match",
-            "word_meaning",
-            "word_context",
-            "word_synonym",
-            "word_fill",
-        ];
-        by_kind.sort_by_key(|(k, ..)| ORDER.iter().position(|o| o == k).unwrap_or(ORDER.len()));
-        Ok(by_kind
-            .into_iter()
-            .map(|(kind, answered, got, full)| PassageKindStatistics {
-                kind,
-                answered,
-                rate: if full > 0 {
-                    got as f64 * 100.0 / full as f64
-                } else {
-                    0.0
-                },
-            })
-            .collect())
+        Ok(kind_breakdown(&stored, &kinds))
     }
+}
+
+/// 一次作答里每道题的 (题目编号, 答对 / 得分, 满分)：客观题 0 / 1 分，开放题只算评了分的
+pub(crate) fn scored_questions(stored: &StoredAnswers) -> Vec<(Id, i64, i64)> {
+    let mut out: Vec<(Id, i64, i64)> = stored
+        .cloze_results
+        .iter()
+        .map(|r| (r.question_id, r.correct as i64, 1))
+        .collect();
+    for r in &stored.question_results {
+        match (r.correct, r.score) {
+            (Some(correct), _) => out.push((r.question_id, correct as i64, 1)),
+            (None, Some(score)) => out.push((r.question_id, score, passage_rules::OPEN_MAX_SCORE)),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// 完成的作答按题型汇总：客观题答对率，开放题得分率（计划统计与题组练习统计共用）
+pub(crate) fn kind_breakdown<'a>(
+    attempts: impl IntoIterator<Item = &'a StoredAnswers>,
+    kinds: &HashMap<Id, String>,
+) -> Vec<PassageKindStatistics> {
+    let mut by_kind: Vec<(String, i64, i64, i64)> = Vec::new();
+    for (question_id, got, full) in attempts.into_iter().flat_map(scored_questions) {
+        let Some(kind) = kinds.get(&question_id) else {
+            continue;
+        };
+        match by_kind.iter_mut().find(|(k, ..)| k == kind) {
+            Some(entry) => {
+                entry.1 += 1;
+                entry.2 += got;
+                entry.3 += full;
+            }
+            None => by_kind.push((kind.clone(), 1, got, full)),
+        }
+    }
+    const ORDER: [&str; 9] = [
+        "cloze",
+        "choice",
+        "true_false",
+        "open",
+        "word_match",
+        "word_meaning",
+        "word_context",
+        "word_synonym",
+        "word_fill",
+    ];
+    by_kind.sort_by_key(|(k, ..)| ORDER.iter().position(|o| o == k).unwrap_or(ORDER.len()));
+    by_kind
+        .into_iter()
+        .map(|(kind, answered, got, full)| PassageKindStatistics {
+            kind,
+            answered,
+            rate: if full > 0 {
+                got as f64 * 100.0 / full as f64
+            } else {
+                0.0
+            },
+        })
+        .collect()
 }

@@ -4,9 +4,11 @@ use super::{agent_paths, finish};
 use crate::error::{AppError, AppResult};
 use crate::logger::Logger;
 use crate::services::passage::PassageService;
+use crate::services::practice_records::PracticeRecordService;
 use crate::types::passage::{
     GeneratePassageRequest, GenerateQuestionSetRequest, Passage, PassageAttempt, PassageStatistics,
-    PassageSummary, PassageWordCandidate, PassageWordSources, QuestionSet,
+    PassageSummary, PassageWordCandidate, PassageWordSources, PracticeRecordPage,
+    PracticeRecordQuery, PracticeStats, PracticeStatsQuery, QuestionSet,
     SubmitPassageAttemptRequest,
 };
 use sqlx::SqlitePool;
@@ -522,6 +524,36 @@ pub async fn get_passage_statistics(
     );
     let result = service(&app).statistics(plan_id).await;
     finish(&logger, "get_passage_statistics", result)
+}
+
+// ==================== 题组练习记录与统计（D86） ====================
+
+/// 题组练习记录：短文 / 场景片段 / 词汇本的作答，计划里的与自由练习都在，没做完的在前
+#[tauri::command]
+pub async fn get_practice_records(
+    app: AppHandle,
+    request: PracticeRecordQuery,
+) -> AppResult<PracticeRecordPage> {
+    let logger = app.state::<Logger>();
+    logger.api_request("get_practice_records", Some(&format!("{:?}", request)));
+    let result = PracticeRecordService::new(Arc::new(app.state::<SqlitePool>().inner().clone()))
+        .records(&request)
+        .await;
+    finish(&logger, "get_practice_records", result)
+}
+
+/// 题组练习统计：次数、平均 / 最好 / 最近成绩、成绩变化、各题组、按题型、常错的词
+#[tauri::command]
+pub async fn get_practice_stats(
+    app: AppHandle,
+    request: PracticeStatsQuery,
+) -> AppResult<PracticeStats> {
+    let logger = app.state::<Logger>();
+    logger.api_request("get_practice_stats", Some(&format!("{:?}", request)));
+    let result = PracticeRecordService::new(Arc::new(app.state::<SqlitePool>().inner().clone()))
+        .stats(&request)
+        .await;
+    finish(&logger, "get_practice_stats", result)
 }
 
 // ==================== 单词卡（不在词汇本的目标词） ====================

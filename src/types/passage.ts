@@ -162,6 +162,8 @@ export interface QuestionSetSummary {
   /** 完成的作答次数 */
   completedAttempts: number;
   lastAttempt: PassageAttemptBrief | null;
+  /** 有没做完的自由练习（「开始练习」会接着做这一次） */
+  hasOpenAttempt: boolean;
 }
 
 /** 题组（练习用） */
@@ -790,4 +792,109 @@ export interface ClipGuideDelta {
   requestId: string;
   passageId: number;
   delta: string;
+}
+
+// ==================== 题组练习记录与统计（D86） ====================
+
+/** 练习记录里的素材种类 */
+export type PracticeMaterialKind = 'passage' | 'clip' | 'word_book';
+
+/** 查练习记录：都不给 = 全部；给几项取交集 */
+export interface PracticeRecordQuery {
+  passageId?: number;
+  setId?: number;
+  /** 一个词汇本的词汇理解题 */
+  wordBookId?: number;
+  kind?: PracticeMaterialKind;
+  mode?: PassageMode;
+  /** plan 计划里做的 / free 自由练习 */
+  source?: 'plan' | 'free';
+  status?: 'completed' | 'in_progress';
+  /** 每页条数（默认 20，最多 100） */
+  limit?: number;
+  offset?: number;
+}
+
+/** 一次作答（列表用） */
+export interface PracticeRecord {
+  attemptId: number;
+  setId: number;
+  setName: string;
+  passageId: number;
+  /** 短文 / 片段标题；词汇本的题是词汇本名 */
+  passageTitle: string;
+  kind: PracticeMaterialKind;
+  wordBookId: number | null;
+  mode: PassageMode;
+  status: 'completed' | 'in_progress';
+  planId: number | null;
+  /** 计划名（计划删了为空） */
+  planName: string | null;
+  objectiveCorrect: number;
+  objectiveTotal: number;
+  openScore: number | null;
+  openTotal: number | null;
+  /** 正确率 0–100（完成的才有） */
+  percent: number | null;
+  /** 毫秒 */
+  activeTime: number;
+  startedAt: string;
+  completedAt: string | null;
+}
+
+export interface PracticeRecordPage {
+  items: PracticeRecord[];
+  total: number;
+}
+
+/** 练习统计的范围：都不给 = 全部 */
+export interface PracticeStatsQuery {
+  passageId?: number;
+  wordBookId?: number;
+  setId?: number;
+  mode?: PassageMode;
+}
+
+/** 成绩变化里的一次 */
+export interface PracticeTrendPoint {
+  attemptId: number;
+  completedAt: string;
+  percent: number;
+}
+
+/** 一套题的练习情况 */
+export interface PracticeSetStats {
+  setId: number;
+  setName: string;
+  mode: PassageMode;
+  /** 完成次数 */
+  attempts: number;
+  bestPercent: number | null;
+  latestPercent: number | null;
+  latestAt: string | null;
+}
+
+/** 词汇理解里答错过的词 */
+export interface PracticeWrongWord {
+  word: string;
+  wrong: number;
+  total: number;
+}
+
+/** 练习统计（只算完成的作答；没做完的只计数） */
+export interface PracticeStats {
+  attempts: number;
+  unfinished: number;
+  /** 毫秒 */
+  totalTime: number;
+  averagePercent: number | null;
+  bestPercent: number | null;
+  latestPercent: number | null;
+  /** 最近 20 次，旧到新 */
+  trend: PracticeTrendPoint[];
+  sets: PracticeSetStats[];
+  /** 按题型（与计划统计同一口径） */
+  byKind: PassageKindStatistics[];
+  /** 错得最多的 10 个词 */
+  wrongWords: PracticeWrongWord[];
 }

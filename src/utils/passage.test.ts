@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { activeWordIndex, inflectionMatches, scoreSummary, specSummary, splitWithBlanks, targetOf, tokenize, phraseSpans, targetSpans, textUses, recallBlanks } from './passage.ts';
+import { activeWordIndex, inflectionMatches, percentText, recordSource, scoreSummary, setPracticeLine, specSummary, splitWithBlanks, targetOf, tokenize, phraseSpans, targetSpans, textUses, recallBlanks } from './passage.ts';
 
 test('空位按整词定位，忽略大小写，保留原文写法', () => {
   const parts = splitWithBlanks('Show your Passport at customs, not the passports.', [
@@ -92,4 +92,16 @@ test('空位：词后紧跟撇号也能定位；与已有空位重叠时继续�
   assert.deepEqual(blanks("The kids' toys are here.", ['kids']), ['kids']);
   assert.deepEqual(blanks("Don't give up, she gave up.", ['up', 'gave up']).sort(), ['gave up', 'up']);
   assert.deepEqual(blanks("I don't know.", ['don']), []);
+});
+
+test('练习记录的来源与题组练习情况', () => {
+  assert.equal(recordSource({ planId: null, planName: null }), '自由练习');
+  assert.equal(recordSource({ planId: 3, planName: '机场' }), '计划「机场」');
+  assert.equal(recordSource({ planId: 3, planName: null }), '计划（已删除）');
+  assert.equal(percentText(null), '—');
+  assert.equal(percentText(66.6), '67%');
+  assert.equal(setPracticeLine({ completedAttempts: 0, lastAttempt: null, hasOpenAttempt: false }), '还没练过');
+  assert.equal(setPracticeLine({ completedAttempts: 0, lastAttempt: null, hasOpenAttempt: true }), '做到一半');
+  const lastAttempt = { id: 1, mode: 'reading' as const, objectiveCorrect: 4, objectiveTotal: 5, openScore: null, openTotal: null, completedAt: '2026-11-01T00:00:00.000Z' };
+  assert.equal(setPracticeLine({ completedAttempts: 3, lastAttempt, hasOpenAttempt: true }), '做过 3 次 · 最近 80%');
 });

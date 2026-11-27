@@ -38,6 +38,10 @@ import type {
   SetPlanPassagesRequest,
   SubmitPassageAttemptRequest,
   TodayPassageTask,
+  PracticeRecordPage,
+  PracticeRecordQuery,
+  PracticeStats,
+  PracticeStatsQuery,
 } from '../types/passage';
 import type { WordCard } from '../types/material';
 import { notifyOnSuccess } from './tagService';
@@ -193,6 +197,16 @@ class PassageService extends BaseService {
   /** 一次作答（含逐题结果，今天的学习总结用） */
   async getAttempt(attemptId: number): Promise<ApiResult<PassageAttempt>> {
     return this.executeWithLoading(() => this.client.invoke<PassageAttempt>('get_passage_attempt', { attemptId }));
+  }
+
+  /** 题组练习记录（短文 / 场景片段 / 词汇本，计划里的与自由练习都在，没做完的在前，D86） */
+  async getPracticeRecords(request: PracticeRecordQuery): Promise<ApiResult<PracticeRecordPage>> {
+    return this.executeWithLoading(() => this.client.invoke<PracticeRecordPage>('get_practice_records', { request }));
+  }
+
+  /** 题组练习统计：次数、成绩、各题组、按题型、常错的词 */
+  async getPracticeStats(request: PracticeStatsQuery): Promise<ApiResult<PracticeStats>> {
+    return this.executeWithLoading(() => this.client.invoke<PracticeStats>('get_practice_stats', { request }));
   }
 
   async regradeOpen(attemptId: number): Promise<ApiResult<PassageAttempt>> {

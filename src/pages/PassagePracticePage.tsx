@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { notifyGrowthChanged } from '@/utils/badges';
 import { PracticeFrame } from '@/components/PracticeFrame';
 import { AlertTriangle, BookA, BookOpen, Check, ChevronLeft, ChevronRight, CircleAlert, Clock, GraduationCap, Headphones, Languages, Loader2, Pause, Play, RotateCcw, RotateCw, Snail, Sparkles, X } from 'lucide-react';
 import { SpeakButton } from '@/components/SpeakButton';
@@ -30,7 +31,7 @@ import type { PassageVideo } from '@/types/video';
 import { videoService } from '@/services/videoService';
 import { cn } from '@/lib/utils';
 import { passageService } from '@/services/passageService';
-import { formatDuration } from '@/utils/datetime';
+import { formatDateTime, formatDuration } from '@/utils/datetime';
 import { MODE_LABEL, MODE_TAB, MODE_TAB_TITLE, formsOf, splitWithBlanks } from '@/utils/passage';
 import type { ClozeResult, Passage, PassageAttempt, PassageMode, PassageQuestion, PassageSentence, QuestionResult, QuestionSet } from '@/types/passage';
 import type { NavigateFn, PassagePracticeReturn } from '../navigation';
@@ -42,6 +43,10 @@ export interface PassagePracticePageProps {
   planId?: number;
   /** 练完 / 退出回到哪里（默认短文详情） */
   returnTo?: PassagePracticeReturn;
+  /** 回看完成的那一次（只读；「再做一次」开新的自由练习，D86） */
+  attemptId?: number;
+  /** 从练习记录页打开：退出回到练习记录页 */
+  fromRecords?: boolean;
   onNavigate?: NavigateFn;
 }
 
@@ -418,7 +423,9 @@ const QuestionItem: React.FC<{
  * 按题组练习（专注模式整窗页面）。阅读：看着原文做选词填空与阅读题；听力：逐句听（不看原文），选词填空为「听句填空」（只显示所在句子并挖空）。
  * 提交后同页显示对错、解析、开放题评分与评语，并展开原文与翻译。
  */
-export const PassagePracticePage: React.FC<PassagePracticePageProps> = ({ setId, mode = 'reading', planId, returnTo, onNavigate }) => {
+export const PassagePracticePage: React.FC<PassagePracticePageProps> = ({ setId, mode = 'reading', planId, returnTo, attemptId, fromRecords, onNavigate }) => {
+  /** 正在回看的那一次（「再做一次」后为空，开始新的作答） */
+  const [reviewId, setReviewId] = useState<number | null>(attemptId ?? null);
   const [set, setSet] = useState<QuestionSet | null>(null);
   const [passage, setPassage] = useState<Passage | null>(null);
   /** 视频切片：听力用原声 */
@@ -465,8 +472,8 @@ export const PassagePracticePage: React.FC<PassagePracticePageProps> = ({ setId,
     if (!s.success) return setLoadError(s.error);
     const [p, a, todayTasks] = await Promise.all([
       passageService.getPassage(s.data.passageId),
-      passageService.startAttempt(setId, mode, planId),
-      planId ? passageService.getTodayPassageTasks() : Promise.resolve(null),
+      reviewId !== null ? passageService.getAttempt(reviewId) : passageService.startAttempt(setId, mode, planId),
+      planId && reviewId === null ? passageService.getTodayPassageTasks() : Promise.resolve(null),
     ]);
     setInTodayFlow(
       !!planId &&
@@ -475,6 +482,7 @@ export const PassagePracticePage: React.FC<PassagePracticePageProps> = ({ setId,
     );
     if (!p.success) return setLoadError(p.error);
     if (!a.success) return setLoadError(a.error);
+    if (reviewId !== null && (a.data.setId !== setId || a.data.status !== 'completed')) return setLoadError('这次练习还没做完，或者不是这套题的');
     setSet(s.data);
     setPassage(p.data);
     if (p.data.origin === 'video') {
@@ -490,7 +498,7 @@ export const PassagePracticePage: React.FC<PassagePracticePageProps> = ({ setId,
     setSubmitError(null);
     setShowMissing(false);
     startedAt.current = Date.now();
-  }, [setId, mode, planId, draftKey]);
+  }, [setId, mode, planId, draftKey, reviewId]);
 
   useEffect(() => {
     load();
@@ -521,6 +529,7 @@ export const PassagePracticePage: React.FC<PassagePracticePageProps> = ({ setId,
   const otherQuestions = useMemo(() => set?.questions.filter((q) => q.kind !== 'cloze') ?? [], [set]);
 
   const back = () => {
+    if (fromRecords) return onNavigate?.('practice-records');
     if (returnTo === 'plan-detail' && planId) return onNavigate?.('plan-detail', { planId, tab: 'passages' });
     if (returnTo === 'home') return onNavigate?.('home');
     if (returnTo === 'calendar') return onNavigate?.('calendar');
@@ -530,7 +539,8 @@ export const PassagePracticePage: React.FC<PassagePracticePageProps> = ({ setId,
   };
   /** back() 去向的按钮文案 */
   const backLabel =
-    returnTo === 'plan-detail' && planId ? '返回计划'
+    fromRecords ? '返回练习记录'
+    : returnTo === 'plan-detail' && planId ? '返回计划'
     : returnTo === 'home' ? '返回首页'
     : returnTo === 'calendar' ? '返回日历'
     : passage?.wordBookId ? '返回词汇本'
@@ -578,6 +588,8 @@ export const PassagePracticePage: React.FC<PassagePracticePageProps> = ({ setId,
     }
     setSubmitting(false);
     setAttempt(result.data);
+    // 停在结果上：有新徽章就庆祝（接着做下一项的，到今天的学习总结时再庆祝）
+    notifyGrowthChanged();
   };
 
   const regrade = async () => {
@@ -783,6 +795,7 @@ export const PassagePracticePage: React.FC<PassagePracticePageProps> = ({ setId,
           grade={gradeOf(attemptPercent(attempt))}
           title={resultTitle(MODE_TAB_TITLE[mode], planId ? next : null)}
           notes={[
+            reviewId !== null && attempt.completedAt ? <span className="text-muted-foreground">这是 {formatDateTime(attempt.completedAt)} 做的一次，下面是当时的答案</span> : null,
             attempt.gradingError ? (
               <span className="flex items-center gap-2 text-warning">
                 <AlertTriangle className="size-4" />
@@ -806,7 +819,7 @@ export const PassagePracticePage: React.FC<PassagePracticePageProps> = ({ setId,
                 <GraduationCap />
                 AI 老师点评
               </Button>
-              <Button variant="outline" size="sm" onClick={() => (setTeacherOpen(false), setWrongOnly(false), void load())}>
+              <Button variant="outline" size="sm" onClick={() => (setTeacherOpen(false), setWrongOnly(false), reviewId !== null ? setReviewId(null) : void load())}>
                 {mode === 'listening' ? <Headphones /> : mode === 'vocab' ? <BookA /> : <BookOpen />}
                 {mode === 'listening' ? '再听一次' : '再做一次'}
               </Button>

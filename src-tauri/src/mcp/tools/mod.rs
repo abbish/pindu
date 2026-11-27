@@ -309,6 +309,37 @@ pub struct QuestionSetIdArgs {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct PracticeRecordsArgs {
+    /// Only this passage / scene clip
+    #[serde(default)]
+    pub passage_id: Option<i64>,
+    /// Only this question set
+    #[serde(default)]
+    pub set_id: Option<i64>,
+    /// Only the vocab question sets of this word book
+    #[serde(default)]
+    pub word_book_id: Option<i64>,
+    /// passage / clip / word_book
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// reading / listening / vocab
+    #[serde(default)]
+    pub mode: Option<String>,
+    /// plan (done in a study plan) / free (free practice)
+    #[serde(default)]
+    pub source: Option<String>,
+    /// How many (default 10, at most 50)
+    #[serde(default)]
+    pub limit: Option<i64>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct AttemptIdArgs {
+    /// attemptId from practice_records
+    pub attempt_id: i64,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct RenameSetArgs {
     pub set_id: i64,
     pub name: String,
