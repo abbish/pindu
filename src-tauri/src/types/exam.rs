@@ -1,0 +1,494 @@
+//! 试卷（模拟考试）的类型：作答原型、试卷大纲、题目内容 / 答案 / 作答、分数换算。
+//!
+//! 程序只固定作答原型（怎么作答、怎么判分、怎么显示）；某种考试有哪些部分、题型叫什么、
+//! 多难、怎么计分，都由模型按出卷方向给出，写在大纲里（.claude/work/exam-library/plan.md §3）。
+//! 规则（校验、判分、换算、现有题组的映射）在 `crate::exam`。
+//!
+//! JSON 形状：带原型的对象用 `prototype` 字段区分（`"select"` / `"match"` / …），字段名 camelCase。
+use super::Id;
+use serde::{Deserialize, Serialize};
+
+/// 作答原型
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum Prototype {
+    /// 选择：从选项里选一个或几个（单选、多选、判断）
+    Select,
+    /// 匹配：每个条目从共用的选项池里选（标题匹配、信息匹配、配对）
+    Match,
+    /// 填空：在文章 / 句子 / 表格 / 笔记的空位里写词，可带选词池
+    Fill,
+    /// 排序：把片段排出顺序
+    Order,
+    /// 书面作答：写一段文字，AI 按评分标准打分
+    Write,
+    /// 口头作答：录音回答或朗读
+    Speak,
+}
+
+impl Prototype {
+    pub const ALL: [Prototype; 6] = [
+        Prototype::Select,
+        Prototype::Match,
+        Prototype::Fill,
+        Prototype::Order,
+        Prototype::Write,
+        Prototype::Speak,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Prototype::Select => "select",
+            Prototype::Match => "match",
+            Prototype::Fill => "fill",
+            Prototype::Order => "order",
+            Prototype::Write => "write",
+            Prototype::Speak => "speak",
+        }
+    }
+
+    /// 界面与报错里的中文名
+    pub fn label(self) -> &'static str {
+        match self {
+            Prototype::Select => "选择",
+            Prototype::Match => "匹配",
+            Prototype::Fill => "填空",
+            Prototype::Order => "排序",
+            Prototype::Write => "书面作答",
+            Prototype::Speak => "口头作答",
+        }
+    }
+
+    /// 能否由代码判分（书面 / 口头作答要 AI 或本机模型评分）
+    pub fn is_objective(self) -> bool {
+        !matches!(self, Prototype::Write | Prototype::Speak)
+    }
+}
+
+/// 试卷部分考的技能
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum Skill {
+    Reading,
+    Listening,
+    Writing,
+    Speaking,
+    /// 语言知识（词汇、语法、完形等，不单独属于听说读写）
+    Language,
+}
+
+impl Skill {
+    pub fn label(self) -> &'static str {
+        match self {
+            Skill::Reading => "阅读",
+            Skill::Listening => "听力",
+            Skill::Writing => "写作",
+            Skill::Speaking => "口语",
+            Skill::Language => "语言知识",
+        }
+    }
+}
+
+/// 口头作答的方式
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SpeakMode {
+    /// 朗读给定的文字（本机发音评估）
+    ReadAloud,
+    /// 回答问题 / 话题陈述（转写后 AI 按评分标准评）
+    Respond,
+}
+
+/// 匹配题的一个选项
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct BankOption {
+    /// 选项编号，如 "A"、"i"
+    pub key: String,
+    pub text: String,
+}
+
+/// 评分标准的一个维度
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Criterion {
+    /// 维度名，如「任务完成」「词汇」
+    pub name: String,
+    /// 这一维的满分
+    pub max: f64,
+    /// 各档的说明（给评分的模型看）
+    #[serde(default)]
+    pub descriptors: Option<String>,
+}
+
+/// 写作 / 口语的评分标准
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Rubric {
+    pub criteria: Vec<Criterion>,
+}
+
+/// 题组的参数（一组题共用），按原型区分
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(
+    tag = "prototype",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+pub enum GroupParams {
+    Select {
+        /// 共用的选项（如 True / False / Not Given）；为空时每题自带选项
+        #[serde(default)]
+        options: Vec<String>,
+        /// 多选
+        #[serde(default)]
+        multi: bool,
+        /// 多选按选对的比例给分（选错的抵消选对的）
+        #[serde(default)]
+        partial: bool,
+    },
+    Match {
+        /// 选项池，可以比条目多
+        bank: Vec<BankOption>,
+        /// 一个选项能否用于多个条目
+        #[serde(default)]
+        reuse: bool,
+    },
+    Fill {
+        /// 版式（Markdown：文章 / 表格 / 笔记），空位写 `[[n]]`，n 是这组第几空（从 1 开始）；
+        /// 为空时每题自带一句话，里面有自己的空位
+        #[serde(default)]
+        layout: Option<String>,
+        /// 选词池；为空时自己写
+        #[serde(default)]
+        bank: Vec<String>,
+        /// 每空最多几个词
+        #[serde(default)]
+        max_words: Option<u32>,
+    },
+    Order {
+        /// 按位置给部分分
+        #[serde(default)]
+        partial: bool,
+    },
+    Write {
+        rubric: Rubric,
+        #[serde(default)]
+        min_words: Option<u32>,
+        #[serde(default)]
+        max_words: Option<u32>,
+    },
+    Speak {
+        mode: SpeakMode,
+        /// 回答题必须有；朗读题可以没有（只看发音）
+        #[serde(default)]
+        rubric: Option<Rubric>,
+        /// 准备时间（秒）
+        #[serde(default)]
+        prep_sec: Option<u32>,
+        /// 作答时间上限（秒）
+        speak_sec: u32,
+    },
+}
+
+impl GroupParams {
+    pub fn prototype(&self) -> Prototype {
+        match self {
+            GroupParams::Select { .. } => Prototype::Select,
+            GroupParams::Match { .. } => Prototype::Match,
+            GroupParams::Fill { .. } => Prototype::Fill,
+            GroupParams::Order { .. } => Prototype::Order,
+            GroupParams::Write { .. } => Prototype::Write,
+            GroupParams::Speak { .. } => Prototype::Speak,
+        }
+    }
+}
+
+/// 一道小题的内容（给学习者看的部分），按原型区分
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(
+    tag = "prototype",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+pub enum ItemContent {
+    Select {
+        stem: String,
+        /// 题组没有共用选项时，这道题的选项
+        #[serde(default)]
+        options: Vec<String>,
+    },
+    Match {
+        /// 条目文字（或段落编号，如 "Paragraph B"）
+        prompt: String,
+    },
+    Fill {
+        /// 这一空的编号（版式或本题文字里的 `[[n]]`）
+        blank: u32,
+        /// 题组没有版式时，含这一空的那句话
+        #[serde(default)]
+        text: Option<String>,
+    },
+    Order {
+        /// 打乱后显示的片段
+        segments: Vec<String>,
+    },
+    Write {
+        prompt: String,
+        /// 参考范文（交卷后显示，也给评分参考）
+        #[serde(default)]
+        reference: Option<String>,
+    },
+    Speak {
+        prompt: String,
+        /// 朗读题要读的文字
+        #[serde(default)]
+        text: Option<String>,
+    },
+}
+
+impl ItemContent {
+    pub fn prototype(&self) -> Prototype {
+        match self {
+            ItemContent::Select { .. } => Prototype::Select,
+            ItemContent::Match { .. } => Prototype::Match,
+            ItemContent::Fill { .. } => Prototype::Fill,
+            ItemContent::Order { .. } => Prototype::Order,
+            ItemContent::Write { .. } => Prototype::Write,
+            ItemContent::Speak { .. } => Prototype::Speak,
+        }
+    }
+}
+
+/// 标准答案（交卷前不发给作答页）
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(
+    tag = "prototype",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+pub enum ItemAnswer {
+    Select {
+        /// 正确选项的下标
+        correct: Vec<usize>,
+    },
+    Match {
+        key: String,
+    },
+    Fill {
+        /// 可接受的写法，任一相同即对
+        accepted: Vec<String>,
+    },
+    Order {
+        /// 正确顺序：依次是 `segments` 的下标
+        order: Vec<usize>,
+    },
+    Write {},
+    Speak {},
+}
+
+impl ItemAnswer {
+    pub fn prototype(&self) -> Prototype {
+        match self {
+            ItemAnswer::Select { .. } => Prototype::Select,
+            ItemAnswer::Match { .. } => Prototype::Match,
+            ItemAnswer::Fill { .. } => Prototype::Fill,
+            ItemAnswer::Order { .. } => Prototype::Order,
+            ItemAnswer::Write {} => Prototype::Write,
+            ItemAnswer::Speak {} => Prototype::Speak,
+        }
+    }
+}
+
+/// 学习者的作答
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(
+    tag = "prototype",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+pub enum ItemResponse {
+    Select {
+        chosen: Vec<usize>,
+    },
+    Match {
+        key: String,
+    },
+    Fill {
+        text: String,
+    },
+    Order {
+        order: Vec<usize>,
+    },
+    Write {
+        text: String,
+    },
+    Speak {
+        /// 录音文件名（作答目录下）
+        #[serde(default)]
+        file: Option<String>,
+        /// 转写的文字（评分时补上）
+        #[serde(default)]
+        transcript: Option<String>,
+    },
+}
+
+impl ItemResponse {
+    pub fn prototype(&self) -> Prototype {
+        match self {
+            ItemResponse::Select { .. } => Prototype::Select,
+            ItemResponse::Match { .. } => Prototype::Match,
+            ItemResponse::Fill { .. } => Prototype::Fill,
+            ItemResponse::Order { .. } => Prototype::Order,
+            ItemResponse::Write { .. } => Prototype::Write,
+            ItemResponse::Speak { .. } => Prototype::Speak,
+        }
+    }
+}
+
+/// 一道小题（出题结果、改题请求）：内容 + 答案；分值取题组的 `points`
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemDraft {
+    pub content: ItemContent,
+    pub answer: ItemAnswer,
+    /// 解析（交卷后显示）
+    #[serde(default)]
+    pub explanation: Option<String>,
+}
+
+/// 题组的材料从哪来
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(
+    tag = "source",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+pub enum GroupMaterial {
+    /// 不需要材料（语法填空、写作题等）
+    #[default]
+    None,
+    /// 短文库里的一篇（含场景片段）
+    Passage { passage_id: Id },
+    /// 要写一篇新文章（存进短文库），`brief` 是写什么样的
+    NewPassage { brief: String },
+    /// 用词汇本里的词出题
+    WordBook { book_id: Id },
+}
+
+/// 大纲里的一个题组：题型名称（考试里的叫法）+ 原型参数 + 题量与分值 + 材料 + 出题要求
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct OutlineGroup {
+    /// 题型名称，如「标题匹配」「Matching Headings」
+    pub type_name: String,
+    /// 给学习者的作答说明
+    #[serde(default)]
+    pub instructions: String,
+    pub params: GroupParams,
+    /// 几道小题（填空是几空）
+    pub count: u32,
+    /// 每题几分
+    pub points: f64,
+    #[serde(default)]
+    pub material: GroupMaterial,
+    /// 给出题的要求（考什么、难度、注意事项）
+    #[serde(default)]
+    pub brief: Option<String>,
+    /// 听力材料最多播放几遍（只用于听力部分）
+    #[serde(default)]
+    pub plays: Option<u32>,
+    /// 复制自哪个已有题组（只作说明）
+    #[serde(default)]
+    pub source_set_id: Option<Id>,
+}
+
+/// 大纲里的一个部分
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct OutlineSection {
+    pub skill: Skill,
+    pub title: String,
+    #[serde(default)]
+    pub instructions: Option<String>,
+    /// 这一部分限时（秒）；为空不限时
+    #[serde(default)]
+    pub time_limit_sec: Option<u32>,
+    /// 这一部分的原始分怎么换算
+    #[serde(default)]
+    pub conversion: Option<SectionConversion>,
+    pub groups: Vec<OutlineGroup>,
+}
+
+/// 试卷大纲：模型规划的结果，也是界面与 AI 老师改结构时整体提交的对象
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExamOutline {
+    pub sections: Vec<OutlineSection>,
+    /// 参考分的算法；为空只显示原始分
+    #[serde(default)]
+    pub scale: Option<ExamScale>,
+}
+
+/// 一部分原始分的换算
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(
+    tag = "kind",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+pub enum SectionConversion {
+    /// 按得分比例换成 0–max
+    Linear { max: f64 },
+    /// 查表：得分率（0–1）达到 `min` 就是 `value`；`min` 从高到低排列，最后一档 `min` 为 0
+    Table { steps: Vec<ScaleStep> },
+}
+
+/// 换算表的一档
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ScaleStep {
+    /// 这一部分的得分率下限（0–1）
+    pub min: f64,
+    pub value: f64,
+}
+
+/// 整卷参考分怎么得出
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(
+    tag = "kind",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+pub enum ScaleAggregate {
+    /// 各部分（换算后）相加
+    Sum,
+    /// 各部分换算后取平均，可按 `roundTo` 取整（如 0.5）
+    Average {
+        #[serde(default)]
+        round_to: Option<f64>,
+    },
+    /// 全卷得分率换成 0–max
+    Linear { max: f64 },
+}
+
+/// 参考分的算法（来自模型对这场考试的理解，界面叫「参考分」）
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExamScale {
+    /// 分数的名字，如「雅思总分」「四级总分」
+    pub label: String,
+    pub aggregate: ScaleAggregate,
+}
+
+/// 换算后的参考分
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportedScore {
+    pub label: String,
+    pub value: f64,
+    /// 满分（能算出时）
+    pub max: Option<f64>,
+    /// 各部分换算后的分数（没有换算的为 None）
+    pub sections: Vec<Option<f64>>,
+}

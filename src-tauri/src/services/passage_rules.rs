@@ -705,7 +705,7 @@ pub struct GeneratedQuestionSet {
 
 /// 句子里与 `word` 写法一致（忽略大小写）的那个词；没有返回 None
 /// 空位在句子里的原文写法：单词按整词找；词组（gave up）要在句子里连着出现，返回原文那一段
-fn token_in_sentence<'a>(sentence: &'a str, word: &str) -> Option<&'a str> {
+pub(crate) fn token_in_sentence<'a>(sentence: &'a str, word: &str) -> Option<&'a str> {
     let want: Vec<&str> = words_of(word).collect();
     match want.len() {
         0 => None,

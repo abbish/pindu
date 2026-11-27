@@ -3,6 +3,9 @@ mod app_paths;
 mod database;
 mod dictation;
 mod error;
+// 试卷领域（feat/exam-library B1）：B2 接上 service 之前还没有调用方
+#[allow(dead_code)]
+mod exam;
 mod handlers;
 mod jobs;
 mod lan;
