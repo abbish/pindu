@@ -1,0 +1,140 @@
+/**
+ * 试卷详情的纯函数：题目与答案的显示文字、题组 / 计划 / 作答的状态文案、成绩趋势。
+ * 被 node --test 直接运行：值导入用相对路径，`@/` 只用于类型导入。
+ */
+import type {
+  ExamAttemptBrief,
+  ExamAttemptStatus,
+  ExamGroupDetail,
+  ExamGroupStatus,
+  ExamItem,
+  GroupParams,
+  PlanExamStatus,
+  PlanExamTask,
+} from '@/types/exam';
+
+/** 题组的出题状态 */
+export const GROUP_STATUS: Record<ExamGroupStatus, { label: string; className: string }> = {
+  pending: { label: '待出题', className: 'bg-secondary text-muted-foreground' },
+  ready: { label: '出好了', className: 'bg-success-soft text-success' },
+  failed: { label: '出题失败', className: 'bg-destructive/10 text-destructive' },
+};
+
+/** 计划里一场模拟考试的状态 */
+export const PLAN_EXAM_STATUS: Record<PlanExamStatus, { label: string; className: string }> = {
+  completed: { label: '已考', className: 'bg-success-soft text-success' },
+  due: { label: '今天', className: 'bg-accent text-accent-foreground' },
+  overdue: { label: '过期没考', className: 'bg-warning-soft text-warning' },
+  upcoming: { label: '未到日期', className: 'bg-secondary text-muted-foreground' },
+};
+
+/** 一次作答的状态 */
+export const ATTEMPT_STATUS: Record<ExamAttemptStatus, string> = {
+  in_progress: '没考完，接着考',
+  submitted: '评分中',
+  graded: '已出成绩',
+};
+
+/** 能放模拟考试的计划状态（没结束的） */
+export const OPEN_PLAN_STATUSES = ['Draft', 'Pending', 'Active', 'Paused'] as const;
+
+/** 计划状态是否还能放进模拟考试 */
+export const isOpenPlanStatus = (status: string): boolean => (OPEN_PLAN_STATUSES as readonly string[]).includes(status);
+
+/** 计划里的这场现在能不能考：计划待开始 / 进行中、试卷出好题、日期到了（今天或过期） */
+export function canTakePlanExam(task: Pick<PlanExamTask, 'planStatus' | 'examStatus' | 'status'>): boolean {
+  return (task.planStatus === 'Active' || task.planStatus === 'Pending') && task.examStatus === 'ready' && (task.status === 'due' || task.status === 'overdue');
+}
+
+/** 选项的字母编号：0 → A */
+export const optionLetter = (index: number): string => (index >= 0 && index < 26 ? String.fromCharCode(65 + index) : String(index + 1));
+
+/** 分数去掉多余的小数：12、12.5 */
+export function formatPoints(value: number): string {
+  return Number.isInteger(value) ? String(value) : String(Math.round(value * 100) / 100);
+}
+
+/** 题组的分值：「10 题 × 1 分」（填空说「空」） */
+export function groupScoreText(group: Pick<ExamGroupDetail, 'count' | 'points' | 'params'>): string {
+  const unit = group.params.prototype === 'fill' ? '空' : '题';
+  return `${group.count} ${unit} × ${formatPoints(group.points)} 分`;
+}
+
+/** 选择题的选项：本题自带的优先，没有就用题组共用的 */
+export function selectOptions(params: GroupParams, item: ExamItem): string[] {
+  if (item.content.prototype !== 'select') return [];
+  if (item.content.options.length > 0) return item.content.options;
+  return params.prototype === 'select' ? params.options : [];
+}
+
+/** 一道题的题面（只读显示用） */
+export function itemPromptText(item: ExamItem): string {
+  const c = item.content;
+  switch (c.prototype) {
+    case 'select':
+      return c.stem;
+    case 'match':
+      return c.prompt;
+    case 'fill':
+      return c.text ?? `第 ${c.blank} 空`;
+    case 'order':
+      return c.segments.map((s, i) => `${optionLetter(i)}. ${s}`).join('  ');
+    case 'write':
+      return c.prompt;
+    case 'speak':
+      return c.text ? `${c.prompt}\n${c.text}` : c.prompt;
+  }
+}
+
+/** 一道题的标准答案（只读显示用）；写作 / 口语没有标准答案时为空串 */
+export function answerText(params: GroupParams, item: ExamItem): string {
+  const a = item.answer;
+  switch (a.prototype) {
+    case 'select': {
+      const options = selectOptions(params, item);
+      return a.correct.map((i) => (options[i] ? `${optionLetter(i)}. ${options[i]}` : optionLetter(i))).join('；');
+    }
+    case 'match': {
+      const option = params.prototype === 'match' ? params.bank.find((o) => o.key === a.key) : undefined;
+      return option ? `${option.key}. ${option.text}` : a.key;
+    }
+    case 'fill':
+      return a.accepted.join(' / ');
+    case 'order': {
+      const segments = item.content.prototype === 'order' ? item.content.segments : [];
+      return a.order.map((i) => segments[i] ?? optionLetter(i)).join(' → ');
+    }
+    case 'write':
+    case 'speak':
+      return '';
+  }
+}
+
+/** 已交卷（有分数）的作答的得分率，按时间先后；没有分数或满分为 0 的不算 */
+export function attemptTrend(attempts: ExamAttemptBrief[]): { id: number; ratio: number; at: string }[] {
+  return attempts
+    .filter((a) => a.status !== 'in_progress' && a.score !== null && a.total !== null && a.total > 0)
+    .map((a) => ({ id: a.id, ratio: Math.max(0, Math.min(1, (a.score as number) / (a.total as number))), at: a.submittedAt ?? a.startedAt }))
+    .sort((x, y) => x.at.localeCompare(y.at));
+}
+
+/** 作答的总分：「72 / 100」；还没分数为「—」 */
+export function attemptScoreText(a: Pick<ExamAttemptBrief, 'score' | 'total'>): string {
+  if (a.score === null) return '—';
+  return a.total !== null ? `${formatPoints(a.score)} / ${formatPoints(a.total)}` : formatPoints(a.score);
+}
+
+/** 参考分：「雅思总分 6.5 / 9」；没有为空串 */
+export function reportedText(a: Pick<ExamAttemptBrief, 'reported'>): string {
+  const r = a.reported;
+  if (!r) return '';
+  return `${r.label} ${formatPoints(r.value)}${r.max !== null ? ` / ${formatPoints(r.max)}` : ''}`;
+}
+
+/** 各部分得分：「听力 30/40 · 阅读 28/40」 */
+export function sectionScoresText(a: Pick<ExamAttemptBrief, 'sections'>): string {
+  return a.sections.map((s) => `${s.title} ${formatPoints(s.raw)}/${formatPoints(s.full)}`).join(' · ');
+}
+
+/** 日期不能早于今天（YYYY-MM-DD 可直接按字符串比较） */
+export const isDateNotBefore = (date: string, today: string): boolean => /^\d{4}-\d{2}-\d{2}$/.test(date) && date >= today;

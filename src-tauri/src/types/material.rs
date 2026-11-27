@@ -33,7 +33,7 @@ pub enum MaterialKind {
     WordBook,
     Passage,
     Video,
-    /// 试卷（迁移 080）
+    /// 试卷（迁移 082）
     Exam,
 }
 

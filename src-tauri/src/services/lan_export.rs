@@ -1,11 +1,14 @@
 //! 设备互传：把用户选中的素材 / 计划收齐依赖，生成素材包（manifest + 文件表），只读不改数据。
 //!
 //! 依赖：计划 → 用到的词汇本（整本）、短文、题组、场景片段；场景片段 → 所属视频（只带选中的片段）；
-//! 短文 → 题组、句子分析、不在包内词汇本的目标词的单词卡。同一个对象只出现一次。
+//! 短文 → 题组、句子分析、不在包内词汇本的目标词的单词卡；试卷 → 题组用到的短文（场景片段连同所属视频）；
+//! 计划 → 计划里的模拟考试用到的试卷。同一个对象只出现一次。
 
 use crate::error::{AppError, AppResult};
 use crate::lan::package::*;
+use crate::repositories::exam_repository::ExamRepository;
 use crate::repositories::lan_package_repository::LanPackageRepository as Repo;
+use crate::repositories::plan_exam_repository::PlanExamRepository;
 use crate::repositories::pronunciation_repository::PronunciationRepository;
 use crate::repositories::sentence_analysis_repository::SentenceAnalysisRepository;
 use crate::repositories::tag_repository::TagRepository;
@@ -14,6 +17,7 @@ use crate::repositories::word_card_repository::WordCardRepository;
 use crate::repositories::word_repository::examples_by_word_ids;
 use crate::services::video::video_dir;
 use crate::types::common::Id;
+use crate::types::exam::{ExamDirection, ExamSectionDetail, GroupMaterial, ItemDraft};
 use crate::types::material::MaterialKind;
 use crate::types::passage::{PassageSentence, PassageTargetWord, QuestionSetSpec};
 use serde::{Deserialize, Serialize};
@@ -23,7 +27,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// 要发送的一项：kind = word_book / passage / video / clip（短文编号）/ plan
+/// 要发送的一项：kind = word_book / passage / video / clip（短文编号）/ plan / exam
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportItem {
@@ -59,6 +63,7 @@ struct Builder {
     words: HashMap<Id, String>,
     passages: HashMap<Id, String>,
     sets: HashMap<Id, String>,
+    exams: HashMap<Id, String>,
     /// 视频编号 → 包里的位置
     videos: HashMap<Id, usize>,
     /// 视频编号 → 要带的片段（None = 全部）
@@ -110,6 +115,7 @@ pub async fn export(
     let mut plan_word_ids: std::collections::BTreeMap<Id, BTreeSet<Id>> = Default::default();
     let mut passage_ids: Vec<Id> = Vec::new();
     let mut plan_ids: Vec<Id> = Vec::new();
+    let mut exam_ids: Vec<Id> = Vec::new();
     let mut roots: Vec<(String, Id)> = Vec::new();
     for item in items {
         match item.kind.as_str() {
@@ -133,7 +139,29 @@ pub async fn export(
                 for t in Repo::plan_passages(&pool, item.id).await? {
                     passage_ids.push(t.passage_id);
                 }
+                for t in PlanExamRepository::new(pool.clone())
+                    .of_plan(item.id)
+                    .await?
+                {
+                    if !exam_ids.contains(&t.exam_id) {
+                        passage_ids.extend(exam_passages(&pool, t.exam_id).await?);
+                        exam_ids.push(t.exam_id);
+                    }
+                }
                 plan_ids.push(item.id);
+            }
+            "exam" => {
+                if ExamRepository::new(pool.clone())
+                    .find(item.id)
+                    .await?
+                    .is_none()
+                {
+                    return Err(AppError::NotFound("试卷不存在，可能已被删除".into()));
+                }
+                if !exam_ids.contains(&item.id) {
+                    passage_ids.extend(exam_passages(&pool, item.id).await?);
+                    exam_ids.push(item.id);
+                }
             }
             other => {
                 return Err(AppError::ValidationError(format!(
@@ -145,7 +173,11 @@ pub async fn export(
     }
     // 片段归到所属视频
     let mut plain_passages = Vec::new();
+    let mut seen_passages = HashSet::new();
     for id in passage_ids {
+        if !seen_passages.insert(id) {
+            continue;
+        }
         match Repo::clip_video_of_passage(&pool, id).await? {
             Some(video) => {
                 let entry = b.video_clips.entry(video).or_insert(Some(BTreeSet::new()));
@@ -168,6 +200,9 @@ pub async fn export(
     for (id, clips) in videos {
         add_video(&mut b, &pool, data_dir, id, clips, options).await?;
     }
+    for id in exam_ids {
+        add_exam(&mut b, &pool, id).await?;
+    }
     for id in plan_ids {
         add_plan(&mut b, &pool, id, options.include_progress).await?;
     }
@@ -179,6 +214,7 @@ pub async fn export(
             "passage" | "clip" => b.passages.get(&id).cloned(),
             "video" => b.videos.get(&id).map(|&i| b.pkg.videos[i].ref_.clone()),
             "plan" => b.plans.get(&id).cloned(),
+            "exam" => b.exams.get(&id).cloned(),
             _ => None,
         };
         if let Some(r) = r {
@@ -189,7 +225,8 @@ pub async fn export(
     }
 
     b.pkg.format = FORMAT.into();
-    b.pkg.version = VERSION;
+    // 不含试卷的包仍写 1：旧版本的拼读照常收得了
+    b.pkg.version = b.pkg.min_version();
     b.pkg.app = AppInfo {
         version: app_version.to_string(),
         schema: crate::database::MIGRATOR.iter().count() as i64,
@@ -577,6 +614,27 @@ async fn add_plan(
     } else {
         None
     };
+    let start = Repo::plan_state(pool, id)
+        .await?
+        .and_then(|s| s.start_date)
+        .and_then(|d| crate::time::parse_date(&d));
+    let mut exam_tasks = Vec::new();
+    for t in PlanExamRepository::new(pool.clone()).of_plan(id).await? {
+        let Some(exam_ref) = b.exams.get(&t.exam_id).cloned() else {
+            continue;
+        };
+        let day_offset = match (start, crate::time::parse_date(&t.scheduled_date)) {
+            (Some(s), Some(d)) => (d - s).num_days().max(0),
+            _ => 0,
+        };
+        exam_tasks.push(PkgPlanExam {
+            exam_ref,
+            scheduled_date: t.scheduled_date,
+            day_offset,
+            // 作答与成绩不带，只带考完的时刻
+            completed_at: if with_progress { t.completed_at } else { None },
+        });
+    }
     let r = b.next("p");
     b.plans.insert(id, r.clone());
     b.pkg.plans.push(PkgPlan {
@@ -589,6 +647,107 @@ async fn add_plan(
         words,
         passage_tasks,
         progress,
+        exam_tasks,
+    });
+    Ok(())
+}
+
+/// 试卷题组引用的、还在短文库里的短文（含场景片段）
+async fn exam_passages(pool: &Arc<SqlitePool>, exam_id: Id) -> AppResult<Vec<Id>> {
+    let mut ids = Vec::new();
+    for s in ExamRepository::new(pool.clone()).structure(exam_id).await? {
+        for g in s.groups {
+            if let GroupMaterial::Passage { passage_id } = g.group.material {
+                if Repo::passage(pool, passage_id).await?.is_some() && !ids.contains(&passage_id) {
+                    ids.push(passage_id);
+                }
+            }
+        }
+    }
+    Ok(ids)
+}
+
+/// 写入试卷：部分 → 题组 → 小题与标签；材料里的短文换成包内引用（短文已随试卷写进包里），
+/// 词汇本与已删除的短文改成「不需要材料」；不带作答与成绩
+async fn add_exam(b: &mut Builder, pool: &Arc<SqlitePool>, id: Id) -> AppResult<()> {
+    if b.exams.contains_key(&id) {
+        return Ok(());
+    }
+    let repo = ExamRepository::new(pool.clone());
+    let (exam, _) = repo
+        .find(id)
+        .await?
+        .ok_or_else(|| AppError::NotFound("试卷不存在，可能已被删除".into()))?;
+    let structure: Vec<ExamSectionDetail> = repo.structure(id).await?;
+    let mut sections = Vec::with_capacity(structure.len());
+    for s in structure {
+        let mut groups = Vec::with_capacity(s.groups.len());
+        for g in s.groups {
+            let material = match g.group.material {
+                GroupMaterial::Passage { passage_id } => match b.passages.get(&passage_id) {
+                    Some(r) => PkgExamMaterial::Passage {
+                        passage_ref: r.clone(),
+                    },
+                    None if Repo::passage(pool, passage_id).await?.is_some() => {
+                        PkgExamMaterial::Passage {
+                            passage_ref: add_passage(b, pool, passage_id).await?,
+                        }
+                    }
+                    None => PkgExamMaterial::None,
+                },
+                GroupMaterial::NewPassage { brief, key } => {
+                    PkgExamMaterial::NewPassage { brief, key }
+                }
+                GroupMaterial::WordBook { .. } | GroupMaterial::None => PkgExamMaterial::None,
+            };
+            groups.push(PkgExamGroup {
+                type_name: g.group.type_name,
+                instructions: g.group.instructions,
+                params: g.group.params,
+                count: g.group.count,
+                points: g.group.points,
+                material,
+                brief: g.group.brief,
+                plays: g.group.plays,
+                status: g.status,
+                error: g.error,
+                items: g
+                    .items
+                    .into_iter()
+                    .map(|i| ItemDraft {
+                        content: i.content,
+                        answer: i.answer,
+                        explanation: i.explanation,
+                    })
+                    .collect(),
+            });
+        }
+        sections.push(PkgExamSection {
+            skill: s.skill,
+            title: s.title,
+            instructions: s.instructions,
+            time_limit_sec: s.time_limit_sec,
+            conversion: s.conversion,
+            groups,
+        });
+    }
+    let tags = tags_of(pool, MaterialKind::Exam, id).await?;
+    let tags = b.tag_refs(tags);
+    let r = b.next("ex");
+    b.exams.insert(id, r.clone());
+    b.pkg.exams.push(PkgExam {
+        ref_: r,
+        title: exam.title,
+        description: exam.description,
+        // 选的素材是本机编号，不带（题已经按它们出好）
+        direction: ExamDirection {
+            materials: Vec::new(),
+            ..exam.direction
+        },
+        understanding: exam.understanding,
+        scale: exam.scale,
+        tags,
+        sections,
     });
     Ok(())
 }

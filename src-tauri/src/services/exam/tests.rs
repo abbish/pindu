@@ -464,9 +464,9 @@ fn every_prototype_example_is_valid() {
     }
 }
 
-/// 迁移 080 在已有标签数据上重建 material_tags：行原样保留，旧触发器照常工作，试卷能打标签
+/// 迁移 082 在已有标签数据上重建 material_tags：行原样保留，旧触发器照常工作，试卷能打标签
 #[tokio::test]
-async fn migration_080_keeps_material_tags_and_triggers() {
+async fn migration_082_keeps_material_tags_and_triggers() {
     use crate::database::MIGRATOR;
     use sqlx::migrate::Migrator;
     use sqlx::sqlite::SqlitePoolOptions;
@@ -480,7 +480,7 @@ async fn migration_080_keeps_material_tags_and_triggers() {
         migrations: std::borrow::Cow::Owned(
             MIGRATOR
                 .iter()
-                .filter(|m| m.version < 80)
+                .filter(|m| m.version < 82)
                 .cloned()
                 .collect(),
         ),

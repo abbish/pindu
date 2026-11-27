@@ -242,3 +242,96 @@ pub async fn analyze_sample(
         })?;
     Ok(submission.details.clone())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::exam::Skill;
+
+    fn direction() -> ExamDirection {
+        ExamDirection {
+            exam_style: Some("大学英语四级".into()),
+            skills: vec![Skill::Reading],
+            ..Default::default()
+        }
+    }
+
+    /// 回归（真实模型试跑发现）：条件块标记写在同一行时整段后文被吞掉，模型收不到材料与原型说明
+    #[test]
+    fn items_message_keeps_material_brief_and_prototypes() {
+        let text = items_message(&ItemsSpec {
+            direction: &direction(),
+            section: "Reading",
+            skill: "阅读",
+            type_name: "仔细阅读",
+            prototype: "select",
+            count: 3,
+            instructions: "Choose the best answer.",
+            brief: "细节题",
+            params: "{}",
+            material: "1. Walking is good.\n2. It helps the brain.",
+            feedback: "",
+            prototypes: "- `select`（选择）",
+        });
+        for want in [
+            "参照的考试：大学英语四级",
+            "出题要求：细节题",
+            "1. Walking is good.",
+            "- `select`（选择）",
+        ] {
+            assert!(text.contains(want), "缺「{want}」：\n{text}");
+        }
+        assert!(
+            !text.contains("{{") && !text.contains("上次提交的问题"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn grade_message_keeps_answers_with_or_without_exam_style() {
+        let with = grade_message(Some("雅思"), "### 第 1 题\n题目：…");
+        assert!(
+            with.contains("参照的考试：雅思") && with.contains("### 第 1 题"),
+            "{with}"
+        );
+        let without = grade_message(None, "### 第 1 题");
+        assert!(
+            without.contains("没有参照的考试") && without.contains("### 第 1 题"),
+            "{without}"
+        );
+        assert!(!with.contains("{{") && !without.contains("{{"));
+    }
+
+    #[test]
+    fn plan_and_passage_messages_keep_every_part() {
+        let mut d = direction();
+        d.sample = Some("样卷：两部分".into());
+        let plan = plan_message(
+            &d,
+            "- 短文 passageId=3",
+            Some(("上一版", "听力少一段")),
+            "原型们",
+        );
+        for want in [
+            "样卷：两部分",
+            "passageId=3",
+            "上一版",
+            "听力少一段",
+            "原型们",
+        ] {
+            assert!(plan.contains(want), "缺「{want}」：\n{plan}");
+        }
+        let plain = plan_message(&direction(), "", None, "原型们");
+        assert!(
+            !plain.contains("样卷的结构")
+                && !plain.contains("上一版规划")
+                && plain.contains("原型们"),
+            "{plain}"
+        );
+        let passage = passage_message(&d, "Reading", "阅读", "380 词科普文", "- 仔细阅读");
+        assert!(
+            passage.contains("380 词科普文") && passage.contains("- 仔细阅读"),
+            "{passage}"
+        );
+    }
+}

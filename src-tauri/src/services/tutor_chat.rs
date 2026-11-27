@@ -48,6 +48,20 @@ fn files_dir(paths: &AgentPaths, id: &str) -> PathBuf {
     paths.root.join("tutor").join("files").join(id)
 }
 
+/// 当前对话资料夹里的一个附件（只认文件名，不能带路径）；不存在时报错
+pub fn attachment_path(paths: &AgentPaths, conversation: &str, name: &str) -> AppResult<PathBuf> {
+    check_id(conversation)?;
+    let name = name.trim();
+    if name.is_empty() || name.contains(['/', '\\']) || name == "." || name == ".." {
+        return Err(AppError::ValidationError(format!("附件名不正确：{name}")));
+    }
+    let path = files_dir(paths, conversation).join(name);
+    if !path.is_file() {
+        return Err(AppError::NotFound(format!("这个对话里没有附件「{name}」")));
+    }
+    Ok(path)
+}
+
 /// 会话 id 的写法与 pi 一致（字母数字开头结尾，中间可有 `._-`）；拼路径前校验，防止跳出目录
 fn check_id(id: &str) -> AppResult<()> {
     let ok = !id.is_empty()

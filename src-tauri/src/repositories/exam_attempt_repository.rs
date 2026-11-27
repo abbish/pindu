@@ -1,4 +1,4 @@
-//! 模拟考试的作答：exam_attempts / exam_responses 的唯一 SQL owner（迁移 079）。
+//! 模拟考试的作答：exam_attempts / exam_responses 的唯一 SQL owner（迁移 081）。
 //! 作答逐题存库，所以能中途退出后接着考。
 
 use crate::error::{AppError, AppResult};

@@ -1,5 +1,6 @@
 //! 试卷（模拟考试）：看原型说明、建卷、改出卷方向、拼大纲、复制已有题组、改题、删除。
-//! 与界面同一组命令（`handlers/exam.rs`）。素材卡片（`redlark.output`）等界面认识试卷后（B3）再给。
+//! AI 规划 / 出题 / 分析样卷是后台任务（结束时通知对话）；成绩、计划里的模拟考试也在这里。
+//! 与界面同一组命令（`handlers/exam*.rs`）；收进来的试卷以素材卡片（`redlark.output`，kind exam）显示。
 
 use super::*;
 use crate::types::exam::{
@@ -99,6 +100,59 @@ pub struct UpdateExamItemArgs {
     pub item_id: i64,
     /// { "content": {...}, "answer": {...}, "explanation"?: "…" } in the group's prototype, see exam_prototypes
     pub item: Value,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct PlanExamArgs {
+    pub exam_id: i64,
+    /// The learner's correction after reading your understanding (e.g. "TOEFL reading changed in 2026 to …"); empty = plan from the direction
+    #[serde(default)]
+    pub feedback: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct GenerateExamArgs {
+    pub exam_id: i64,
+    /// Only these question groups (ids from get_exam); empty = every group without questions
+    #[serde(default)]
+    pub group_ids: Vec<i64>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct AnalyzeSampleArgs {
+    pub exam_id: i64,
+    /// File names of attachments in this conversation (PDF, images, Word), as shown in 〔附件：…〕
+    pub files: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ExamAttemptArgs {
+    /// Attempt id (from exam_results)
+    pub attempt_id: i64,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct AddExamToPlanArgs {
+    pub plan_id: i64,
+    pub exam_id: i64,
+    /// Local date YYYY-MM-DD, not before today
+    pub date: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RemoveExamFromPlanArgs {
+    pub plan_id: i64,
+    pub exam_id: i64,
+}
+
+/// 素材卡片：一份试卷
+fn exam_card(exam: &ExamDetail, job: Option<&str>) -> Value {
+    let mut card = json!({ "kind": "exam", "id": exam.summary.id, "title": exam.summary.title,
+        "meta": format!("{} 个部分 · {} 题", exam.summary.section_count, exam.summary.item_count) });
+    if let Some(job) = job {
+        card["jobId"] = json!(job);
+    }
+    card
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -237,7 +291,7 @@ impl PinduTools {
             Ok(exam) => done(
                 exam_data(&exam),
                 format!("新建了试卷《{}》", exam.summary.title),
-                None,
+                Some(exam_card(&exam, None)),
             ),
             Err(e) => failed("没能新建试卷", e),
         }
@@ -322,7 +376,7 @@ impl PinduTools {
                     "排好了试卷《{}》的结构：{} 个部分、{} 组题",
                     exam.summary.title, exam.summary.section_count, exam.summary.group_count
                 ),
-                None,
+                Some(exam_card(&exam, None)),
             ),
             Err(AppError::ValidationError(problems)) => needs_revision(
                 format!("Fix these problems and submit the whole outline again:\n{problems}"),
@@ -387,6 +441,186 @@ impl PinduTools {
                 "核对题目，重新整理".to_string(),
             ),
             Err(e) => failed("没能修改题目", e),
+        }
+    }
+
+    #[tool(
+        description = "Plans the mock exam in the background from its direction: the model writes its understanding of the referenced exam (sections, question types, counts, timing, scoring, what it is unsure about) and the whole outline, replacing the current structure and its questions. Show the learner the understanding (get_exam) when it finishes; with feedback, the previous plan is revised by it. You get a notice when it is done.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    async fn plan_exam(
+        &self,
+        Parameters(args): Parameters<PlanExamArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let request = crate::types::exam::StartExamPlanningRequest {
+            exam_id: args.exam_id,
+            feedback: args.feedback,
+        };
+        match crate::handlers::start_exam_planning(self.app.clone(), request).await {
+            Ok(job) => {
+                crate::mcp::job_notice::track(&job, true);
+                let exam = crate::handlers::get_exam(self.app.clone(), args.exam_id)
+                    .await
+                    .ok();
+                done(
+                    json!({ "jobId": job, "note": "Planning runs in the background; you will get a notice when it finishes. Then read get_exam and show the learner the understanding." }),
+                    "后台在规划试卷结构".to_string(),
+                    exam.as_ref().map(|e| exam_card(e, Some(&job))),
+                )
+            }
+            Err(e) => failed("没能开始规划试卷", e),
+        }
+    }
+
+    #[tool(
+        description = "Writes the questions of a mock exam in the background: first the new reading / listening materials (saved to the passage library), then every question group by its prototype. Run it after the outline is agreed. You get a notice when it is done; groups that failed can be retried by id.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    async fn generate_exam(
+        &self,
+        Parameters(args): Parameters<GenerateExamArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let request = crate::types::exam::StartExamGenerationRequest {
+            exam_id: args.exam_id,
+            group_ids: args.group_ids,
+        };
+        match crate::handlers::start_exam_generation(self.app.clone(), request).await {
+            Ok(job) => {
+                crate::mcp::job_notice::track(&job, true);
+                let exam = crate::handlers::get_exam(self.app.clone(), args.exam_id)
+                    .await
+                    .ok();
+                done(
+                    json!({ "jobId": job }),
+                    "后台在出题".to_string(),
+                    exam.as_ref().map(|e| exam_card(e, Some(&job))),
+                )
+            }
+            Err(e) => failed("没能开始出题", e),
+        }
+    }
+
+    #[tool(
+        description = "Analyses a sample paper the learner attached to this conversation (PDF, scanned images, photos, Word) in the background: its sections, question types, counts, timing and scoring are written into the exam's direction as the sample, which then takes priority over your own knowledge when planning. Only the structure is read; the original questions are not imported.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    async fn analyze_exam_sample(
+        &self,
+        Parameters(args): Parameters<AnalyzeSampleArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let Some(conversation) = crate::mcp::job_notice::current_conversation() else {
+            return failed(
+                "没能读样卷",
+                AppError::ValidationError("找不到这个对话的附件".to_string()),
+            );
+        };
+        let paths = match crate::handlers::agent_paths(&self.app) {
+            Ok(p) => p,
+            Err(e) => return failed("没能读样卷", e),
+        };
+        let mut files = Vec::new();
+        for name in &args.files {
+            match crate::services::tutor_chat::attachment_path(&paths, &conversation, name) {
+                Ok(p) => files.push(p.to_string_lossy().into_owned()),
+                Err(e) => return failed("没能读样卷", e),
+            }
+        }
+        let request = crate::types::exam::StartExamAnalysisRequest {
+            exam_id: args.exam_id,
+            files,
+        };
+        match crate::handlers::start_exam_analysis(self.app.clone(), request).await {
+            Ok(job) => {
+                crate::mcp::job_notice::track(&job, true);
+                done(
+                    json!({ "jobId": job, "note": "When it finishes, plan_exam uses the sample." }),
+                    format!("后台在读样卷（{} 个文件）", args.files.len()),
+                    None,
+                )
+            }
+            Err(e) => failed("没能读样卷", e),
+        }
+    }
+
+    #[tool(
+        description = "The learner's attempts at a mock exam, oldest first: status (in_progress / submitted = grading writing and speaking / graded), total and reference score, section scores. Use it to compare attempts.",
+        annotations(read_only_hint = true)
+    )]
+    async fn exam_results(
+        &self,
+        Parameters(args): Parameters<ExamArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        match crate::handlers::get_exam_attempts(self.app.clone(), args.exam_id).await {
+            Ok(list) => {
+                let n = list.len();
+                done(
+                    serde_json::to_value(&list).unwrap_or_default(),
+                    format!("看了这份试卷的 {n} 次成绩"),
+                    None,
+                )
+            }
+            Err(e) => failed("没能查看成绩", e),
+        }
+    }
+
+    #[tool(
+        description = "One attempt in detail: every answer, its score, the correct answer and explanation, and for writing / speaking the criterion scores, comment, suggestion and transcript. Use it to go through mistakes with the learner.",
+        annotations(read_only_hint = true)
+    )]
+    async fn exam_attempt(
+        &self,
+        Parameters(args): Parameters<ExamAttemptArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        match crate::handlers::get_exam_attempt(self.app.clone(), args.attempt_id).await {
+            Ok(attempt) => done(
+                serde_json::to_value(&attempt).unwrap_or_default(),
+                "看了一次模拟考试的作答".to_string(),
+                None,
+            ),
+            Err(e) => failed("没能查看这次作答", e),
+        }
+    }
+
+    #[tool(
+        description = "Schedules a mock exam in a study plan on a date (changes the date if it is already there). The plan completes only after it is taken.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    async fn add_exam_to_plan(
+        &self,
+        Parameters(args): Parameters<AddExamToPlanArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let request = crate::types::exam::AddExamToPlanRequest {
+            plan_id: args.plan_id,
+            exam_id: args.exam_id,
+            scheduled_date: args.date.clone(),
+        };
+        match crate::handlers::add_exam_to_plan(self.app.clone(), request).await {
+            Ok(tasks) => done(
+                serde_json::to_value(&tasks).unwrap_or_default(),
+                format!("把模拟考试排进了计划（{}）", args.date),
+                None,
+            ),
+            Err(e) => failed("没能把模拟考试排进计划", e),
+        }
+    }
+
+    #[tool(
+        description = "Removes a mock exam from a study plan (attempts already taken stay as free attempts). The learner is asked to confirm.",
+        annotations(read_only_hint = false, destructive_hint = true)
+    )]
+    async fn remove_exam_from_plan(
+        &self,
+        Parameters(args): Parameters<RemoveExamFromPlanArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        match crate::handlers::remove_exam_from_plan(self.app.clone(), args.plan_id, args.exam_id)
+            .await
+        {
+            Ok(tasks) => done(
+                serde_json::to_value(&tasks).unwrap_or_default(),
+                "从计划里去掉了模拟考试".to_string(),
+                None,
+            ),
+            Err(e) => failed("没能从计划里去掉模拟考试", e),
         }
     }
 

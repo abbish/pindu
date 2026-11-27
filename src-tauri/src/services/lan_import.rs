@@ -1,4 +1,4 @@
-//! 设备互传：把收到的素材包导入成**新的**词汇本、短文、视频、计划（每次都是新的一份）。
+//! 设备互传：把收到的素材包导入成**新的**词汇本、短文、视频、试卷、计划（每次都是新的一份）。
 //!
 //! 全部数据库写入在一个事务里；视频文件在提交前移进 `videos/<新编号>/`，失败时删掉已建的视频目录并回滚，
 //! 不留半套数据。写入复用各对象平时的写入方法（短文同时维护词索引，计划用同一套排日程规则）。
@@ -6,10 +6,12 @@
 use crate::error::{AppError, AppResult};
 use crate::lan::package::*;
 use crate::logger::Logger;
+use crate::repositories::exam_repository::ExamRepository;
 use crate::repositories::lan_package_repository::{
     LanPackageRepository as Repo, NewVideo, RestoredPlan,
 };
 use crate::repositories::passage_repository::{NewPassage, NewQuestionSet, PassageRepository};
+use crate::repositories::plan_exam_repository::PlanExamRepository;
 use crate::repositories::pronunciation_repository::{NewAttempt, PronunciationRepository};
 use crate::repositories::tag_repository::TagRepository;
 use crate::repositories::video_repository::VideoRepository;
@@ -25,6 +27,7 @@ use crate::services::study_planning::{
 use crate::services::tag::TagService;
 use crate::services::video::video_dir;
 use crate::types::common::Id;
+use crate::types::exam::{GroupMaterial, OutlineGroup, OutlineSection};
 use crate::types::material::MaterialKind;
 use crate::types::passage::{PassageTargetWord, PlanPassageInput};
 use crate::types::study::CreateStudyPlanWithScheduleRequest;
@@ -50,6 +53,9 @@ pub struct ImportResult {
     pub passages: Vec<ImportedItem>,
     pub videos: Vec<ImportedItem>,
     pub plans: Vec<ImportedItem>,
+    /// 旧版本接收方的结果没有这一项
+    #[serde(default)]
+    pub exams: Vec<ImportedItem>,
 }
 
 /// 没有设置每天新词数时的默认值
@@ -412,13 +418,29 @@ async fn import_inner(
         });
     }
 
+    // 试卷：材料里的短文换成新编号，部分、题组、小题原样，标签一起；最后按题组重算状态
+    let mut exams: HashMap<&str, Id> = HashMap::new();
+    for e in &pkg.exams {
+        let exam_id = import_exam(&mut tx, e, &passages).await?;
+        tag_repo
+            .add_conn(&mut tx, MaterialKind::Exam, exam_id, &tag_ids(&e.tags))
+            .await?;
+        exams.insert(e.ref_.as_str(), exam_id);
+        out.exams.push(ImportedItem {
+            id: exam_id,
+            title: e.title.trim().to_string(),
+        });
+    }
+
     // 学习计划：从头开始（待开始，按学习顺序和每天新词数重新排日程，开始日期 = 今天）
-    let today = crate::time::format_date(crate::time::local_today());
+    let today_date = crate::time::local_today();
+    let today = crate::time::format_date(today_date);
     let plan_service = StudyPlanService::new(pool.clone(), logger.clone());
     for p in &pkg.plans {
         if let Some(progress) = &p.progress {
             let progress = canonical_instants(progress);
             let id = restore_plan(&mut tx, p, &progress, &words, &books, &passages, &sets).await?;
+            add_plan_exams(&mut tx, id, p, true, &exams, today_date).await?;
             out.plans.push(ImportedItem {
                 id,
                 title: p.name.trim().to_string(),
@@ -497,6 +519,7 @@ async fn import_inner(
         let id = plan_service
             .create_with_schedule_conn(&mut tx, request)
             .await?;
+        add_plan_exams(&mut tx, id, p, false, &exams, today_date).await?;
         out.plans.push(ImportedItem {
             id,
             title: p.name.trim().to_string(),
@@ -507,14 +530,125 @@ async fn import_inner(
     logger.info(
         "LAN",
         &format!(
-            "素材包已导入：词汇本 {}、短文 {}、视频 {}、计划 {}",
+            "素材包已导入：词汇本 {}、短文 {}、视频 {}、试卷 {}、计划 {}",
             out.word_books.len(),
             out.passages.len(),
             out.videos.len(),
+            out.exams.len(),
             out.plans.len()
         ),
     );
     Ok(out)
+}
+
+/// 写入一份试卷（不含标签），返回新编号
+async fn import_exam(
+    tx: &mut sqlx::SqliteConnection,
+    e: &PkgExam,
+    passages: &HashMap<&str, Id>,
+) -> AppResult<Id> {
+    let exam_id = ExamRepository::insert_exam_conn(
+        &mut *tx,
+        e.title.trim(),
+        e.description.as_deref(),
+        &e.direction,
+        e.scale.as_ref(),
+    )
+    .await?;
+    if let Some(understanding) = e.understanding.as_deref() {
+        ExamRepository::set_plan_meta_conn(&mut *tx, exam_id, understanding, None, None).await?;
+    }
+    for (i, s) in e.sections.iter().enumerate() {
+        let section = OutlineSection {
+            id: None,
+            skill: s.skill,
+            title: s.title.clone(),
+            instructions: s.instructions.clone(),
+            time_limit_sec: s.time_limit_sec,
+            conversion: s.conversion.clone(),
+            groups: Vec::new(),
+        };
+        let section_id =
+            ExamRepository::insert_section_conn(&mut *tx, exam_id, i, &section).await?;
+        for (j, g) in s.groups.iter().enumerate() {
+            let material = match &g.material {
+                PkgExamMaterial::Passage { passage_ref } => GroupMaterial::Passage {
+                    passage_id: passages[passage_ref.as_str()],
+                },
+                PkgExamMaterial::NewPassage { brief, key } => GroupMaterial::NewPassage {
+                    brief: brief.clone(),
+                    key: key.clone(),
+                },
+                PkgExamMaterial::None => GroupMaterial::None,
+            };
+            let group = OutlineGroup {
+                id: None,
+                type_name: g.type_name.clone(),
+                instructions: g.instructions.clone(),
+                params: g.params.clone(),
+                count: g.count,
+                points: g.points,
+                material,
+                brief: g.brief.clone(),
+                plays: g.plays,
+                source_set_id: None,
+            };
+            let group_id =
+                ExamRepository::insert_group_conn(&mut *tx, section_id, j, &group, &g.status)
+                    .await?;
+            if !g.items.is_empty() {
+                ExamRepository::replace_items_conn(&mut *tx, group_id, &g.items).await?;
+            }
+            if g.status == "failed" {
+                ExamRepository::set_group_status_conn(
+                    &mut *tx,
+                    group_id,
+                    "failed",
+                    g.error.as_deref(),
+                )
+                .await?;
+            }
+        }
+    }
+    ExamRepository::refresh_status_conn(&mut *tx, exam_id).await?;
+    Ok(exam_id)
+}
+
+/// 计划里的模拟考试：带进度时日期与考完的时刻原样恢复（作答不带）；不带进度时从今天起按原来的间隔重新排、都没考
+async fn add_plan_exams(
+    tx: &mut sqlx::SqliteConnection,
+    plan_id: Id,
+    p: &PkgPlan,
+    restored: bool,
+    exams: &HashMap<&str, Id>,
+    today: chrono::NaiveDate,
+) -> AppResult<()> {
+    use crate::time::{format_instant, parse_instant};
+    if p.exam_tasks.is_empty() {
+        return Ok(());
+    }
+    for t in &p.exam_tasks {
+        let exam_id = exams[t.exam_ref.as_str()];
+        let (date, completed_at) = if restored {
+            (
+                t.scheduled_date.clone(),
+                t.completed_at
+                    .as_deref()
+                    .and_then(parse_instant)
+                    .map(format_instant),
+            )
+        } else {
+            let offset = t.day_offset.clamp(0, 3650) as u64;
+            let date = today
+                .checked_add_days(chrono::Days::new(offset))
+                .unwrap_or(today);
+            (crate::time::format_date(date), None)
+        };
+        Repo::insert_plan_exam_conn(&mut *tx, plan_id, exam_id, &date, completed_at.as_deref())
+            .await?;
+    }
+    PlanExamRepository::extend_end_date_conn(&mut *tx, plan_id).await?;
+    Ok(())
 }
 
 /// 进度里的时刻统一成 UTC 规范格式（对方是同一套约定；格式不对或为空的用现在，避免写进读不出来的时间）

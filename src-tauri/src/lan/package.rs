@@ -4,8 +4,14 @@
 //! 对象之间用包内引用 `ref`（如 "wb1" "w12"），文件用 `fileId`；接收方导入时换成新建的编号（每次传送都是新的一份）。
 //! 字段与已有的业务类型一致（短文句子、题组参数、字幕、切分规划、句子分析、单词卡直接复用）。
 //! 设计见 `.claude/work/lan-pairing/transfer-protocol.md`。
+//!
+//! 版本：1 = 词汇本 / 短文 / 视频 / 计划；2 = 另有试卷（`exams`、计划的 `examTasks`）。发送方按内容写最低需要的版本
+//! （`min_version`），不含试卷的包仍是 1，旧版本照常收得了；含试卷的发给旧版本时在确认这一步就被拒绝，提示先更新。
 
 use crate::services::subtitle::Cue;
+use crate::types::exam::{
+    ExamDirection, ExamScale, GroupParams, ItemDraft, SectionConversion, Skill,
+};
 use crate::types::material::WordCard;
 use crate::types::passage::{PassageSentence, QuestionSetSpec, SentenceAnalysis};
 use crate::types::video::VideoPlan;
@@ -14,8 +20,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
 pub const FORMAT: &str = "pindu-package";
-/// 格式版本：格式不兼容时加一；接收方只接受 ≤ 自己支持的版本
-pub const VERSION: u32 = 1;
+/// 格式版本：格式不兼容时加一；接收方只接受 ≤ 自己支持的版本（本机支持到这个版本）
+pub const VERSION: u32 = 2;
+/// 带试卷的包从这个版本起
+pub const VERSION_EXAMS: u32 = 2;
 
 /// 上限（防止异常数据拖垮接收方）
 pub const MAX_MANIFEST_BYTES: usize = 64 * 1024 * 1024;
@@ -51,6 +59,9 @@ pub struct Package {
     pub videos: Vec<PkgVideo>,
     #[serde(default)]
     pub plans: Vec<PkgPlan>,
+    /// 试卷（version 2 起）
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exams: Vec<PkgExam>,
     #[serde(default)]
     pub files: Vec<PkgFile>,
 }
@@ -65,7 +76,7 @@ pub struct AppInfo {
     pub schema: i64,
 }
 
-/// kind：word_book / passage / video / clip / plan
+/// kind：word_book / passage / video / clip / plan / exam
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Root {
@@ -315,6 +326,107 @@ pub struct PkgPlan {
     /// 「连同进度」时有（见 transfer-protocol.md §1.2）
     #[serde(default)]
     pub progress: Option<PkgProgress>,
+    /// 计划里的模拟考试（version 2 起）
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exam_tasks: Vec<PkgPlanExam>,
+}
+
+/// 计划里的一场模拟考试：试卷按包内引用
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PkgPlanExam {
+    pub exam_ref: String,
+    /// 原来排在哪天（本地日期）；「连同进度」时原样恢复
+    pub scheduled_date: String,
+    /// 排在计划开始后第几天（0 起）；不带进度时接收方按「今天 + 这个天数」重新排
+    #[serde(default)]
+    pub day_offset: i64,
+    /// 「连同进度」时带：考完的时刻（作答与成绩不带，接收方的作答为空）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completed_at: Option<String>,
+}
+
+/// 试卷（模拟考试）：出卷方向、理解、参考分算法、部分 → 题组 → 小题、标签；不带作答与成绩
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PkgExam {
+    #[serde(rename = "ref")]
+    pub ref_: String,
+    pub title: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    /// 出卷方向；选的素材（本机编号）不带
+    #[serde(default)]
+    pub direction: ExamDirection,
+    #[serde(default)]
+    pub understanding: Option<String>,
+    #[serde(default)]
+    pub scale: Option<ExamScale>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub sections: Vec<PkgExamSection>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PkgExamSection {
+    pub skill: Skill,
+    pub title: String,
+    #[serde(default)]
+    pub instructions: Option<String>,
+    #[serde(default)]
+    pub time_limit_sec: Option<u32>,
+    #[serde(default)]
+    pub conversion: Option<SectionConversion>,
+    #[serde(default)]
+    pub groups: Vec<PkgExamGroup>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PkgExamGroup {
+    pub type_name: String,
+    #[serde(default)]
+    pub instructions: String,
+    pub params: GroupParams,
+    pub count: u32,
+    pub points: f64,
+    #[serde(default)]
+    pub material: PkgExamMaterial,
+    #[serde(default)]
+    pub brief: Option<String>,
+    #[serde(default)]
+    pub plays: Option<u32>,
+    /// pending / ready / failed
+    pub status: String,
+    #[serde(default)]
+    pub error: Option<String>,
+    #[serde(default)]
+    pub items: Vec<ItemDraft>,
+}
+
+/// 题组的材料：短文按包内引用；引用词汇本的发送时已改成「不需要材料」（题已经出好，词汇本不一起发）
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(
+    tag = "source",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+pub enum PkgExamMaterial {
+    Passage {
+        passage_ref: String,
+    },
+    NewPassage {
+        #[serde(default)]
+        brief: String,
+        #[serde(default)]
+        key: Option<String>,
+    },
+    /// 不需要材料；不认识的来源也按它处理（serde 要求 other 放在最后）
+    #[default]
+    #[serde(other)]
+    None,
 }
 
 /// 计划的学习进度（「连同进度」）：接收方原样恢复，编号全部换成新的。时刻保持 UTC 规范格式
@@ -608,6 +720,9 @@ pub struct PackageSummary {
     pub videos: usize,
     pub clips: usize,
     pub plans: usize,
+    /// 旧版本发来的摘要没有这一项
+    #[serde(default)]
+    pub exams: usize,
     pub with_progress: bool,
     pub with_source_video: bool,
     pub total_bytes: u64,
@@ -634,6 +749,7 @@ impl Package {
             videos: self.videos.len(),
             clips: self.videos.iter().map(|v| v.clips.len()).sum(),
             plans: self.plans.len(),
+            exams: self.exams.len(),
             with_progress: self.plans.iter().any(|p| p.progress.is_some()),
             with_source_video: self.videos.iter().any(|v| v.source_file.is_some()),
             // 校验过的包不会溢出（单个文件与总量都有上限）；没校验的也不会因为溢出崩溃
@@ -668,7 +784,21 @@ impl Package {
                 .iter()
                 .find(|p| p.ref_ == r)
                 .map(|p| p.name.clone()),
+            "exam" => self
+                .exams
+                .iter()
+                .find(|e| e.ref_ == r)
+                .map(|e| e.title.clone()),
             _ => None,
+        }
+    }
+
+    /// 这个包最低需要的格式版本：有试卷（或计划里有模拟考试）是 2，否则 1（旧版本照常收得了）
+    pub fn min_version(&self) -> u32 {
+        if !self.exams.is_empty() || self.plans.iter().any(|p| !p.exam_tasks.is_empty()) {
+            VERSION_EXAMS
+        } else {
+            1
         }
     }
 
@@ -690,10 +820,15 @@ impl Package {
             + self.plans.len()
             + self.word_cards.len()
             + self.sentence_analyses.len()
+            + self.exams.iter().map(exam_entries).sum::<usize>()
             + self
                 .plans
                 .iter()
-                .map(|p| p.words.len() + p.progress.as_ref().map_or(0, progress_entries))
+                .map(|p| {
+                    p.words.len()
+                        + p.exam_tasks.len()
+                        + p.progress.as_ref().map_or(0, progress_entries)
+                })
                 .sum::<usize>();
         if objects > MAX_OBJECTS || self.files.len() > MAX_FILES {
             return Err("素材包太大，请分几次传送".into());
@@ -838,8 +973,43 @@ impl Package {
                 }
             }
         }
+        let mut exams = HashSet::new();
+        for e in &self.exams {
+            unique(&e.ref_)?;
+            exams.insert(e.ref_.as_str());
+            if e.title.trim().is_empty() {
+                return Err("素材包里有没有名称的试卷".into());
+            }
+            for t in &e.tags {
+                if !tags.contains(t.as_str()) {
+                    return Err("标签引用不存在".into());
+                }
+            }
+            for g in e.sections.iter().flat_map(|s| &s.groups) {
+                if !["pending", "ready", "failed"].contains(&g.status.as_str()) {
+                    return Err(format!("试卷「{}」的题组状态不对", e.title));
+                }
+                if let PkgExamMaterial::Passage { passage_ref } = &g.material {
+                    if !passages.contains(passage_ref.as_str()) {
+                        return Err(format!("试卷「{}」用到的短文不在素材包里", e.title));
+                    }
+                }
+            }
+        }
         for plan in &self.plans {
             unique(&plan.ref_)?;
+            let mut plan_exams = HashSet::new();
+            for t in &plan.exam_tasks {
+                if !exams.contains(t.exam_ref.as_str()) {
+                    return Err("学习计划的试卷不在素材包里".into());
+                }
+                if !plan_exams.insert(t.exam_ref.as_str()) {
+                    return Err("学习计划里的模拟考试重复".into());
+                }
+                if crate::time::parse_date(&t.scheduled_date).is_none() {
+                    return Err("学习计划里模拟考试的日期不对".into());
+                }
+            }
             if !["words", "passages", "both"].contains(&plan.practice_content.as_str()) {
                 return Err("学习计划的练习内容不对".into());
             }
@@ -912,6 +1082,15 @@ impl Package {
         }
         Ok(())
     }
+}
+
+/// 一份试卷的条目数（试卷 + 部分 + 题组 + 小题，计入素材包的对象上限）
+fn exam_entries(e: &PkgExam) -> usize {
+    1 + e
+        .sections
+        .iter()
+        .map(|s| 1 + s.groups.iter().map(|g| 1 + g.items.len()).sum::<usize>())
+        .sum::<usize>()
 }
 
 /// 学习进度里的条目数（计入素材包的对象上限）
@@ -1033,5 +1212,85 @@ mod tests {
             ..Default::default()
         });
         assert!(p.validate().unwrap_err().contains("单词"));
+    }
+
+    #[test]
+    fn exams_need_version_two_and_valid_refs() {
+        let mut p = Package {
+            format: FORMAT.into(),
+            version: 1,
+            ..Default::default()
+        };
+        assert_eq!(p.min_version(), 1);
+        p.exams.push(PkgExam {
+            ref_: "ex1".into(),
+            title: "模拟".into(),
+            sections: vec![PkgExamSection {
+                skill: Skill::Reading,
+                title: "阅读".into(),
+                instructions: None,
+                time_limit_sec: None,
+                conversion: None,
+                groups: vec![PkgExamGroup {
+                    type_name: "选择".into(),
+                    instructions: String::new(),
+                    params: GroupParams::Order { partial: false },
+                    count: 1,
+                    points: 1.0,
+                    material: PkgExamMaterial::Passage {
+                        passage_ref: "ps9".into(),
+                    },
+                    brief: None,
+                    plays: None,
+                    status: "ready".into(),
+                    error: None,
+                    items: vec![],
+                }],
+            }],
+            ..Default::default()
+        });
+        assert_eq!(p.min_version(), VERSION_EXAMS);
+        p.version = VERSION_EXAMS;
+        assert!(p.validate().unwrap_err().contains("短文"));
+        p.exams[0].sections[0].groups[0].material = PkgExamMaterial::None;
+        assert!(p.validate().is_ok());
+        assert_eq!(p.summary().exams, 1);
+        assert_eq!(p.title_of("exam", "ex1").as_deref(), Some("模拟"));
+        let task = PkgPlanExam {
+            exam_ref: "ex1".into(),
+            scheduled_date: "2030-01-01".into(),
+            ..Default::default()
+        };
+        p.plans.push(PkgPlan {
+            ref_: "p1".into(),
+            name: "x".into(),
+            practice_content: "words".into(),
+            exam_tasks: vec![task.clone(), task],
+            ..Default::default()
+        });
+        assert!(p.validate().unwrap_err().contains("重复"));
+    }
+
+    #[test]
+    fn old_summaries_and_unknown_materials_still_parse() {
+        // 旧版本发来的摘要没有 exams
+        let s: PackageSummary = serde_json::from_value(serde_json::json!({
+            "wordBooks": 1, "words": 2, "passages": 0, "videos": 0, "clips": 0, "plans": 0,
+            "withProgress": false, "withSourceVideo": false, "totalBytes": 0, "fileCount": 0, "titles": []
+        }))
+        .unwrap();
+        assert_eq!(s.exams, 0);
+        let m: PkgExamMaterial =
+            serde_json::from_value(serde_json::json!({ "source": "something_new" })).unwrap();
+        assert_eq!(m, PkgExamMaterial::None);
+        let m: PkgExamMaterial =
+            serde_json::from_value(serde_json::json!({ "source": "passage", "passageRef": "ps1" }))
+                .unwrap();
+        assert_eq!(
+            m,
+            PkgExamMaterial::Passage {
+                passage_ref: "ps1".into()
+            }
+        );
     }
 }

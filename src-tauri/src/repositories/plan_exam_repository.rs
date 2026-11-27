@@ -1,4 +1,4 @@
-//! 学习计划里的模拟考试：study_plan_exams 的唯一 SQL owner（迁移 081）
+//! 学习计划里的模拟考试：study_plan_exams 的唯一 SQL owner（迁移 083）
 
 use crate::error::AppResult;
 use crate::types::common::Id;

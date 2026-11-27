@@ -773,15 +773,16 @@ impl LanNode {
         shared.logger.info(
             "LAN",
             &format!(
-                "向「{alias}」发送：词汇本 {}、短文 {}、视频 {}、计划 {}，{} 个文件 {} 字节（传送 {transfer_id}）",
-                summary.word_books, summary.passages, summary.videos, summary.plans, summary.file_count, total
+                "向「{alias}」发送：词汇本 {}、短文 {}、视频 {}、试卷 {}、计划 {}，{} 个文件 {} 字节（格式版本 {}，传送 {transfer_id}）",
+                summary.word_books, summary.passages, summary.videos, summary.exams, summary.plans, summary.file_count, total, pkg.version
             ),
         );
 
         ctx.stage(format!("等「{alias}」确认"));
         let offer = OfferRequest {
             transfer_id: transfer_id.clone(),
-            package_version: VERSION,
+            // 包实际用到的版本（不含试卷的仍是 1，旧版本照常收得了；含试卷的旧版本会拒绝并提示更新）
+            package_version: pkg.version,
             summary,
         };
         let (_, resp): (String, OfferResponse) =
@@ -1068,6 +1069,14 @@ fn link_of(r: &ImportResult) -> Option<JobLink> {
     use serde_json::json;
     if let Some(p) = r.plans.first() {
         return Some(JobLink::new("plan-detail", json!({ "planId": p.id })));
+    }
+    // 只收到试卷（试卷题组用到的短文是跟着来的）
+    if r.word_books.is_empty() && r.videos.is_empty() {
+        match r.exams.as_slice() {
+            [e] => return Some(JobLink::new("exam-detail", json!({ "examId": e.id }))),
+            [_, ..] => return Some(JobLink::new("exams", serde_json::Value::Null)),
+            [] => {}
+        }
     }
     match (
         r.word_books.as_slice(),

@@ -224,7 +224,7 @@ export function applyEvent(state: TranscriptState, event: PiEvent): TranscriptSt
 
 /** 工具结果 details 里给界面的部分（拼读的工具约定写在 `redlark` 下） */
 export interface StepOutput {
-  kind: 'wordbook' | 'passage' | 'questions' | 'words' | 'plan';
+  kind: 'wordbook' | 'passage' | 'questions' | 'words' | 'plan' | 'exam';
   id?: number;
   title: string;
   meta?: string;

@@ -148,7 +148,8 @@ pub enum GroupParams {
         partial: bool,
     },
     Match {
-        /// 选项池，可以比条目多
+        /// 选项池，可以比条目多；规划时可以先空着（跟着文章走，出题时写）
+        #[serde(default)]
         bank: Vec<BankOption>,
         /// 一个选项能否用于多个条目
         #[serde(default)]

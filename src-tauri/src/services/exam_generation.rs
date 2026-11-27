@@ -689,6 +689,9 @@ fn strip_ids(outline: &ExamOutline) -> ExamOutline {
 }
 
 #[cfg(test)]
+mod real_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -711,6 +714,24 @@ mod tests {
                 key: Some("p1".into())
             }
         );
+    }
+
+    /// 规划时匹配题的选项池可以先不写（跟着文章走，出题时写）：真实模型这样交过，解析不能失败
+    #[test]
+    fn match_group_without_bank_parses_at_planning() {
+        let sub: PlanSubmission = serde_json::from_value(json!({
+            "understanding": "一篇阅读",
+            "sections": [{ "skill": "reading", "title": "R", "groups": [
+                { "typeName": "段落信息匹配", "instructions": "", "params": { "prototype": "match", "reuse": false },
+                  "count": 3, "points": 1, "material": { "source": "new_passage", "brief": "家庭对话", "key": "p" } }
+            ] }]
+        }))
+        .unwrap();
+        let outline = ExamOutline {
+            sections: sub.sections,
+            scale: None,
+        };
+        assert!(validate_outline(&outline).is_empty());
     }
 
     #[test]

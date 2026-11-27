@@ -517,7 +517,7 @@ pub const MATERIAL_SKILLS: [(&str, &str); 3] = [
 ];
 
 /// AI 老师独立对话的 pi skills：各功能域怎么用拼读的工具（同素材阅读，运行前写到数据目录再用 `--skill` 加载）
-pub const TUTOR_SKILLS: [(&str, &str); 6] = [
+pub const TUTOR_SKILLS: [(&str, &str); 7] = [
     (
         "tutor-vocabulary",
         include_str!("prompts/skills/tutor-vocabulary/SKILL.md"),
@@ -541,6 +541,10 @@ pub const TUTOR_SKILLS: [(&str, &str); 6] = [
     (
         "tutor-materials",
         include_str!("prompts/skills/tutor-materials/SKILL.md"),
+    ),
+    (
+        "tutor-exams",
+        include_str!("prompts/skills/tutor-exams/SKILL.md"),
     ),
 ];
 

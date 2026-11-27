@@ -6,8 +6,9 @@ use tauri::Emitter;
 /// 打开哪个页面（前端监听 `tutor-open-page` 后跳转）
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct OpenPageArgs {
-    /// word_book / passage / plan / video / practice（开始这个计划今天的练习）/ passage_practice（做某套题，id 为题组 id）/ continue_practice（接着没练完的那次），
-    /// 或 word_books / passages / videos / plans / calendar / home
+    /// word_book / passage / plan / video / exam（试卷详情）/ practice（开始这个计划今天的练习）/ passage_practice（做某套题，id 为题组 id）/
+    /// exam_practice（开始或接着考这份试卷）/ exam_attempt（打开一次模拟考试的成绩，id 为作答 id）/ continue_practice（接着没练完的那次），
+    /// 或 word_books / passages / videos / exams / plans / calendar / home
     pub target: String,
     /// The id of the word book / passage / plan / video / question set
     #[serde(default)]
@@ -27,6 +28,10 @@ pub fn page_of(target: &str, id: Option<i64>, mode: Option<&str>) -> Option<(&'s
         "word_book" => with_id("wordbook-detail", "id"),
         "passage" => with_id("passage-detail", "passageId"),
         "plan" => with_id("plan-detail", "planId"),
+        "exam" => with_id("exam-detail", "examId"),
+        "exam_practice" => with_id("exam-practice", "examId"),
+        "exam_attempt" => with_id("exam-practice", "attemptId"),
+        "exams" => Some(("exams", Value::Null)),
         "video" => with_id("video-editor", "videoId"),
         "continue_practice" => None, // 需要会话：见 open_page 里的处理
         "passage_practice" => id.map(|id| {
@@ -49,7 +54,7 @@ pub fn page_of(target: &str, id: Option<i64>, mode: Option<&str>) -> Option<(&'s
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct SetTagsArgs {
-    /// word_book / passage / video
+    /// word_book / passage / video / exam
     pub kind: String,
     /// The id of the word book / passage / video
     pub id: i64,

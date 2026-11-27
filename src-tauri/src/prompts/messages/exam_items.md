@@ -9,7 +9,7 @@
 作答原型：{{prototype}}
 题量：{{count}}
 作答说明：{{instructions}}
-{{#brief}}出题要求：{{brief}}{{/brief}}
+出题要求：{{brief}}
 现在的参数：{{params}}
 
 {{#material}}

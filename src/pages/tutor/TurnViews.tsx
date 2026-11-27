@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { Ban, Bell, BookOpen, CalendarCheck, Check, ChevronRight, CircleAlert, FileText, GraduationCap, ListChecks, Loader2, PencilLine, Plus, RotateCcw } from 'lucide-react';
+import { Ban, Bell, BookOpen, CalendarCheck, Check, ChevronRight, ClipboardCheck, CircleAlert, FileText, GraduationCap, ListChecks, Loader2, PencilLine, Plus, RotateCcw } from 'lucide-react';
 import { JobProgress } from '@/components/Jobs';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -21,6 +21,7 @@ const OUTPUT_ICON: Record<StepOutput['kind'], React.ComponentType<{ className?: 
   questions: ListChecks,
   words: Plus,
   plan: CalendarCheck,
+  exam: ClipboardCheck,
 };
 
 const OUTPUT_LABEL: Record<StepOutput['kind'], string> = {
@@ -29,12 +30,14 @@ const OUTPUT_LABEL: Record<StepOutput['kind'], string> = {
   questions: '题组',
   words: '词汇',
   plan: '学习计划',
+  exam: '试卷',
 };
 
 /** 打开收进来的素材（词汇：所在词汇本；题组：所属短文） */
 export function openOutput(output: StepOutput, onNavigate: NavigateFn) {
   if (output.id === undefined) return;
   if (output.kind === 'plan') onNavigate('plan-detail', { planId: output.id });
+  else if (output.kind === 'exam') onNavigate('exam-detail', { examId: output.id });
   else if (output.kind === 'wordbook' || output.kind === 'words') onNavigate('wordbook-detail', { id: output.id });
   else onNavigate('passage-detail', { passageId: output.id, tab: output.kind === 'questions' ? 'sets' : undefined });
 }
@@ -392,6 +395,7 @@ const AskCard: React.FC<{
 const DONE_TEXT: Partial<Record<StepOutput['kind'], string>> = {
   passage: '已写好',
   questions: '已出好',
+  exam: '已完成',
 };
 
 /** 后台任务写好的短文（job.detail.items 里的第一篇） */

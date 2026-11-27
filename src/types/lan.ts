@@ -91,6 +91,8 @@ export interface PackageSummary {
   videos: number;
   clips: number;
   plans: number;
+  /** 试卷（模拟考试） */
+  exams: number;
   withProgress: boolean;
   withSourceVideo: boolean;
   totalBytes: number;
@@ -146,13 +148,14 @@ export const formatBytes = (n: number): string => {
   return `${(n / 1024 / 1024 / 1024).toFixed(1)} GB`;
 };
 
-/** 摘要里的内容：「2 个词汇本、1 个学习计划、3 段场景片段」 */
+/** 摘要里的内容：「2 个词汇本、1 个学习计划、3 段场景片段、1 份试卷」 */
 export const summaryText = (s: PackageSummary): string =>
   [
     s.wordBooks && `${s.wordBooks} 个词汇本`,
     s.passages && `${s.passages} 篇短文`,
     s.videos && `${s.videos} 个视频`,
     s.clips && `${s.clips} 段场景片段`,
+    s.exams && `${s.exams} 份试卷`,
     s.plans && `${s.plans} 个学习计划${s.withProgress ? '（含学习进度）' : ''}`,
   ]
     .filter(Boolean)

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { CalendarPlus, CircleCheckBig, Flame, Plus, Target, Trophy } from 'lucide-react';
+import { CalendarPlus, CircleCheckBig, ClipboardCheck, Flame, Plus, Target, Trophy } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { usePlanPractice } from '@/hooks/usePlanPractice';
@@ -15,6 +15,10 @@ import { studyService } from '@/services/studyService';
 import { calendarService } from '@/services/calendarService';
 import { practiceService } from '@/services/practiceService';
 import { passageService } from '@/services/passageService';
+import { examService } from '@/services/examService';
+import type { PlanExamTask } from '@/types/exam';
+import { PLAN_EXAM_STATUS, canTakePlanExam } from '@/utils/examDisplay';
+import { formatDate } from '@/utils/datetime';
 import { useAsyncData } from '@/hooks/useAsyncData';
 import { type PracticeSession } from '@/types/study';
 import { openCreatePlan, PLANS_CHANGED_EVENT, type NavigateFn } from '@/navigation';
@@ -42,9 +46,43 @@ const SectionHeader: React.FC<{ title: string; onViewAll?: () => void; viewAllLa
   </div>
 );
 
+/**
+ * 今天该考的模拟考试（计划里排到今天或过了日期还没考的）：与「继续上次练习」同样的横条，一场一行。
+ * 计划暂停 / 结束或试卷还没出好题时只显示状态，不能开始。
+ */
+const TodayExams: React.FC<{ tasks: PlanExamTask[]; onStart: (task: PlanExamTask) => void; onOpenPlan: (planId: number) => void }> = ({ tasks, onStart, onOpenPlan }) => {
+  if (tasks.length === 0) return null;
+  return (
+    <section aria-label="今天的模拟考试" className="flex flex-col divide-y rounded-lg border bg-card">
+      {tasks.map((task) => (
+        <div key={task.id} className="flex items-center gap-4 px-4 py-3">
+          <ClipboardCheck className="size-5 shrink-0 text-primary" aria-hidden="true" />
+          <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 text-sm">
+            <span className="font-medium">模拟考试</span>
+            <span className="truncate text-muted-foreground">
+              <button type="button" className="hover:underline" onClick={() => onOpenPlan(task.planId)}>
+                {task.planName}
+              </button>{' '}
+              · {task.title}
+            </span>
+            {task.status === 'overdue' && <span className="text-xs text-warning">{PLAN_EXAM_STATUS.overdue.label} · {formatDate(task.scheduledDate)}</span>}
+          </div>
+          {canTakePlanExam(task) ? (
+            <Button size="sm" className="shrink-0" onClick={() => onStart(task)}>
+              开始考试
+            </Button>
+          ) : (
+            <span className="shrink-0 text-xs text-muted-foreground">{task.examStatus === 'draft' ? '还没出好题' : task.planStatus === 'Paused' ? '计划已暂停' : '计划已结束'}</span>
+          )}
+        </div>
+      ))}
+    </section>
+  );
+};
+
 /** 首页数据：各数据源分别加载，失败的按来源列出（不影响其它区块显示） */
 async function loadHomeData() {
-  const [studyPlans, todaySchedules, statistics, activity, passageTasks] = await Promise.all([
+  const [studyPlans, todaySchedules, statistics, activity, passageTasks, examTasks] = await Promise.all([
     studyService.getAllStudyPlans(),
     // 后端会先把今天到期的复习同步进今天的日程
     calendarService.getTodayStudySchedules(),
@@ -52,6 +90,7 @@ async function loadHomeData() {
     // 热力图最多显示 53 周
     studyService.getDailyLearningActivity(53 * 7),
     passageService.getTodayPassageTasks(),
+    examService.getTodayExamTasks(),
   ]);
   const sources = [
     ['学习计划', studyPlans],
@@ -59,6 +98,7 @@ async function loadHomeData() {
     ['学习统计', statistics],
     ['学习热力图', activity],
     ['今天的做题与朗读', passageTasks],
+    ['今天的模拟考试', examTasks],
   ] as const;
   return {
     studyPlans: studyPlans.success ? studyPlans.data : [],
@@ -66,6 +106,8 @@ async function loadHomeData() {
     statistics: statistics.success ? statistics.data : null,
     activity: activity.success ? activity.data : [],
     passageTasks: passageTasks.success ? passageTasks.data : [],
+    // 今天还没考的（考过的不再列）
+    examTasks: examTasks.success ? examTasks.data.filter((t) => t.status !== 'completed') : [],
     errors: sources.flatMap(([label, r]) => (r.success ? [] : [`${label}：${r.error}`])),
   };
 }
@@ -192,6 +234,13 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
           onShowAll={() => setShowIncompleteModal(true)}
         />
       )}
+
+      {/* 今天该考的模拟考试 */}
+      <TodayExams
+        tasks={data?.examTasks ?? []}
+        onStart={(task) => onNavigate?.('exam-practice', { examId: task.examId, planId: task.planId, returnTo: 'home' })}
+        onOpenPlan={handlePlanClick}
+      />
 
       {/* 数据加载错误：按数据源列出，可重试 */}
       {errors.length > 0 && (

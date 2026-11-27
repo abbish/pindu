@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { DetailHeader } from '@/components/DetailHeader';
-import { CalendarDays, CircleCheckBig, Flame, Info, List, Loader2, MoreHorizontal, Pause, Play, RotateCw, Trash2 } from 'lucide-react';
+import { CalendarDays, CircleCheckBig, ClipboardCheck, Flame, Info, List, Loader2, MoreHorizontal, Pause, Play, RotateCw, Trash2 } from 'lucide-react';
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -57,6 +57,11 @@ import { InlineError } from '@/components/InlineError';
 import { JobPanel, JobStepList, activeJobFor } from '@/components/Jobs';
 import { useJobs, useOnJobFinished } from '@/hooks/useJobs';
 import { SEND_LABEL, SendIcon, sendToDevice } from '@/components/SendToDevice';
+import { AddExamToPlanDialog } from '@/components/AddExamToPlanDialog';
+import { examService } from '@/services/examService';
+import type { PlanExamTask } from '@/types/exam';
+import { isOpenPlanStatus } from '@/utils/examDisplay';
+import { PlanExamsView } from './plan-detail/PlanExamsView';
 
 type ViewMode = 'schedule' | 'words' | 'passages' | 'statistics' | 'settings';
 
@@ -137,6 +142,9 @@ export const PlanDetailPage: React.FC<PlanDetailPageProps> = ({ planId, initialT
   const [sessionsLoading, setSessionsLoading] = useState(false);
   const [passageItems, setPassageItems] = useState<PlanPassage[]>([]);
   const [passagesLoading, setPassagesLoading] = useState(true);
+  /** 计划里的模拟考试（放在「素材练习」页签里） */
+  const [planExams, setPlanExams] = useState<PlanExamTask[]>([]);
+  const [addingExam, setAddingExam] = useState(false);
   const [view, setView] = useState<ViewMode | null>(initialTab ?? null);
   /** 日程页签：列表 / 日历 */
   const [scheduleAs, setScheduleAs] = useState<'list' | 'calendar'>('list');
@@ -176,6 +184,12 @@ export const PlanDetailPage: React.FC<PlanDetailPageProps> = ({ planId, initialT
     setPassagesLoading(false);
   }, [planId, toast]);
 
+  const loadExams = useCallback(async () => {
+    const result = await examService.getPlanExams(planId);
+    if (result.success) setPlanExams(result.data);
+    else toast.showError('无法加载计划里的模拟考试', result.error);
+  }, [planId, toast]);
+
   const loadPlan = useCallback(async () => {
     setError(null);
     const result = await studyService.getStudyPlan(planId);
@@ -197,6 +211,7 @@ export const PlanDetailPage: React.FC<PlanDetailPageProps> = ({ planId, initialT
         studyService.getPlanMemoryOverview(planId),
         loadSchedules(),
         loadPassages(),
+        loadExams(),
       ]);
       if (words.success) setPlanWords(words.data);
       else toast.showError('无法加载计划单词', words.error);
@@ -206,7 +221,7 @@ export const PlanDetailPage: React.FC<PlanDetailPageProps> = ({ planId, initialT
       setSessions(null); // 日志按需重新加载
     }
     setLoading(false);
-  }, [planId, loadPlan, loadSchedules, loadPassages, toast]);
+  }, [planId, loadPlan, loadSchedules, loadPassages, loadExams, toast]);
 
   useEffect(() => {
     loadAll();
@@ -216,6 +231,8 @@ export const PlanDetailPage: React.FC<PlanDetailPageProps> = ({ planId, initialT
     if ((job.kind === 'plan_ordering' || job.kind === 'plan_naming') && (job.link?.params as { planId?: number } | null)?.planId === planId) void loadAll();
     // 计划里有在等的题（D71）：出题结束后刷新（出好的已经自动挂上）
     if (job.kind === 'question_set' && passageItems.some((p) => p.awaitingSet)) void loadPassages();
+    // 计划里的试卷出好题后就能考了
+    if (job.kind === 'exam_generate' && planExams.some((e) => e.examId === (job.link?.params as { examId?: number } | null)?.examId)) void loadExams();
   });
 
   // 默认页签：只练短文的计划看短文，其余看日程（列表）
@@ -447,7 +464,8 @@ export const PlanDetailPage: React.FC<PlanDetailPageProps> = ({ planId, initialT
   const tabs: { value: ViewMode; label: string; count?: number }[] = [
     { value: 'schedule', label: '日程' },
     ...(withWords ? [{ value: 'words' as const, label: '单词', count: planWords.length }] : []),
-    ...(withPassages ? [{ value: 'passages' as const, label: '素材练习', count: plan.total_passages }] : []),
+    // 模拟考试也放在「素材练习」里（页签不超过 5 个）；只练单词的计划有了模拟考试才出现这个页签
+    ...(withPassages || planExams.length > 0 ? [{ value: 'passages' as const, label: '素材练习', count: (withPassages ? plan.total_passages : 0) + planExams.length }] : []),
     { value: 'statistics' as const, label: '统计' },
     { value: 'settings', label: '设置' },
   ];
@@ -475,6 +493,12 @@ export const PlanDetailPage: React.FC<PlanDetailPageProps> = ({ planId, initialT
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
+                {isOpenPlanStatus(status) && (
+                  <DropdownMenuItem onSelect={() => setAddingExam(true)}>
+                    <ClipboardCheck />
+                    加入模拟考试…
+                  </DropdownMenuItem>
+                )}
                 <DropdownMenuItem onSelect={() => sendToDevice({ items: [{ kind: 'plan', id: plan.id }], title: plan.name })}>
                   <SendIcon />
                   {SEND_LABEL}
@@ -630,7 +654,8 @@ export const PlanDetailPage: React.FC<PlanDetailPageProps> = ({ planId, initialT
             </ToggleGroup>
           )}
         </div>
-        <TabsContent value="passages">
+        <TabsContent value="passages" className="flex flex-col gap-6">
+          {withPassages && (
           <PlanPassagesView
             items={passageItems}
             loading={passagesLoading}
@@ -648,6 +673,25 @@ export const PlanDetailPage: React.FC<PlanDetailPageProps> = ({ planId, initialT
               else if (result.data > 0) toast.showSuccess('已开始重新出题', '出好会自动排进计划');
             }}
           />
+          )}
+          {planExams.length > 0 && (
+            <PlanExamsView
+              items={planExams}
+              editable={isOpenPlanStatus(status)}
+              onOpenExam={(examId) => onNavigate?.('exam-detail', { examId })}
+              onStart={(task) => onNavigate?.('exam-practice', { examId: task.examId, planId: plan.id, returnTo: 'plan-detail' })}
+              onViewResult={(attemptId) => onNavigate?.('exam-practice', { attemptId, planId: plan.id, returnTo: 'plan-detail' })}
+              onRemove={async (task) => {
+                const result = await examService.removeFromPlan(plan.id, task.examId);
+                if (!result.success) {
+                  toast.showError('无法从计划里去掉', result.error);
+                  return;
+                }
+                setPlanExams(result.data);
+                toast.showSuccess(`已从计划里去掉「${task.title}」`);
+              }}
+            />
+          )}
         </TabsContent>
         <TabsContent value="settings">
           <PlanSettingsView plan={plan} onChanged={loadAll} ordering={!!ordering} />
@@ -719,6 +763,16 @@ export const PlanDetailPage: React.FC<PlanDetailPageProps> = ({ planId, initialT
           </section>}
         </TabsContent>
       </Tabs>
+
+      <AddExamToPlanDialog
+        open={addingExam}
+        onOpenChange={setAddingExam}
+        plan={{ id: plan.id, name: plan.name }}
+        onAdded={() => {
+          void loadExams();
+          setView('passages');
+        }}
+      />
 
       <AlertDialog open={pendingAction !== null} onOpenChange={(open) => {
           if (open || processing) return;

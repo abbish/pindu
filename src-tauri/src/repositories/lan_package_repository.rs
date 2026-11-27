@@ -982,6 +982,28 @@ impl LanPackageRepository {
         Ok(())
     }
 
+    /// 计划里的一场模拟考试（素材包导入）：作答不带过来，`completed_at` 照原样（不带进度时为空）
+    pub async fn insert_plan_exam_conn(
+        conn: &mut SqliteConnection,
+        plan_id: Id,
+        exam_id: Id,
+        scheduled_date: &str,
+        completed_at: Option<&str>,
+    ) -> AppResult<()> {
+        sqlx::query(
+            "INSERT INTO study_plan_exams (plan_id, exam_id, scheduled_date, completed_at, created_at)
+             VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind(plan_id)
+        .bind(exam_id)
+        .bind(scheduled_date)
+        .bind(completed_at)
+        .bind(crate::time::now_utc())
+        .execute(&mut *conn)
+        .await?;
+        Ok(())
+    }
+
     pub async fn insert_history_conn(
         conn: &mut SqliteConnection,
         plan_id: Id,

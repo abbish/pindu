@@ -482,6 +482,8 @@ async fn round_trip_plan_and_video_into_another_database() {
     );
     assert!(!summary.with_source_video);
     assert_eq!(pkg.roots.len(), 2);
+    // 不含试卷：格式版本仍是 1，旧版本的拼读照常收得了
+    assert_eq!((pkg.version, summary.exams), (1, 0));
     // 不勾选原始视频：没有 source.mp4，其余文件都在
     let video = &pkg.videos[0];
     let paths: Vec<&str> = video.files.iter().map(|f| f.path.as_str()).collect();
@@ -1139,4 +1141,578 @@ async fn plan_words_from_the_internal_list_stay_internal() {
     .unwrap();
     assert_eq!(internal_words, 3);
     assert_eq!(plan_order(&dst, result.plans[0].id).await.len(), 3);
+}
+
+// ==================== 试卷（素材包 version 2） ====================
+
+mod exams {
+    use super::*;
+    use crate::repositories::exam_repository::ExamRepository;
+    use crate::repositories::plan_exam_repository::PlanExamRepository;
+    use crate::types::exam::{
+        DirectionMaterial, ExamDirection, ExamScale, GroupMaterial, GroupParams, ItemAnswer,
+        ItemContent, ItemDraft, OutlineGroup, OutlineSection, ScaleAggregate, Skill,
+    };
+
+    fn group(
+        type_name: &str,
+        params: GroupParams,
+        count: u32,
+        material: GroupMaterial,
+    ) -> OutlineGroup {
+        OutlineGroup {
+            id: None,
+            type_name: type_name.into(),
+            instructions: "按要求作答".into(),
+            params,
+            count,
+            points: 2.0,
+            material,
+            brief: Some("考细节".into()),
+            plays: None,
+            source_set_id: Some(999),
+        }
+    }
+
+    fn section(skill: Skill, title: &str) -> OutlineSection {
+        OutlineSection {
+            id: None,
+            skill,
+            title: title.into(),
+            instructions: Some("说明".into()),
+            time_limit_sec: Some(600),
+            conversion: None,
+            groups: Vec::new(),
+        }
+    }
+
+    fn select_item(stem: &str) -> ItemDraft {
+        ItemDraft {
+            content: ItemContent::Select {
+                stem: stem.into(),
+                options: vec!["yes".into(), "no".into()],
+            },
+            answer: ItemAnswer::Select { correct: vec![0] },
+            explanation: Some("原文第一句".into()),
+        }
+    }
+
+    /// 一份试卷：阅读部分一组题引用一篇短文（2 题），语言知识部分一组用词汇本（1 题）、一组还没写的新文章；一个标签
+    pub(crate) async fn seed_exam(pool: &Arc<SqlitePool>) -> (Id, Id) {
+        let book: Id = sqlx::query_scalar("SELECT id FROM word_books ORDER BY id DESC LIMIT 1")
+            .fetch_one(pool.as_ref())
+            .await
+            .unwrap();
+        let mut tx = pool.begin().await.unwrap();
+        let passage = insert_passage(
+            &mut tx,
+            "考试短文",
+            &["Tom goes to school by bus.", "He likes it."],
+            vec![],
+        )
+        .await;
+        let direction = ExamDirection {
+            exam_style: Some("小升初".into()),
+            skills: vec![Skill::Reading, Skill::Language],
+            difficulty: Some("简单".into()),
+            materials: vec![DirectionMaterial {
+                kind: "passage".into(),
+                id: passage,
+            }],
+            ..Default::default()
+        };
+        let scale = ExamScale {
+            label: "总分".into(),
+            aggregate: ScaleAggregate::Sum,
+        };
+        let exam = ExamRepository::insert_exam_conn(
+            &mut tx,
+            "期末模拟",
+            Some("第一套"),
+            &direction,
+            Some(&scale),
+        )
+        .await
+        .unwrap();
+        ExamRepository::set_plan_meta_conn(&mut tx, exam, "这是一场小学考试", Some("m"), None)
+            .await
+            .unwrap();
+        let reading =
+            ExamRepository::insert_section_conn(&mut tx, exam, 0, &section(Skill::Reading, "阅读"))
+                .await
+                .unwrap();
+        let select = GroupParams::Select {
+            options: vec![],
+            multi: false,
+            partial: false,
+        };
+        let a = ExamRepository::insert_group_conn(
+            &mut tx,
+            reading,
+            0,
+            &group(
+                "阅读理解",
+                select.clone(),
+                2,
+                GroupMaterial::Passage {
+                    passage_id: passage,
+                },
+            ),
+            "ready",
+        )
+        .await
+        .unwrap();
+        ExamRepository::replace_items_conn(
+            &mut tx,
+            a,
+            &[
+                select_item("Does Tom take the bus?"),
+                select_item("Does he like it?"),
+            ],
+        )
+        .await
+        .unwrap();
+        let language = ExamRepository::insert_section_conn(
+            &mut tx,
+            exam,
+            1,
+            &section(Skill::Language, "词汇"),
+        )
+        .await
+        .unwrap();
+        let b = ExamRepository::insert_group_conn(
+            &mut tx,
+            language,
+            0,
+            &group(
+                "词义选择",
+                select,
+                1,
+                GroupMaterial::WordBook { book_id: book },
+            ),
+            "ready",
+        )
+        .await
+        .unwrap();
+        ExamRepository::replace_items_conn(&mut tx, b, &[select_item("ticket 是票吗？")])
+            .await
+            .unwrap();
+        ExamRepository::insert_group_conn(
+            &mut tx,
+            language,
+            1,
+            &group(
+                "完形填空",
+                GroupParams::Fill {
+                    layout: None,
+                    bank: vec![],
+                    max_words: Some(1),
+                },
+                3,
+                GroupMaterial::NewPassage {
+                    brief: "写一篇关于周末的短文".into(),
+                    key: Some("k1".into()),
+                },
+            ),
+            "pending",
+        )
+        .await
+        .unwrap();
+        ExamRepository::refresh_status_conn(&mut tx, exam)
+            .await
+            .unwrap();
+        let tags = TagService::new(pool.clone())
+            .ensure_names_conn(&mut tx, &["考试".to_string()])
+            .await
+            .unwrap();
+        TagRepository::new(pool.clone())
+            .add_conn(&mut tx, MaterialKind::Exam, exam, &tags)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        (exam, passage)
+    }
+
+    async fn passage_title(pool: &SqlitePool, id: Id) -> String {
+        sqlx::query_scalar("SELECT title FROM passages WHERE id = ?")
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn exam_round_trip_with_its_passage_and_tags() {
+        let src = seed().await;
+        let (exam, passage) = seed_exam(&src.pool).await;
+        let items = [ExportItem {
+            kind: "exam".into(),
+            id: exam,
+        }];
+        let exported = export(
+            src.pool.clone(),
+            &src.dir,
+            &items,
+            &ExportOptions::default(),
+            "0",
+        )
+        .await
+        .unwrap();
+        let pkg = &exported.package;
+        assert_eq!(pkg.version, crate::lan::package::VERSION_EXAMS);
+        let summary = pkg.summary();
+        assert_eq!(
+            (summary.exams, summary.passages, summary.word_books),
+            (1, 1, 0)
+        );
+        assert_eq!(summary.titles, vec!["期末模拟".to_string()]);
+        let e = &pkg.exams[0];
+        assert!(e.direction.materials.is_empty(), "选的素材是本机编号，不带");
+        let groups: Vec<_> = e.sections.iter().flat_map(|s| &s.groups).collect();
+        assert_eq!(
+            groups[0].material,
+            PkgExamMaterial::Passage {
+                passage_ref: pkg.passages[0].ref_.clone()
+            }
+        );
+        assert_eq!(groups[1].material, PkgExamMaterial::None, "词汇本不一起发");
+        assert!(matches!(
+            groups[2].material,
+            PkgExamMaterial::NewPassage { .. }
+        ));
+        let raw = serde_json::to_string(pkg).unwrap();
+        assert!(!raw.contains("\"passageId\"") && !raw.contains("\"bookId\""));
+
+        let dst = memory_pool().await;
+        let dst_dir = temp_dir("dst-exam");
+        let result = import(
+            dst.clone(),
+            test_logger(),
+            &dst_dir,
+            pkg,
+            &deliver(&exported),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result.exams.len(), 1);
+        assert_eq!(result.passages.len(), 1);
+        let new_exam = result.exams[0].id;
+        let new_passage = result.passages[0].id;
+
+        let repo = ExamRepository::new(dst.clone());
+        let (row, summary) = repo.find(new_exam).await.unwrap().unwrap();
+        let (src_row, src_summary) = ExamRepository::new(src.pool.clone())
+            .find(exam)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.title, "期末模拟");
+        assert_eq!(row.description.as_deref(), Some("第一套"));
+        assert_eq!(row.understanding.as_deref(), Some("这是一场小学考试"));
+        assert_eq!(row.scale, src_row.scale);
+        assert_eq!(row.direction.exam_style.as_deref(), Some("小升初"));
+        assert!(row.direction.materials.is_empty());
+        assert_eq!(
+            row.status, src_row.status,
+            "按题组重算：有一组还没出题，仍是草稿"
+        );
+        assert_eq!(row.status, "draft");
+        assert_eq!(
+            (
+                summary.section_count,
+                summary.group_count,
+                summary.pending_groups,
+                summary.item_count
+            ),
+            (2, 3, 1, 6)
+        );
+        assert_eq!(summary.total_score, src_summary.total_score);
+        let tags: Vec<String> = summary.tags.iter().map(|t| t.name.clone()).collect();
+        assert_eq!(tags, vec!["考试".to_string()]);
+
+        let sections = repo.structure(new_exam).await.unwrap();
+        let src_sections = ExamRepository::new(src.pool.clone())
+            .structure(exam)
+            .await
+            .unwrap();
+        assert_eq!(sections.len(), 2);
+        assert_eq!(
+            sections
+                .iter()
+                .map(|s| (s.skill, s.title.clone()))
+                .collect::<Vec<_>>(),
+            vec![
+                (Skill::Reading, "阅读".to_string()),
+                (Skill::Language, "词汇".to_string())
+            ]
+        );
+        let a = &sections[0].groups[0];
+        assert_eq!(
+            a.group.material,
+            GroupMaterial::Passage {
+                passage_id: new_passage
+            }
+        );
+        assert_eq!(passage_title(&dst, new_passage).await, "考试短文");
+        assert_eq!(passage_title(&src.pool, passage).await, "考试短文");
+        let column: Option<Id> =
+            sqlx::query_scalar("SELECT passage_id FROM exam_groups WHERE id = ?")
+                .bind(a.group.id)
+                .fetch_one(dst.as_ref())
+                .await
+                .unwrap();
+        assert_eq!(column, Some(new_passage), "删除短文前的检查靠这一列");
+        assert_eq!(a.status, "ready");
+        assert_eq!(a.group.source_set_id, None);
+        let strip = |items: &[crate::types::exam::ExamItem]| {
+            items
+                .iter()
+                .map(|i| (i.content.clone(), i.answer.clone(), i.explanation.clone()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(strip(&a.items), strip(&src_sections[0].groups[0].items));
+        assert_eq!(a.group.params, src_sections[0].groups[0].group.params);
+        let b = &sections[1].groups[0];
+        assert_eq!(b.group.material, GroupMaterial::None);
+        assert_eq!(b.items.len(), 1);
+        let c = &sections[1].groups[1];
+        assert_eq!((c.status.as_str(), c.items.len()), ("pending", 0));
+        assert_eq!(
+            c.group.material,
+            GroupMaterial::NewPassage {
+                brief: "写一篇关于周末的短文".into(),
+                key: Some("k1".into())
+            }
+        );
+        // 不带作答
+        assert_eq!(count(&dst, "exam_attempts").await, 0);
+
+        // 再导出一次：除了编号，与原来一致
+        let again = export(
+            dst.clone(),
+            &dst_dir,
+            &[ExportItem {
+                kind: "exam".into(),
+                id: new_exam,
+            }],
+            &ExportOptions::default(),
+            "0",
+        )
+        .await
+        .unwrap();
+        assert_eq!(strip_refs(&again.package), strip_refs(pkg));
+    }
+
+    async fn plan_exam_row(
+        pool: &SqlitePool,
+        plan: Id,
+    ) -> (Id, String, Option<String>, Option<Id>) {
+        sqlx::query_as(
+            "SELECT exam_id, scheduled_date, completed_at, attempt_id FROM study_plan_exams WHERE plan_id = ?",
+        )
+        .bind(plan)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn plan_with_mock_exam_round_trip() {
+        let src = seed().await;
+        let (exam, _) = seed_exam(&src.pool).await;
+        let start: String = sqlx::query_scalar("SELECT start_date FROM study_plans WHERE id = ?")
+            .bind(src.plan_id)
+            .fetch_one(src.pool.as_ref())
+            .await
+            .unwrap();
+        let start = crate::time::parse_date(&start).unwrap();
+        let date = crate::time::format_date(start + chrono::Days::new(3));
+        let mut conn = src.pool.acquire().await.unwrap();
+        PlanExamRepository::upsert_conn(&mut conn, src.plan_id, exam, &date)
+            .await
+            .unwrap();
+        let done = "2026-01-02T03:04:05.000Z";
+        sqlx::query("UPDATE study_plan_exams SET completed_at = ? WHERE plan_id = ?")
+            .bind(done)
+            .bind(src.plan_id)
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+        drop(conn);
+        let items = [ExportItem {
+            kind: "plan".into(),
+            id: src.plan_id,
+        }];
+
+        // 不带进度：试卷跟着计划走，从今天起按原来的间隔重新排、没考
+        let exported = export(
+            src.pool.clone(),
+            &src.dir,
+            &items,
+            &ExportOptions::default(),
+            "0",
+        )
+        .await
+        .unwrap();
+        let pkg = &exported.package;
+        assert_eq!((pkg.version, pkg.exams.len()), (2, 1));
+        let task = &pkg.plans[0].exam_tasks[0];
+        assert_eq!(
+            (task.exam_ref.as_str(), task.day_offset),
+            (pkg.exams[0].ref_.as_str(), 3)
+        );
+        assert_eq!(task.completed_at, None);
+        let dst = memory_pool().await;
+        let result = import(
+            dst.clone(),
+            test_logger(),
+            &temp_dir("dst-plan-exam"),
+            pkg,
+            &deliver(&exported),
+        )
+        .await
+        .unwrap();
+        let plan = result.plans[0].id;
+        let (new_exam, scheduled, completed, attempt) = plan_exam_row(&dst, plan).await;
+        assert_eq!(new_exam, result.exams[0].id);
+        let expected = crate::time::format_date(crate::time::local_today() + chrono::Days::new(3));
+        assert_eq!(
+            (scheduled.as_str(), completed, attempt),
+            (expected.as_str(), None, None)
+        );
+        let end: String = sqlx::query_scalar("SELECT end_date FROM study_plans WHERE id = ?")
+            .bind(plan)
+            .fetch_one(dst.as_ref())
+            .await
+            .unwrap();
+        assert!(end >= expected, "计划结束日不早于模拟考试");
+
+        // 连同进度：日期与考完的时刻原样恢复，作答不带
+        let options = ExportOptions {
+            include_progress: true,
+            ..Default::default()
+        };
+        let exported = export(src.pool.clone(), &src.dir, &items, &options, "0")
+            .await
+            .unwrap();
+        assert_eq!(
+            exported.package.plans[0].exam_tasks[0]
+                .completed_at
+                .as_deref(),
+            Some(done)
+        );
+        let dst = memory_pool().await;
+        let result = import(
+            dst.clone(),
+            test_logger(),
+            &temp_dir("dst-plan-exam-progress"),
+            &exported.package,
+            &deliver(&exported),
+        )
+        .await
+        .unwrap();
+        let (_, scheduled, completed, attempt) = plan_exam_row(&dst, result.plans[0].id).await;
+        assert_eq!(
+            (scheduled, completed.as_deref(), attempt),
+            (date, Some(done), None)
+        );
+    }
+
+    #[tokio::test]
+    async fn exam_on_a_clip_brings_the_clip_with_its_video() {
+        let src = seed().await;
+        let (exam, _) = seed_exam(&src.pool).await;
+        let group: Id = sqlx::query_scalar(
+            "SELECT g.id FROM exam_groups g JOIN exam_sections s ON s.id = g.section_id
+             WHERE s.exam_id = ? ORDER BY s.sort_order, g.sort_order LIMIT 1",
+        )
+        .bind(exam)
+        .fetch_one(src.pool.as_ref())
+        .await
+        .unwrap();
+        let mut conn = src.pool.acquire().await.unwrap();
+        ExamRepository::set_group_material_conn(
+            &mut conn,
+            group,
+            &GroupMaterial::Passage {
+                passage_id: src.clip_passages[0],
+            },
+        )
+        .await
+        .unwrap();
+        drop(conn);
+        let exported = export(
+            src.pool.clone(),
+            &src.dir,
+            &[ExportItem {
+                kind: "exam".into(),
+                id: exam,
+            }],
+            &ExportOptions::default(),
+            "0",
+        )
+        .await
+        .unwrap();
+        let pkg = &exported.package;
+        assert_eq!(
+            (pkg.videos.len(), pkg.videos[0].clips.len()),
+            (1, 1),
+            "片段连同所属视频（只带这一段）"
+        );
+        let dst = memory_pool().await;
+        let result = import(
+            dst.clone(),
+            test_logger(),
+            &temp_dir("dst-exam-clip"),
+            pkg,
+            &deliver(&exported),
+        )
+        .await
+        .unwrap();
+        let sections = ExamRepository::new(dst.clone())
+            .structure(result.exams[0].id)
+            .await
+            .unwrap();
+        let GroupMaterial::Passage { passage_id } = sections[0].groups[0].group.material else {
+            panic!("材料应当是短文");
+        };
+        let clip: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM video_clips WHERE passage_id = ?")
+            .bind(passage_id)
+            .fetch_one(dst.as_ref())
+            .await
+            .unwrap();
+        assert_eq!(clip, 1, "材料指向接收方的场景片段");
+    }
+
+    #[tokio::test]
+    async fn plan_and_exam_sent_together_carry_the_exam_once() {
+        let src = seed().await;
+        let (exam, _) = seed_exam(&src.pool).await;
+        let mut conn = src.pool.acquire().await.unwrap();
+        PlanExamRepository::upsert_conn(&mut conn, src.plan_id, exam, "2030-01-01")
+            .await
+            .unwrap();
+        drop(conn);
+        let items = [
+            ExportItem {
+                kind: "plan".into(),
+                id: src.plan_id,
+            },
+            ExportItem {
+                kind: "exam".into(),
+                id: exam,
+            },
+        ];
+        let exported = export(
+            src.pool.clone(),
+            &src.dir,
+            &items,
+            &ExportOptions::default(),
+            "0",
+        )
+        .await
+        .unwrap();
+        assert_eq!(exported.package.exams.len(), 1);
+        assert_eq!(exported.package.roots.len(), 2);
+    }
 }
