@@ -852,3 +852,133 @@ pub struct PlanMemoryOverview {
     /// 等级 1–5 各自的单词数（固定 5 项，按等级升序）
     pub box_counts: Vec<MemoryBoxCount>,
 }
+
+// ==================== 学习成长（首页激励，D87） ====================
+
+/// 一个词汇量里程碑：多少个词、哪天达到（还没达到为空）
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct GrowthMilestone {
+    pub count: i64,
+    pub reached_date: Option<String>,
+}
+
+/// 一周（周一开始）的学习量：这周新增与到这周为止的累计
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct GrowthWeek {
+    /// 这周周一（本地日期 YYYY-MM-DD）
+    pub start: String,
+    pub known_new: i64,
+    pub known_total: i64,
+    pub words_read_new: i64,
+    pub words_read_total: i64,
+    pub active_ms_new: i64,
+    pub active_ms_total: i64,
+    pub passages_new: i64,
+}
+
+/// 最近的一条进步（进步之星）
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct GrowthHighlight {
+    /// set_improved 同一套题成绩变高了 / corrected_words 曾经写错的词现在会写了
+    pub kind: String,
+    /// 题组所在素材的名字（短文 / 片段 / 词汇本）
+    pub title: String,
+    /// 题组名字与练习方式（set_improved）
+    pub set_name: Option<String>,
+    pub mode: Option<String>,
+    pub from_percent: Option<f64>,
+    pub to_percent: Option<f64>,
+    /// 词数（corrected_words）
+    pub count: Option<i64>,
+    pub passage_id: Option<Id>,
+    pub word_book_id: Option<Id>,
+}
+
+/// 首页的学习成长：词汇量（会写 ⊂ 认识，另有只见过的）、读过的英文、学习时长与天数、按周的累计、进步
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LearningGrowth {
+    /// 认识的词：拼写练过、点了「我已掌握」、词汇理解题答对过（含会写的）
+    pub known: i64,
+    /// 会写的词：拼写的记忆等级到过掌握（跳过的不算）
+    pub mastered: i64,
+    /// 只在读完的短文里见过（重点词）、还不算认识的
+    pub seen_only: i64,
+    pub known_this_week: i64,
+    pub known_last_week: i64,
+    /// 里程碑：已达到的与接下来两个
+    pub milestones: Vec<GrowthMilestone>,
+    /// 读过、听过的英文单词数（读完 / 听完一次算一次这篇的词数）
+    pub words_read: i64,
+    /// 读完 / 听完的篇数（同一篇只算一次，与阅读徽章一致）
+    pub passages_read: i64,
+    /// 累计学习时长（毫秒）
+    pub total_active_ms: i64,
+    /// 学过的天数、第一次学习的日期
+    pub study_days: i64,
+    pub first_study_date: Option<String>,
+    pub streak_days: i32,
+    /// 这周（周一到今天）学过的日期
+    pub week_study_dates: Vec<String>,
+    /// 这周学满 10 分钟的日期（每周目标：3 天）、达标过的周数
+    pub week_goal_dates: Vec<String>,
+    pub goal_weeks: i64,
+    /// 最近 12 周（含这周），旧到新
+    pub weeks: Vec<GrowthWeek>,
+    pub highlights: Vec<GrowthHighlight>,
+}
+
+/// 一枚会升级的徽章（D88）：六枚，各 5 级，门槛在 `services::badges::TRACKS`
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Badge {
+    /// habit 好习惯 / time 用功 / vocab 词汇量 / reading 阅读 / score 高分 / speak 发音
+    pub id: String,
+    pub name: String,
+    /// 怎么算（给学习者看）
+    pub description: String,
+    /// 量词（周 / 篇 / 套 …）；time 的数是毫秒，界面换成小时
+    pub unit: String,
+    /// 现在做到多少
+    pub current: i64,
+    /// 每一级的门槛（从 1 级到 5 级）
+    pub targets: Vec<i64>,
+    /// 到了几级（0 = 还没有）
+    pub level: i64,
+    /// 每一级得到的日期（没到的为空）
+    pub level_dates: Vec<Option<String>>,
+    /// 升了级还没看过（首页「新」、庆祝弹窗）
+    pub is_new: bool,
+}
+
+/// 全部徽章与点亮的级数
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct BadgeOverview {
+    pub badges: Vec<Badge>,
+    /// 一共点亮了几级、一共几级
+    pub earned: i64,
+    pub total: i64,
+}
+
+/// 首页的「AI 老师的观察」（D89）：两三句鼓励与提点
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct GrowthNote {
+    pub text: String,
+    pub generated_at: String,
+    pub model_name: Option<String>,
+}
+
+/// 观察的现状：存着的那段话、学习记录变了要不要重写、有没有能用的模型、老师的名字
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct GrowthNoteState {
+    pub note: Option<GrowthNote>,
+    pub stale: bool,
+    pub available: bool,
+    pub teacher_name: String,
+}

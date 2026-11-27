@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { CalendarPlus, CircleCheckBig, Flame, Plus, Target, Trophy } from 'lucide-react';
+import { CalendarPlus, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { usePlanPractice } from '@/hooks/usePlanPractice';
@@ -8,7 +8,8 @@ import { IncompletePracticeModal } from '@/components/IncompletePracticeModal';
 import { ContinuePracticeBanner } from '@/components/ContinuePracticeBanner/ContinuePracticeBanner';
 import { PlanSummaryCard } from '@/components/PlanSummaryCard/PlanSummaryCard';
 import { LearningHeatmap } from '@/components/LearningHeatmap/LearningHeatmap';
-import { MetricCard } from '@/components/MetricCard/MetricCard';
+import { GrowthOverview } from '@/components/GrowthOverview';
+import { BadgeShelf } from '@/components/Badges';
 import { EmptyState } from '@/components/EmptyState/EmptyState';
 import { PageHeader } from '@/components/PageHeader/PageHeader';
 import { studyService } from '@/services/studyService';
@@ -44,26 +45,29 @@ const SectionHeader: React.FC<{ title: string; onViewAll?: () => void; viewAllLa
 
 /** 首页数据：各数据源分别加载，失败的按来源列出（不影响其它区块显示） */
 async function loadHomeData() {
-  const [studyPlans, todaySchedules, statistics, activity, passageTasks] = await Promise.all([
+  const [studyPlans, todaySchedules, growth, activity, passageTasks, badges] = await Promise.all([
     studyService.getAllStudyPlans(),
     // 后端会先把今天到期的复习同步进今天的日程
     calendarService.getTodayStudySchedules(),
-    studyService.getStudyStatistics(),
+    studyService.getLearningGrowth(),
     // 热力图最多显示 53 周
     studyService.getDailyLearningActivity(53 * 7),
     passageService.getTodayPassageTasks(),
+    studyService.getBadges(),
   ]);
   const sources = [
     ['学习计划', studyPlans],
     ['今天的日程', todaySchedules],
-    ['学习统计', statistics],
+    ['学习成长', growth],
     ['学习热力图', activity],
     ['今天的做题与朗读', passageTasks],
+    ['徽章', badges],
   ] as const;
   return {
     studyPlans: studyPlans.success ? studyPlans.data : [],
     todaySchedules: todaySchedules.success ? todaySchedules.data : [],
-    statistics: statistics.success ? statistics.data : null,
+    growth: growth.success ? growth.data : null,
+    badges: badges.success ? badges.data : null,
     activity: activity.success ? activity.data : [],
     passageTasks: passageTasks.success ? passageTasks.data : [],
     errors: sources.flatMap(([label, r]) => (r.success ? [] : [`${label}：${r.error}`])),
@@ -71,7 +75,7 @@ async function loadHomeData() {
 }
 
 /**
- * 首页：继续上次练习 → 学习计划 → 学习统计。今天要做的（单词日程 + 到期短文）并在计划卡里：
+ * 首页：继续上次练习 → 学习成长（D87）→ 徽章（D88）→ 学习计划 → 学习日历。今天要做的（单词日程 + 到期短文）并在计划卡里：
  * 日程栏显示今天的内容，「继续学习」接着做今天没做完的（`utils/planToday.ts`）。
  * 词汇本、短文库在侧边栏「素材库」，首页不再单列（2026-10-07 用户确认）。
  * 功能清单见 .claude/work/ui-shadcn-migration/feature-inventory.md §1。
@@ -119,12 +123,6 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
   const studyPlans = (data?.studyPlans ?? []).filter(
     (plan) => plan.unified_status !== 'Deleted' && plan.unified_status !== 'Draft'
   );
-  const statistics = data?.statistics || {
-    total_words_learned: 0,
-    words_mastered: 0,
-    average_accuracy: 0,
-    streak_days: 0,
-  };
 
   const handlePlanClick = (planId: number) => {
     onNavigate?.('plan-detail', { planId });
@@ -163,12 +161,6 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
   const todaySchedules = data?.todaySchedules ?? [];
   const errors = data?.errors ?? [];
 
-  const stats = [
-    { label: '已学单词', value: String(statistics.total_words_learned || 0), unit: '个', icon: CircleCheckBig, tip: '练过一次的单词' },
-    { label: '已掌握单词', value: String(statistics.words_mastered || 0), unit: '个', icon: Trophy, tip: '已经掌握的单词（含点了「我已掌握」的）' },
-    { label: '一次答对率', value: (statistics.average_accuracy || 0).toFixed(0), unit: '%', icon: Target, tip: '每一步第一次作答就写对的比例' },
-    { label: '连续学习', value: String(statistics.streak_days || 0), unit: '天', icon: Flame },
-  ];
   const activity = data?.activity ?? [];
 
   return (
@@ -206,6 +198,10 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
         />
       )}
 
+      {/* 学习成长：我认识多少个词、每周累计、连续学习、累计学习、进步之星（D87） */}
+      <GrowthOverview growth={data?.growth ?? null} loading={loading} onNavigate={onNavigate} />
+      <BadgeShelf overview={data?.badges ?? null} onNavigate={onNavigate} />
+
       {/* 我的学习计划 */}
       <section className="flex flex-col gap-3">
         <SectionHeader title="我的学习计划" onViewAll={() => onNavigate?.('plans')} />
@@ -236,17 +232,10 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
         </div>
       </section>
 
-      {/* 学习统计：左 4 个指标，右 学习热力图 */}
+      {/* 学习日历：每天学了多少（热力图） */}
       <section className="flex flex-col gap-3">
-        <SectionHeader title="学习统计" />
-        <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-3">
-          <div className="grid grid-cols-2 gap-3">
-            {stats.map((s) => (
-              <MetricCard key={s.label} {...s} loading={loading} />
-            ))}
-          </div>
-          <LearningHeatmap activity={activity} loading={loading} />
-        </div>
+        <SectionHeader title="学习日历" onViewAll={() => onNavigate?.('practice-records')} viewAllLabel="题组练习记录" />
+        <LearningHeatmap activity={activity} loading={loading} />
       </section>
 
       {/* 未完成练习提醒 */}

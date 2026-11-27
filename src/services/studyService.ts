@@ -5,6 +5,10 @@ import {
   StudyStatistics,
   PlanScheduleSummary,
   DailyLearningActivity,
+  LearningGrowth,
+  BadgeOverview,
+  GrowthNote,
+  GrowthNoteState,
   StudyPlanScheduleRequest,
   StudyPlanAIResult,
   PlanPaceResult,
@@ -57,6 +61,31 @@ export class StudyService extends BaseService {
     return this.executeWithLoading(async () => {
       return this.client.invoke<DailyLearningActivity[]>('get_daily_learning_activity', { days });
     });
+  }
+
+  /** 学习成长（首页激励）：认识 / 会写的词、读过的英文、学习时长、按周累计、进步之星 */
+  async getLearningGrowth(): Promise<ApiResult<LearningGrowth>> {
+    return this.executeWithLoading(() => this.client.invoke<LearningGrowth>('get_learning_growth'));
+  }
+
+  /** 全部徽章（顺便记下新达到的） */
+  async getBadges(): Promise<ApiResult<BadgeOverview>> {
+    return this.executeWithLoading(() => this.client.invoke<BadgeOverview>('get_badges'));
+  }
+
+  /** 首页「AI 老师的观察」：存着的那段话与要不要重写 */
+  async getGrowthNote(): Promise<ApiResult<GrowthNoteState>> {
+    return this.executeWithLoading(() => this.client.invoke<GrowthNoteState>('get_growth_note'));
+  }
+
+  /** 让 AI 老师重写观察；force 为学习者点了「换一换」 */
+  async refreshGrowthNote(force = false): Promise<ApiResult<GrowthNote>> {
+    return this.executeWithLoading(() => this.client.invoke<GrowthNote>('refresh_growth_note', { force }));
+  }
+
+  /** 徽章看过了：不再算「新得到」 */
+  async markBadgesSeen(ids: string[]): Promise<ApiResult<number>> {
+    return this.executeWithLoading(() => this.client.invoke<number>('mark_badges_seen', { ids }));
   }
 
   /** 按默认顺序生成日程（不用 AI，立即完成） */

@@ -14,6 +14,121 @@ use sqlx::SqlitePool;
 use std::sync::Arc;
 use tauri::{AppHandle, Manager};
 
+/// 学习成长（首页激励，D87）：认识 / 会写的词、读过的英文、学习时长与天数、按周的累计、进步之星
+#[tauri::command]
+pub async fn get_learning_growth(app: AppHandle) -> AppResult<LearningGrowth> {
+    let pool = app.state::<SqlitePool>();
+    let logger = app.state::<Logger>();
+    logger.api_request("get_learning_growth", None);
+    let result = crate::services::growth::GrowthService::new(Arc::new(pool.inner().clone()))
+        .growth()
+        .await;
+    match &result {
+        Ok(g) => logger.api_response(
+            "get_learning_growth",
+            true,
+            Some(&format!(
+                "known {} mastered {} weeks {}",
+                g.known,
+                g.mastered,
+                g.weeks.len()
+            )),
+        ),
+        Err(e) => logger.api_response("get_learning_growth", false, Some(&e.to_string())),
+    }
+    result
+}
+
+/// 全部徽章（D88）：得到没有、进度、是不是新得到的；顺便记下新达到的
+#[tauri::command]
+pub async fn get_badges(app: AppHandle) -> AppResult<BadgeOverview> {
+    let pool = app.state::<SqlitePool>();
+    let logger = app.state::<Logger>();
+    logger.api_request("get_badges", None);
+    let result = crate::services::badges::BadgeService::new(Arc::new(pool.inner().clone()))
+        .overview()
+        .await;
+    match &result {
+        Ok(o) => logger.api_response(
+            "get_badges",
+            true,
+            Some(&format!("earned {} / {}", o.earned, o.total)),
+        ),
+        Err(e) => logger.api_response("get_badges", false, Some(&e.to_string())),
+    }
+    result
+}
+
+/// 徽章看过了：不再算「新得到」（庆祝弹窗关掉时）
+#[tauri::command]
+pub async fn mark_badges_seen(app: AppHandle, ids: Vec<String>) -> AppResult<u64> {
+    let pool = app.state::<SqlitePool>();
+    let logger = app.state::<Logger>();
+    logger.api_request("mark_badges_seen", Some(&format!("{} badges", ids.len())));
+    let result = crate::services::badges::BadgeService::new(Arc::new(pool.inner().clone()))
+        .mark_seen(&ids)
+        .await;
+    match &result {
+        Ok(n) => logger.api_response("mark_badges_seen", true, Some(&format!("{} marked", n))),
+        Err(e) => logger.api_response("mark_badges_seen", false, Some(&e.to_string())),
+    }
+    result
+}
+
+/// 首页「AI 老师的观察」（D89）：存着的那段话，以及要不要重写
+#[tauri::command]
+pub async fn get_growth_note(app: AppHandle) -> AppResult<GrowthNoteState> {
+    let pool = app.state::<SqlitePool>();
+    let logger = app.state::<Logger>();
+    logger.api_request("get_growth_note", None);
+    let result = crate::services::growth_note::GrowthNoteService::new(
+        Arc::new(pool.inner().clone()),
+        Arc::new(logger.inner().clone()),
+    )
+    .state()
+    .await;
+    match &result {
+        Ok(s) => logger.api_response(
+            "get_growth_note",
+            true,
+            Some(&format!(
+                "has {} stale {} available {}",
+                s.note.is_some(),
+                s.stale,
+                s.available
+            )),
+        ),
+        Err(e) => logger.api_response("get_growth_note", false, Some(&e.to_string())),
+    }
+    result
+}
+
+/// 让 AI 老师重写观察（学习记录没变化且不 orce 时直接返回存着的）
+#[tauri::command]
+pub async fn refresh_growth_note(app: AppHandle, force: bool) -> AppResult<GrowthNote> {
+    let pool = app.state::<SqlitePool>();
+    let logger = app.state::<Logger>();
+    logger.api_request("refresh_growth_note", Some(&format!("force {}", force)));
+    let result = async {
+        let paths = agent_paths(&app)?;
+        crate::services::growth_note::GrowthNoteService::new(
+            Arc::new(pool.inner().clone()),
+            Arc::new(logger.inner().clone()),
+        )
+        .refresh(&paths, force)
+        .await
+    }
+    .await;
+    match &result {
+        Ok(n) => logger.api_response(
+            "refresh_growth_note",
+            true,
+            Some(&format!("{} 字", n.text.chars().count())),
+        ),
+        Err(e) => logger.api_response("refresh_growth_note", false, Some(&e.to_string())),
+    }
+    result
+}
 /// 每日学习量（首页学习热力图）：最近 `days` 天（含今天，本地日期），只返回有学习的日期
 #[tauri::command]
 pub async fn get_daily_learning_activity(

@@ -8,11 +8,14 @@
 
 pub mod agent_settings;
 pub mod ai_model;
+pub mod badges;
 pub mod calendar;
 pub mod clip_alignment;
 pub mod clip_guide;
 #[cfg(debug_assertions)]
 pub mod diagnostics;
+pub mod growth;
+pub mod growth_note;
 pub mod lan_export;
 pub mod lan_import;
 pub mod lan_settings;
@@ -30,6 +33,7 @@ pub mod plan_naming;
 pub mod plan_pace;
 pub mod plan_passages;
 pub mod practice;
+pub mod practice_records;
 pub mod prompt_profile;
 pub mod pronunciation;
 pub mod pronunciation_settings;

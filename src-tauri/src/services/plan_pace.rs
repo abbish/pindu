@@ -326,6 +326,13 @@ impl PlanPaceService {
         }
         let extra = if known {
             repo::mark_known_conn(&mut tx, plan_id, word_ids).await?;
+            // 成长记录（D87）：跳过的词算学过（认识），不算学会（会写）
+            crate::repositories::growth_repository::GrowthRepository::record_known_conn(
+                &mut tx,
+                word_ids,
+                &crate::time::format_date(today),
+            )
+            .await?;
             if let Some(session_id) = session_id {
                 repo::record_known_in_session_conn(
                     &mut tx,

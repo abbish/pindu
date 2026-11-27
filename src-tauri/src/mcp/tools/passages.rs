@@ -453,7 +453,7 @@ impl PinduTools {
     }
 
     #[tool(
-        description = "Reading / listening practice results overall: how many passages and question sets, attempts, average scores.",
+        description = "Reading / listening / vocab practice results overall: how many passages and question sets, attempts, average scores. For single attempts use practice_records.",
         annotations(read_only_hint = true)
     )]
     async fn passage_results(&self) -> Result<CallToolResult, ErrorData> {
@@ -465,6 +465,113 @@ impl PinduTools {
             ),
             Err(e) => failed("没能查看短文练习成绩", e),
         }
+    }
+
+    #[tool(
+        description = "Question set practice records (passages, scene clips and word books' vocab sets; in study plans and free practice): each attempt's date, score %, time, where it was done, unfinished ones first. Also stats for the same scope: average / best / latest score, accuracy per question type, words got wrong most in vocab sets. Use practice_attempt to go through one attempt question by question.",
+        annotations(read_only_hint = true)
+    )]
+    async fn practice_records(
+        &self,
+        Parameters(args): Parameters<PracticeRecordsArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let query = crate::types::passage::PracticeRecordQuery {
+            passage_id: args.passage_id,
+            set_id: args.set_id,
+            word_book_id: args.word_book_id,
+            kind: args.kind,
+            mode: args.mode.clone(),
+            source: args.source,
+            limit: Some(args.limit.unwrap_or(10).clamp(1, 50)),
+            ..Default::default()
+        };
+        let stats_query = crate::types::passage::PracticeStatsQuery {
+            passage_id: args.passage_id,
+            word_book_id: args.word_book_id,
+            set_id: args.set_id,
+            mode: args.mode,
+        };
+        let page = match crate::handlers::get_practice_records(self.app.clone(), query).await {
+            Ok(p) => p,
+            Err(e) => return failed("没能查看练习记录", e),
+        };
+        let stats = match crate::handlers::get_practice_stats(self.app.clone(), stats_query).await {
+            Ok(s) => s,
+            Err(e) => return failed("没能查看练习统计", e),
+        };
+        let records: Vec<Value> = page
+            .items
+            .iter()
+            .map(|r| {
+                json!({ "attemptId": r.attempt_id, "material": r.passage_title, "kind": r.kind, "passageId": r.passage_id,
+                        "setId": r.set_id, "setName": r.set_name, "mode": r.mode, "status": r.status,
+                        "plan": r.plan_name, "inPlan": r.plan_id.is_some(), "percent": r.percent.map(f64::round),
+                        "objective": format!("{}/{}", r.objective_correct, r.objective_total),
+                        "open": r.open_total.map(|t| format!("{}/{}", r.open_score.map(|s| s.to_string()).unwrap_or("?".into()), t)),
+                        "minutes": (r.active_time as f64 / 60000.0 * 10.0).round() / 10.0,
+                        "at": r.completed_at.as_ref().unwrap_or(&r.started_at) })
+            })
+            .collect();
+        let round = |p: Option<f64>| p.map(f64::round);
+        done(
+            json!({ "total": page.total, "records": records,
+                    "stats": { "attempts": stats.attempts, "unfinished": stats.unfinished,
+                               "averagePercent": round(stats.average_percent), "bestPercent": round(stats.best_percent),
+                               "latestPercent": round(stats.latest_percent),
+                               "byKind": stats.by_kind.iter().map(|k| json!({ "kind": k.kind, "answered": k.answered, "rate": k.rate.round() })).collect::<Vec<_>>(),
+                               "wrongWords": stats.wrong_words } }),
+            format!("看了练习记录：{} 次", page.total),
+            None,
+        )
+    }
+
+    #[tool(
+        description = "One practice attempt question by question: the question, the learner's answer, the correct answer, right or wrong, explanation (open questions: score and feedback). attempt_id from practice_records.",
+        annotations(read_only_hint = true)
+    )]
+    async fn practice_attempt(
+        &self,
+        Parameters(args): Parameters<AttemptIdArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let attempt =
+            match crate::handlers::get_passage_attempt(self.app.clone(), args.attempt_id).await {
+                Ok(a) => a,
+                Err(e) => return failed("没能打开这次练习", e),
+            };
+        let set = match crate::handlers::get_question_set(self.app.clone(), attempt.set_id).await {
+            Ok(s) => s,
+            Err(e) => return failed("没能打开这次练习的题组", e),
+        };
+        let questions: Vec<Value> = set
+            .questions
+            .iter()
+            .map(|q| {
+                let cloze = attempt.cloze_results.iter().find(|r| r.question_id == q.id);
+                let result = attempt.question_results.iter().find(|r| r.question_id == q.id);
+                let given = cloze.map(|r| r.given.clone()).or_else(|| result.map(|r| r.given.clone()));
+                let correct = cloze.map(|r| r.correct).or_else(|| result.and_then(|r| r.correct));
+                json!({ "kind": q.kind, "word": q.word, "stem": q.stem, "options": q.options, "answer": q.answer,
+                        "given": given, "correct": correct, "explanation": q.explanation,
+                        "score": result.and_then(|r| r.score), "feedback": result.and_then(|r| r.feedback.clone()),
+                        "referenceAnswer": q.reference_answer })
+            })
+            .collect();
+        let percent = (attempt.status == "completed").then(|| {
+            crate::services::practice_records::attempt_percent(
+                attempt.objective_correct,
+                attempt.objective_total,
+                attempt.open_score,
+                attempt.open_total,
+            )
+            .round()
+        });
+        done(
+            json!({ "setName": set.name, "mode": attempt.mode, "status": attempt.status, "percent": percent,
+                    "completedAt": attempt.completed_at, "note": "choice answers are option indexes (0-based)",
+                    "questions": questions }),
+            format!("看了「{}」的一次练习", set.name),
+            None,
+        )
     }
 
     #[tool(

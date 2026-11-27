@@ -1213,18 +1213,13 @@ impl PassageService {
                 .await?;
             tx.commit().await?;
         }
-        if let Some(open) = self
-            .repository
+        self.repository
+            .create_attempt_if_none(set_id, set.passage_id, mode, plan_id)
+            .await?;
+        self.repository
             .find_open_attempt(set_id, mode, plan_id)
             .await?
-        {
-            return Ok(open);
-        }
-        let id = self
-            .repository
-            .create_attempt(set_id, set.passage_id, mode, plan_id)
-            .await?;
-        self.attempt(id).await
+            .ok_or_else(|| AppError::DatabaseError("没能开始这次练习".to_string()))
     }
 
     pub async fn attempt(&self, id: Id) -> AppResult<PassageAttempt> {
@@ -2187,11 +2182,18 @@ pub(crate) mod tests {
         let pool = memory_pool().await;
         let (passage_id, set_id) = seed_passage(&pool).await;
         let service = PassageService::new(pool.clone(), test_logger());
-        let attempt = service
-            .start_attempt(set_id, "reading", None)
-            .await
-            .unwrap();
+        // 同时开始两次（界面重复加载）也只建一条作答
+        let (attempt, again) = tokio::join!(
+            service.start_attempt(set_id, "reading", None),
+            service.start_attempt(set_id, "reading", None)
+        );
+        let attempt = attempt.unwrap();
+        assert_eq!(again.unwrap().id, attempt.id);
         assert_eq!(attempt.passage_id, passage_id);
+        let summaries = service.repository.set_summaries(passage_id).await.unwrap();
+        assert!(summaries
+            .iter()
+            .any(|s| s.id == set_id && s.has_open_attempt));
         // 再次开始续用同一条未提交的作答
         assert_eq!(
             service

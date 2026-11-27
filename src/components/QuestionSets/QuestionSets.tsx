@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { BookA, BookOpen, FileQuestion, Headphones, Loader2, MoreHorizontal, Pencil, Sparkles, Trash2 } from 'lucide-react';
+import { BookA, BookOpen, FileQuestion, Headphones, History, Loader2, MoreHorizontal, Pencil, Sparkles, Trash2 } from 'lucide-react';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -17,6 +17,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Input } from '@/components/ui/input';
 import { Progress } from '@/components/ui/progress';
 import { EmptyState } from '@/components/EmptyState/EmptyState';
+import { PracticeRecordsDialog } from '@/components/PracticeHistory';
 import { InlineError } from '@/components/InlineError';
 import { STOPPING_STAGE, jobPercent } from '@/components/Jobs';
 import { useToast } from '@/components/Toast/ToastContainer';
@@ -24,8 +25,9 @@ import { useElapsed } from '@/hooks/useElapsed';
 import { jobService } from '@/services/jobService';
 import { passageService } from '@/services/passageService';
 import { formatDuration, formatRelative } from '@/utils/datetime';
-import { specSummary } from '@/utils/passage';
+import { setPracticeLine, specSummary } from '@/utils/passage';
 import type { Job } from '@/types/job';
+import type { NavigateFn } from '@/navigation';
 import type { PassageMode, QuestionSetSpec, QuestionSetSummary } from '@/types/passage';
 
 /** 各练习方式的图标 */
@@ -42,8 +44,8 @@ export const SetCard: React.FC<{ mode: PassageMode; busy?: boolean; children: Re
   </Card>
 );
 
-/** 题组：名称、题型与难度；开始练习；⋯ 改名 / 删除。素材里的题组是题库，不显示练没练（练习跟踪在学习计划里） */
-export const QuestionSetRow: React.FC<{ set: QuestionSetSummary; onStart: () => void; onRename: () => void; onDelete: () => void }> = ({ set, onStart, onRename, onDelete }) => (
+/** 题组：名称、题型与难度、练过几次与最近成绩（D86）；开始练习；⋯ 练习记录 / 改名 / 删除 */
+export const QuestionSetRow: React.FC<{ set: QuestionSetSummary; onStart: () => void; onRecords: () => void; onRename: () => void; onDelete: () => void }> = ({ set, onStart, onRecords, onRename, onDelete }) => (
   <SetCard mode={set.mode}>
     <div className="min-w-0 flex-1">
       <div className="flex items-center gap-2">
@@ -52,9 +54,16 @@ export const QuestionSetRow: React.FC<{ set: QuestionSetSummary; onStart: () => 
       </div>
       <div className="mt-0.5 truncate text-sm text-muted-foreground">{specSummary(set.spec)}</div>
     </div>
-    <Button variant="outline" onClick={onStart}>
+    {set.completedAttempts > 0 ? (
+      <Button variant="ghost" size="sm" className="text-muted-foreground tabular-nums" onClick={onRecords} title="查看这套题的练习记录">
+        {setPracticeLine(set)}
+      </Button>
+    ) : (
+      <span className="text-sm text-muted-foreground">{setPracticeLine(set)}</span>
+    )}
+    <Button variant="outline" onClick={onStart} title={set.hasOpenAttempt ? '上次没做完，接着做' : undefined}>
       {set.mode === 'listening' ? <Headphones /> : set.mode === 'vocab' ? <BookA /> : <BookOpen />}
-      开始练习
+      {set.hasOpenAttempt ? '接着做' : '开始练习'}
     </Button>
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -63,6 +72,10 @@ export const QuestionSetRow: React.FC<{ set: QuestionSetSummary; onStart: () => 
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
+        <DropdownMenuItem onSelect={onRecords}>
+          <History />
+          练习记录
+        </DropdownMenuItem>
         <DropdownMenuItem onSelect={onRename}>
           <Pencil />
           改名…
@@ -117,14 +130,18 @@ export interface QuestionSetListProps {
   onStart: (setId: number) => void;
   /** 改名、删除之后刷新 */
   onChanged: () => void;
+  /** 练习记录里回看 / 接着做 */
+  onNavigate?: NavigateFn;
 }
 
 /**
  * 一种练习方式的题组列表（短文、场景片段、词汇本共用，D69）：生成中的在前，没有题组时是空状态与「生成题组」；
  * 每套题可开始练习、改名、删除。
  */
-export const QuestionSetList: React.FC<QuestionSetListProps> = ({ mode, sets, pending, emptyTitle, emptyDescription, onGenerate, onStart, onChanged }) => {
+export const QuestionSetList: React.FC<QuestionSetListProps> = ({ mode, sets, pending, emptyTitle, emptyDescription, onGenerate, onStart, onChanged, onNavigate }) => {
   const toast = useToast();
+  /** 打开练习记录的题组 */
+  const [recordsOf, setRecordsOf] = useState<QuestionSetSummary | null>(null);
   const [setToDelete, setSetToDelete] = useState<QuestionSetSummary | null>(null);
   /** 改名中的题组与输入框里的名称；renameError：保存失败的原因（留在弹窗里） */
   const [renamingSet, setRenamingSet] = useState<{ set: QuestionSetSummary; name: string } | null>(null);
@@ -170,10 +187,18 @@ export const QuestionSetList: React.FC<QuestionSetListProps> = ({ mode, sets, pe
       ) : (
         <div className="flex flex-col gap-3">
           {sets.map((s) => (
-            <QuestionSetRow key={s.id} set={s} onStart={() => onStart(s.id)} onRename={() => (setRenameError(null), setRenamingSet({ set: s, name: s.name }))} onDelete={() => setSetToDelete(s)} />
+            <QuestionSetRow key={s.id} set={s} onStart={() => onStart(s.id)} onRecords={() => setRecordsOf(s)} onRename={() => (setRenameError(null), setRenamingSet({ set: s, name: s.name }))} onDelete={() => setSetToDelete(s)} />
           ))}
         </div>
       )}
+
+      <PracticeRecordsDialog
+        open={recordsOf !== null}
+        onOpenChange={(o) => !o && setRecordsOf(null)}
+        title={`「${recordsOf?.name ?? ''}」的练习记录`}
+        query={{ setId: recordsOf?.id }}
+        onNavigate={onNavigate}
+      />
 
       {/* 改名是表单，用普通弹窗（确认弹窗只用于确认危险操作，D83） */}
       <Dialog open={renamingSet !== null} onOpenChange={(o) => !o && setRenamingSet(null)}>

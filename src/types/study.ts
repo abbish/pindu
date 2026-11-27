@@ -96,6 +96,119 @@ export interface DailyLearningActivity {
   passages: number;
 }
 
+// ==================== 学习成长（首页激励，D87） ====================
+
+/** 词汇量里程碑：多少个词、哪天达到（还没达到为 null） */
+export interface GrowthMilestone {
+  count: number;
+  reachedDate: string | null;
+}
+
+/** 一周（周一开始）的学习量：这周新增与到这周为止的累计 */
+export interface GrowthWeek {
+  /** 这周周一 YYYY-MM-DD */
+  start: string;
+  knownNew: number;
+  knownTotal: number;
+  wordsReadNew: number;
+  wordsReadTotal: number;
+  activeMsNew: number;
+  activeMsTotal: number;
+  passagesNew: number;
+}
+
+/** 进步之星的一条 */
+export interface GrowthHighlight {
+  /** set_improved 同一套题成绩变高了 / corrected_words 曾经写错的词现在会写了 */
+  kind: 'set_improved' | 'corrected_words';
+  /** 素材名（短文 / 片段 / 词汇本） */
+  title: string;
+  setName: string | null;
+  mode: 'reading' | 'listening' | 'vocab' | null;
+  fromPercent: number | null;
+  toPercent: number | null;
+  count: number | null;
+  passageId: number | null;
+  wordBookId: number | null;
+}
+
+/** 首页的学习成长（只会往上走的累计） */
+export interface LearningGrowth {
+  /** 认识的词：拼写练过、点了「我已掌握」、词汇理解题答对过（含会写的） */
+  known: number;
+  /** 会写的词：拼写到过掌握（跳过的不算） */
+  mastered: number;
+  /** 只在读完的短文里见过、还不算认识的重点词 */
+  seenOnly: number;
+  knownThisWeek: number;
+  knownLastWeek: number;
+  /** 已达到的里程碑与接下来两个 */
+  milestones: GrowthMilestone[];
+  /** 读过、听过的英文单词数 */
+  wordsRead: number;
+  passagesRead: number;
+  /** 累计学习时长（毫秒） */
+  totalActiveMs: number;
+  studyDays: number;
+  firstStudyDate: string | null;
+  streakDays: number;
+  /** 这周（周一到今天）学过的日期 */
+  weekStudyDates: string[];
+  /** 这周学满 10 分钟的日期（每周目标 3 天）、达标过的周数 */
+  weekGoalDates: string[];
+  goalWeeks: number;
+  /** 最近 12 周，旧到新 */
+  weeks: GrowthWeek[];
+  highlights: GrowthHighlight[];
+}
+
+/** 徽章：habit 好习惯 / time 用功 / vocab 词汇量 / reading 阅读 / score 高分 / speak 发音 */
+export type BadgeId = 'habit' | 'time' | 'vocab' | 'reading' | 'score' | 'speak';
+
+/** 一枚会升级的徽章（D88）：各 5 级 */
+export interface Badge {
+  id: BadgeId;
+  name: string;
+  /** 怎么算 */
+  description: string;
+  /** 量词；time 的数是毫秒 */
+  unit: string;
+  /** 现在做到多少 */
+  current: number;
+  /** 每一级的门槛（1–5 级） */
+  targets: number[];
+  /** 到了几级（0 = 还没有） */
+  level: number;
+  /** 每一级得到的日期 */
+  levelDates: (string | null)[];
+  /** 升了级还没看过 */
+  isNew: boolean;
+}
+
+/** 首页的「AI 老师的观察」（D89） */
+export interface GrowthNote {
+  text: string;
+  generatedAt: string;
+  modelName: string | null;
+}
+
+export interface GrowthNoteState {
+  note: GrowthNote | null;
+  /** 学习记录有变化，该让老师重写了 */
+  stale: boolean;
+  /** 有能用的 AI 模型 */
+  available: boolean;
+  /** 设置里给 AI 老师起的名字（没有为空） */
+  teacherName: string;
+}
+
+export interface BadgeOverview {
+  badges: Badge[];
+  /** 点亮了几级 / 一共几级 */
+  earned: number;
+  total: number;
+}
+
 // ==================== 单词拼读相关类型 ====================
 
 /// 单词拼读步骤枚举

@@ -4045,3 +4045,127 @@ mod plan_name_tests {
         assert_eq!(plan_name_from_reply("好的，这是名字"), None);
     }
 }
+
+// ==================== 首页：AI 老师的观察（D89） ====================
+
+pub fn growth_note_task(profile: &PromptProfile) -> AgentTask {
+    AgentTask {
+        name: "growth-note",
+        system_prompt: prompts::system_prompt(PromptTask::GrowthNote, profile, &[]),
+        tools: &[],
+        // 两三句话：不必多想
+        default_thinking: "low",
+    }
+}
+
+/// 一段话里的数字，连同紧跟着的单位字（空白不算）：「33 分」→「33分」、「2 篇」→「2篇」、句末的数字只有数字
+fn numbers_in(text: &str) -> Vec<String> {
+    let chars: Vec<char> = text.chars().filter(|c| !c.is_whitespace()).collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if !chars[i].is_ascii_digit() {
+            i += 1;
+            continue;
+        }
+        let mut token = String::new();
+        while i < chars.len()
+            && (chars[i].is_ascii_digit()
+                || (chars[i] == '.' && chars.get(i + 1).is_some_and(|c| c.is_ascii_digit())))
+        {
+            token.push(chars[i]);
+            i += 1;
+        }
+        if let Some(&unit) = chars.get(i) {
+            if unit.is_alphanumeric() || unit == '%' {
+                token.push(unit);
+            }
+        }
+        out.push(token);
+    }
+    out
+}
+/// 收下老师的话：去掉多余的引号与空白，长度合适，而且里面的数字都出自事实（不编数字）；不合格为 None
+pub fn growth_note_from_reply(text: &str, facts: &str) -> Option<String> {
+    let note = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join("")
+        .trim_matches(['「', '」', '“', '”', '"'])
+        .trim()
+        .to_string();
+    let len = note.chars().count();
+    if !(15..=200).contains(&len) || note.starts_with('#') {
+        return None;
+    }
+    let known: std::collections::HashSet<String> = numbers_in(facts).into_iter().collect();
+    numbers_in(&note)
+        .iter()
+        .all(|n| known.contains(n))
+        .then_some(note)
+}
+
+/// 写首页上 AI 老师的观察
+pub async fn growth_note(
+    paths: &AgentPaths,
+    model: &AIModelConfig,
+    profile: &PromptProfile,
+    facts: &str,
+    logger: &Logger,
+) -> AppResult<String> {
+    let run = run_task(
+        paths,
+        &growth_note_task(profile),
+        model,
+        facts,
+        logger,
+        |_| {},
+    )
+    .await?;
+    growth_note_from_reply(&run.outcome.text, facts).ok_or_else(|| {
+        logger.warn(
+            "GROWTH_NOTE",
+            "老师的观察不合格（太长、太短或用了事实里没有的数字），没有采用",
+            Some(&run.outcome.text.chars().take(300).collect::<String>()),
+        );
+        AppError::ExternalServiceError("老师这次没写好，稍后再试".to_string())
+    })
+}
+
+#[cfg(test)]
+mod growth_note_tests {
+    use super::{growth_note_from_reply, numbers_in};
+
+    #[test]
+    fn numbers_are_found() {
+        assert_eq!(
+            numbers_in("从 33 分到 100 分，还差 2.5 小时。"),
+            vec!["33分", "100分", "2.5小"]
+        );
+    }
+
+    /// 数字只能出自事实；引号、换行去掉；太短的不要
+    #[test]
+    fn note_only_uses_numbers_from_the_facts() {
+        let facts = "认识的英语单词：186 个；下一站 200 个，还差 14 个";
+        assert_eq!(
+            growth_note_from_reply(
+                "「你已经认识 186 个词了！\n再认识 14 个就到 200 个，加油。」",
+                facts
+            )
+            .as_deref(),
+            Some("你已经认识 186 个词了！再认识 14 个就到 200 个，加油。")
+        );
+        assert!(
+            growth_note_from_reply("你已经认识 190 个词了，再加把劲就到下一站啦。", facts)
+                .is_none()
+        );
+        assert!(growth_note_from_reply("真棒！", facts).is_none());
+        // 数字对、单位不对（编出来的「14 篇」）也不要
+        assert!(
+            growth_note_from_reply("你已经认识 186 个词了，再读 14 篇短文吧。", facts).is_none()
+        );
+    }
+}

@@ -128,6 +128,14 @@ pub async fn apply_session_results(
             matches!(outcome, Outcome::Reviewed { .. }),
         )
         .await?;
+        // 成长记录（D87）：学过；到掌握等级时记下第一次学会的日期
+        crate::repositories::growth_repository::GrowthRepository::record_conn(
+            conn,
+            *word_id,
+            &today.format("%Y-%m-%d").to_string(),
+            next.box_level >= MASTERED_BOX,
+        )
+        .await?;
     }
     Ok(())
 }

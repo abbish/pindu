@@ -355,10 +355,11 @@ pub enum PromptTask {
     MaterialRead,
     Chat,
     PlanName,
+    GrowthNote,
 }
 
 impl PromptTask {
-    pub const ALL: [PromptTask; 24] = [
+    pub const ALL: [PromptTask; 25] = [
         PromptTask::Extract,
         PromptTask::Generate,
         PromptTask::Phonics,
@@ -383,6 +384,7 @@ impl PromptTask {
         PromptTask::MaterialRead,
         PromptTask::Chat,
         PromptTask::PlanName,
+        PromptTask::GrowthNote,
     ];
 
     pub fn key(self) -> &'static str {
@@ -411,6 +413,7 @@ impl PromptTask {
             PromptTask::MaterialRead => "material_read",
             PromptTask::Chat => "chat",
             PromptTask::PlanName => "plan_name",
+            PromptTask::GrowthNote => "growth_note",
         }
     }
 
@@ -440,6 +443,7 @@ impl PromptTask {
             PromptTask::MaterialRead => "素材：阅读与整理",
             PromptTask::Chat => "AI 老师对话",
             PromptTask::PlanName => "学习计划：起名字和说明",
+            PromptTask::GrowthNote => "首页：AI 老师的观察",
         }
     }
 
@@ -471,6 +475,7 @@ impl PromptTask {
             PromptTask::MaterialRead => include_str!("prompts/agent/material_read.md"),
             PromptTask::Chat => include_str!("prompts/agent/tutor_chat.md"),
             PromptTask::PlanName => include_str!("prompts/agent/plan_name.md"),
+            PromptTask::GrowthNote => include_str!("prompts/agent/growth_note.md"),
         }
     }
 }
@@ -858,6 +863,7 @@ mod tests {
             (PromptTask::MaterialRead, "material_read.md"),
             (PromptTask::Chat, "tutor_chat.md"),
             (PromptTask::PlanName, "plan_name.md"),
+            (PromptTask::GrowthNote, "growth_note.md"),
         ];
         let stopwords = crate::agent::tasks::FOCUS_STOPWORDS;
         for preset in ["primary", "secondary", "adult"] {
