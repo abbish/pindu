@@ -137,7 +137,7 @@ export const AddExamToPlanDialog: React.FC<AddExamToPlanDialogProps> = ({ open, 
               ) : options === null ? (
                 <Skeleton className="h-9 w-full" />
               ) : options.length === 0 ? (
-                <p className="text-sm text-muted-foreground">{picking === 'plan' ? '还没有没结束的学习计划' : '试卷库里还没有试卷'}</p>
+                <p className="text-sm text-muted-foreground">{picking === 'plan' ? '没有可以放进去的学习计划（已结束的计划不能再加考试）' : '试卷库里还没有试卷'}</p>
               ) : (
                 <Select value={selected} onValueChange={setSelected}>
                   <SelectTrigger id="add-exam-target" className="w-full">

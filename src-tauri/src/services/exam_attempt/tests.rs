@@ -290,6 +290,60 @@ async fn submitting_without_subjective_answers_grades_at_once() {
     );
 }
 
+/// 回归（走查发现）：重出考过的题组会连带删掉以前的作答，旧成绩的各部分得分变成 0、报告里看不到当时答了什么。
+/// 考过的题组不能重出 / 删 / 在大纲里去掉；删掉那次成绩后可以
+#[tokio::test]
+async fn answered_groups_cannot_be_replaced_until_the_attempt_is_deleted() {
+    let pool = memory_pool().await;
+    let exam = ready_exam(&pool).await;
+    let (a, _, _) = item_ids(&exam);
+    let select_group = exam.sections[0].groups[0].group.id.unwrap();
+    let write_group = exam.sections[1].groups[0].group.id.unwrap();
+    let svc = ExamAttemptService::new(pool.clone(), test_logger());
+    let attempt = svc.start(exam.summary.id, None).await.unwrap();
+    svc.save(&SaveExamResponsesRequest {
+        attempt_id: attempt.brief.id,
+        responses: vec![ResponseInput {
+            item_id: a,
+            response: Some(ItemResponse::Select { chosen: vec![0] }),
+        }],
+        section_elapsed: Default::default(),
+        current_section: None,
+    })
+    .await
+    .unwrap();
+    svc.submit(attempt.brief.id).await.unwrap();
+
+    let exams = ExamService::new(pool.clone(), test_logger());
+    let refused =
+        |r: AppResult<()>| matches!(r, Err(AppError::ValidationError(m)) if m.contains("已经考过"));
+    assert!(refused(exams.ensure_can_regenerate(&[select_group]).await));
+    assert!(refused(exams.ensure_can_replan(exam.summary.id).await));
+    // 没作答过的组照样能重出
+    assert!(exams.ensure_can_regenerate(&[write_group]).await.is_ok());
+    let mut tx = pool.begin().await.unwrap();
+    assert!(refused(
+        crate::repositories::exam_repository::ExamRepository::replace_items_conn(
+            &mut tx,
+            select_group,
+            &[]
+        )
+        .await
+    ));
+    drop(tx);
+    assert!(matches!(
+        exams.delete_group(select_group).await,
+        Err(AppError::ValidationError(_))
+    ));
+    // 旧成绩的各部分得分仍是当时的
+    let list = svc.list(exam.summary.id).await.unwrap();
+    assert_eq!(list[0].sections[0].raw, 2.0);
+
+    svc.delete(attempt.brief.id).await.unwrap();
+    assert!(exams.ensure_can_regenerate(&[select_group]).await.is_ok());
+    assert!(exams.ensure_can_replan(exam.summary.id).await.is_ok());
+}
+
 #[tokio::test]
 async fn plan_exam_completes_on_grading_and_blocks_deleting_the_exam() {
     let pool = memory_pool().await;

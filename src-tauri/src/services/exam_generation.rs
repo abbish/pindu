@@ -566,8 +566,20 @@ impl ExamGenerationService {
             };
             let problems = check_group(section, group, &sub);
             if problems.is_empty() {
+                let detach = self
+                    .layout_is_the_material(section, group, &sub.params)
+                    .await?;
                 let mut tx = self.repo.begin().await?;
                 let id = group.group.id.unwrap_or_default();
+                if detach {
+                    // 整篇挖空：文章就是版式，不再另外显示材料（否则重复或露出答案）
+                    ExamRepository::set_group_material_conn(&mut tx, id, &GroupMaterial::None)
+                        .await?;
+                    self.logger.info(
+                        "EXAM",
+                        &format!("题组 {id} 的版式就是整篇材料，去掉单独显示的材料"),
+                    );
+                }
                 ExamRepository::set_group_generated_conn(&mut tx, id, &sub.params).await?;
                 ExamRepository::replace_items_conn(&mut tx, id, &sub.items).await?;
                 ExamRepository::refresh_status_conn(&mut tx, exam.summary.id).await?;
@@ -589,6 +601,39 @@ impl ExamGenerationService {
             "出的题没通过检查：{}",
             feedback.lines().next().unwrap_or("")
         )))
+    }
+
+    /// 阅读等非听力题组：填空版式照抄了材料原文时，材料不该再单独显示。
+    /// 听力的材料是录音（不显示原文），版式用原句挖空是正常的听写题，不算
+    async fn layout_is_the_material(
+        &self,
+        section: &crate::types::exam::ExamSectionDetail,
+        group: &ExamGroupDetail,
+        params: &GroupParams,
+    ) -> AppResult<bool> {
+        let (
+            GroupParams::Fill {
+                layout: Some(layout),
+                ..
+            },
+            GroupMaterial::Passage { passage_id },
+        ) = (params, &group.group.material)
+        else {
+            return Ok(false);
+        };
+        if section.skill == crate::types::exam::Skill::Listening {
+            return Ok(false);
+        }
+        let Some(brief) = ExamAttemptRepository::new(self.pool.clone())
+            .passage_brief(*passage_id)
+            .await?
+        else {
+            return Ok(false);
+        };
+        Ok(crate::exam::validate::layout_repeats_material(
+            layout,
+            &brief.sentences,
+        ))
     }
 
     /// 出题用的材料文字

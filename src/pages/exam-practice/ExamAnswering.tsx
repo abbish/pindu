@@ -287,7 +287,9 @@ export const ExamAnswering: React.FC<ExamAnsweringProps> = ({ paper, attempt, on
               return (
                 <div key={key} className="flex flex-col gap-4">
                   <div className="sticky top-0 z-10 rounded-xl border bg-card/95 p-3 shadow-sm backdrop-blur">
-                    <ListeningBar passage={passage} plays={plays} used={playsUsed[passage.id] ?? 0} onUse={() => setPlaysUsed((p) => ({ ...p, [passage.id]: (p[passage.id] ?? 0) + 1 }))} />
+                    <ListeningBar passage={passage} plays={plays} used={playsUsed[passage.id] ?? 0} onUse={() => setPlaysUsed((p) => ({ ...p, [passage.id]: (p[passage.id] ?? 0) + 1 }))}
+                      onRefund={() => setPlaysUsed((p) => ({ ...p, [passage.id]: Math.max(0, (p[passage.id] ?? 0) - 1) }))}
+                    />
                   </div>
                   {block.groups.map(groupView)}
                 </div>

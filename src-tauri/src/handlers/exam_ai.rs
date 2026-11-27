@@ -70,9 +70,9 @@ pub async fn start_exam_planning(
     );
     let result = async {
         let paths = agent_paths(&app)?;
-        let exam = ExamService::new(pool(&app), logger(&app))
-            .get(request.exam_id)
-            .await?;
+        let exams = ExamService::new(pool(&app), logger(&app));
+        let exam = exams.get(request.exam_id).await?;
+        exams.ensure_can_replan(request.exam_id).await?;
         check_not_busy(&app, request.exam_id)?;
         let spec = JobSpec {
             kind: "exam_plan",
@@ -114,9 +114,9 @@ pub async fn start_exam_generation(
     );
     let result = async {
         let paths = agent_paths(&app)?;
-        let exam = ExamService::new(pool(&app), logger(&app))
-            .get(request.exam_id)
-            .await?;
+        let exams = ExamService::new(pool(&app), logger(&app));
+        let exam = exams.get(request.exam_id).await?;
+        exams.ensure_can_regenerate(&request.group_ids).await?;
         if exam.sections.is_empty() {
             return Err(AppError::ValidationError(
                 "这份试卷还没有结构，先规划或排好部分与题组".to_string(),

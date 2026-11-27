@@ -60,6 +60,9 @@ pub struct ExamRow {
     pub updated_at: String,
 }
 
+/// 考过的题组不能删换时给用户看的话
+pub const ANSWERED_GROUP: &str = "这一组已经考过（成绩记录里有作答），换掉或删掉这些题会让以前的成绩报告对不上。要换题，先在「成绩记录」里删掉这些成绩，或者用「照这份的结构新建…」另出一份";
+
 const SUMMARY_SELECT: &str = "SELECT e.id, e.title, e.description, e.status, e.direction, e.understanding,
         e.scale, e.model_name, e.created_at, e.updated_at,
         (SELECT COUNT(*) FROM exam_sections s WHERE s.exam_id = e.id) AS section_count,
@@ -513,6 +516,42 @@ impl ExamRepository {
         Ok(())
     }
 
+    /// 这一组的题有没有作答记录（考过、包括没交卷的）
+    pub async fn group_answered_conn(conn: &mut SqliteConnection, group_id: Id) -> AppResult<bool> {
+        Ok(sqlx::query_scalar::<_, i64>(
+            "SELECT EXISTS (SELECT 1 FROM exam_responses r JOIN exam_items i ON i.id = r.item_id
+                            WHERE i.group_id = ?)",
+        )
+        .bind(group_id)
+        .fetch_one(&mut *conn)
+        .await?
+            != 0)
+    }
+
+    /// 考过的题不能删、不能换（删掉会连带删掉作答，以前的成绩报告就对不上了）。
+    /// 所有删小题的路径（换题、删题组、改大纲删掉部分或题组）都先经过这里
+    pub async fn ensure_group_unanswered_conn(
+        conn: &mut SqliteConnection,
+        group_id: Id,
+    ) -> AppResult<()> {
+        if Self::group_answered_conn(conn, group_id).await? {
+            return Err(AppError::ValidationError(ANSWERED_GROUP.to_string()));
+        }
+        Ok(())
+    }
+
+    /// 这份试卷有没有作答记录
+    pub async fn exam_answered(&self, exam_id: Id) -> AppResult<bool> {
+        Ok(sqlx::query_scalar::<_, i64>(
+            "SELECT EXISTS (SELECT 1 FROM exam_attempts a JOIN exam_responses r ON r.attempt_id = a.id
+                            WHERE a.exam_id = ?)",
+        )
+        .bind(exam_id)
+        .fetch_one(self.pool.as_ref())
+        .await?
+            != 0)
+    }
+
     /// 删掉这份试卷里不在 `keep` 里的题组（连同小题）
     pub async fn delete_groups_except_conn(
         conn: &mut SqliteConnection,
@@ -526,6 +565,7 @@ impl ExamRepository {
         .fetch_all(&mut *conn)
         .await?;
         for id in ids.into_iter().filter(|id| !keep.contains(id)) {
+            Self::ensure_group_unanswered_conn(conn, id).await?;
             sqlx::query("DELETE FROM exam_groups WHERE id = ?")
                 .bind(id)
                 .execute(&mut *conn)
@@ -545,6 +585,14 @@ impl ExamRepository {
             .fetch_all(&mut *conn)
             .await?;
         for id in ids.into_iter().filter(|id| !keep.contains(id)) {
+            let groups: Vec<Id> =
+                sqlx::query_scalar("SELECT id FROM exam_groups WHERE section_id = ?")
+                    .bind(id)
+                    .fetch_all(&mut *conn)
+                    .await?;
+            for g in groups {
+                Self::ensure_group_unanswered_conn(conn, g).await?;
+            }
             sqlx::query("DELETE FROM exam_sections WHERE id = ?")
                 .bind(id)
                 .execute(&mut *conn)
@@ -566,6 +614,7 @@ impl ExamRepository {
         .fetch_optional(&mut *conn)
         .await?;
         if found.is_some() {
+            Self::ensure_group_unanswered_conn(conn, group_id).await?;
             sqlx::query("DELETE FROM exam_groups WHERE id = ?")
                 .bind(group_id)
                 .execute(&mut *conn)
@@ -600,6 +649,7 @@ impl ExamRepository {
         group_id: Id,
         items: &[ItemDraft],
     ) -> AppResult<()> {
+        Self::ensure_group_unanswered_conn(conn, group_id).await?;
         sqlx::query("DELETE FROM exam_items WHERE group_id = ?")
             .bind(group_id)
             .execute(&mut *conn)

@@ -221,6 +221,26 @@ impl ExamService {
         self.repo.list().await
     }
 
+    /// 重新规划前：考过的试卷不能整份重排（考过的题不能换，见 `ExamRepository::ensure_group_unanswered_conn`），
+    /// 在调用模型之前就拒绝，不白等一轮
+    pub async fn ensure_can_replan(&self, exam_id: Id) -> AppResult<()> {
+        if self.repo.exam_answered(exam_id).await? {
+            return Err(AppError::ValidationError(
+                "这份试卷已经考过，重新规划会换掉考过的题，以前的成绩报告就对不上了。可以用「照这份的结构新建…」另出一份，或者先在「成绩记录」里删掉成绩".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// 重出指定的题组前：考过的组不能重出
+    pub async fn ensure_can_regenerate(&self, group_ids: &[Id]) -> AppResult<()> {
+        let mut conn = self.pool.acquire().await?;
+        for id in group_ids {
+            ExamRepository::ensure_group_unanswered_conn(&mut conn, *id).await?;
+        }
+        Ok(())
+    }
+
     pub async fn get(&self, id: Id) -> AppResult<ExamDetail> {
         let (exam, summary) = self
             .repo

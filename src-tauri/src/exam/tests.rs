@@ -866,3 +866,62 @@ fn open_questions_with_different_rubrics_become_separate_groups() {
     let groups = from_question_set(&[a, b], &[], &[]);
     assert_eq!(groups.len(), 2);
 }
+
+/// 回归（走查发现）：选词填空把整篇文章抄进版式挖空，材料再显示一遍会重复、甚至露出答案
+#[test]
+fn layout_copying_the_material_is_detected() {
+    use super::validate::layout_repeats_material;
+    let material: Vec<String> = [
+        "Free hours between lectures can feel surprisingly long.",
+        "Planning comes first for the strongest students every week.",
+        "Attention fades quickly, and a tired brain records very little.",
+        "Phones belong in another room, because a silent screen still pulls the eye.",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    let cloze = "Free hours between lectures can feel surprisingly long. Planning comes [[1]] for the strongest students. \
+                 Attention fades quickly, and a tired brain records very little. Phones belong in another room, because a silent screen still pulls the eye.";
+    assert!(layout_repeats_material(cloze, &material));
+    // 摘要填空：改写过的笔记，不算照抄
+    let summary =
+        "Notes: free time is long; plan the [[1]]; keep sessions [[2]]; leave the phone elsewhere.";
+    assert!(!layout_repeats_material(summary, &material));
+    // 材料本身带空的句子不拿来比；只抄到一句不算
+    let one =
+        "Free hours between lectures can feel surprisingly long. The rest is rewritten [[1]].";
+    assert!(!layout_repeats_material(one, &material));
+}
+
+/// 回归（走查发现）：模型听了「别照抄原文」后把整篇改写一遍当选词填空的版式，逐句比对认不出来
+#[test]
+fn layout_rewriting_the_whole_material_is_detected() {
+    use super::validate::layout_repeats_material;
+    let material: Vec<String> = [
+        "Free hours between lectures can feel surprisingly long.",
+        "Some students fill them with short videos; others open a library book at once.",
+        "Surveys suggest the gap between these groups rarely comes down to intelligence or money, but to habits that can be learned in half an hour a day.",
+        "Planning comes first.",
+        "The strongest students ____ the week in advance, giving every task a fixed time slot.",
+        "That plan removes the nightly question of what to do next, which is often why studying is postponed.",
+        "Second, the length of a session matters more than the number of sessions.",
+        "Attention fades quickly, and a tired brain records very little of what it reads.",
+        "Phones belong in another room, because a silent screen still pulls the eye.",
+        "Finally, progress depends on returning to the same desk at the same time.",
+        "No method is perfect, but a written plan, short sessions and regular habits will carry a student through a hard semester.",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    let rewrite = "Free hours between classes can feel much longer than they are. Some students fill them with short videos, \
+        while others open a library book at once. Surveys show that the difference between these two groups seldom has much to do \
+        with intelligence or money; it usually has to do with habits that anyone can learn in half an hour a day. Planning comes first. \
+        The strongest students [[1]] the whole week in advance, giving every task a fixed place in the timetable. Such a schedule removes \
+        the nightly question of what to do next. Next, the length of one sitting matters more than the number of sittings. Tired attention \
+        records very little. Phones should stay in another room, because a silent screen still pulls the eye. Finally, progress depends on \
+        coming back to the same desk at the same hour. No method works perfectly, but a written plan, short sessions and steady habits \
+        will carry a student through a hard semester.";
+    assert!(layout_repeats_material(rewrite, &material));
+    let summary = "Summary: good students [[1]] their week, keep each session [[2]] and leave phones in another room.";
+    assert!(!layout_repeats_material(summary, &material));
+}

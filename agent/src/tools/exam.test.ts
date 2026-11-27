@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { itemsProblems, planProblems } from './exam.ts';
+import { itemsProblems, normalizeExamArgs, planProblems } from './exam.ts';
 
 type Plan = Parameters<typeof planProblems>[0];
 type Items = Parameters<typeof itemsProblems>[0];
@@ -104,4 +104,19 @@ test('出题：单选只能一个答案，排序不能已经是正确顺序', ()
     items: [{ content: { prototype: 'order', segments: ['a', 'b', 'c'] }, answer: { prototype: 'order', order: [0, 1, 2] } }],
   };
   assert.match(itemsProblems(order).join('\n'), /显示的顺序不能已经是正确顺序/);
+});
+
+test("参数整理：拆掉 {item: [...]} 包装、数字字符串转成数字（走查时 MiniMax 连续 12 次这样交）", () => {
+  const raw = {
+    expected_count: "5",
+    params: { prototype: "fill", maxWords: "2", bank: { item: { item: ["plan", "focus"] } }, layout: "A [[1]] B" },
+    items: { item: [{ content: { prototype: "fill", blank: "1" }, answer: { prototype: "fill", accepted: { item: "plan" } } }] },
+  };
+  assert.deepEqual(normalizeExamArgs(raw), {
+    expected_count: 5,
+    params: { prototype: "fill", maxWords: 2, bank: ["plan", "focus"], layout: "A [[1]] B" },
+    items: [{ content: { prototype: "fill", blank: 1 }, answer: { prototype: "fill", accepted: ["plan"] } }],
+  });
+  // 文字里的数字不动；选择题答案下标数组照样转
+  assert.deepEqual(normalizeExamArgs({ stem: "2", answer: { correct: ["1", 2] } }), { stem: "2", answer: { correct: [1, 2] } });
 });

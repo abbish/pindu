@@ -210,11 +210,42 @@ export function planProblems(plan: PlanT): string[] {
   return p;
 }
 
+/** 只该是整数 / 数字的键（模型有时写成字符串 "2"） */
+const NUMBER_KEYS = new Set([
+  "maxWords", "minWords", "prepSec", "speakSec", "passageId", "bookId", "count", "plays", "timeLimitSec",
+  "blank", "expected_count", "index", "points", "max", "score", "min", "value", "roundTo", "correct", "order",
+]);
+
+function toNumber(v: unknown): unknown {
+  return typeof v === "string" && /^-?\d+(\.\d+)?$/.test(v.trim()) ? Number(v.trim()) : v;
+}
+
+/**
+ * 校验前整理模型常见的参数写法偏差（pi 的 prepareArguments），不为格式多来回几轮：
+ * 有的模型把数组写成 `{"item": [...]}`（工具调用按 XML 的 <item> 转出来，还可能套几层），这里拆掉；
+ * 数字键的值写成了数字字符串时转成数字。其余原样交给校验
+ */
+export function normalizeExamArgs(value: unknown, key?: string): unknown {
+  if (Array.isArray(value)) {
+    return value.map(v => (key && NUMBER_KEYS.has(key) ? toNumber(normalizeExamArgs(v)) : normalizeExamArgs(v)));
+  }
+  if (value && typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>);
+    if (entries.length === 1 && entries[0][0] === "item") {
+      const inner = normalizeExamArgs(entries[0][1], key);
+      return Array.isArray(inner) ? inner : [inner];
+    }
+    return Object.fromEntries(entries.map(([k, v]) => [k, normalizeExamArgs(v, k)]));
+  }
+  return key && NUMBER_KEYS.has(key) ? toNumber(value) : value;
+}
+
 export const submitExamPlanTool = defineTool({
   name: "submit_exam_plan",
   label: "提交试卷规划",
   description: "Submit your understanding of the exam and the whole outline of the mock exam in one call.",
   parameters: PlanParams,
+  prepareArguments: (args: unknown) => normalizeExamArgs(args) as never,
   async execute(_toolCallId, params) {
     const problems = planProblems(params);
     if (problems.length > 0) fail(problems);
@@ -241,6 +272,7 @@ export const submitExamPassageTool = defineTool({
   label: "提交试卷材料",
   description: "Submit the reading or listening material, one sentence per entry with its Chinese translation.",
   parameters: PassageParams,
+  prepareArguments: (args: unknown) => normalizeExamArgs(args) as never,
   async execute(_toolCallId, params) {
     const p: string[] = [];
     if (!params.title.trim()) p.push("缺少 title");
@@ -383,6 +415,7 @@ export const submitExamItemsTool = defineTool({
   label: "提交一组题",
   description: "Submit ALL questions of this group in one call, together with the complete params of the group.",
   parameters: ItemsParams,
+  prepareArguments: (args: unknown) => normalizeExamArgs(args) as never,
   async execute(_toolCallId, params) {
     const problems = itemsProblems(params);
     if (problems.length > 0) fail(problems);
@@ -408,6 +441,7 @@ export const submitExamGradeTool = defineTool({
   label: "提交评分",
   description: "Submit the criterion scores and comments for ALL answers in one call.",
   parameters: ExamGradeParams,
+  prepareArguments: (args: unknown) => normalizeExamArgs(args) as never,
   async execute(_toolCallId, params) {
     const p: string[] = [];
     if (params.grades.length === 0) p.push("grades 为空");
@@ -434,6 +468,7 @@ export const submitExamSampleTool = defineTool({
   label: "提交样卷分析",
   description: "Submit the analysed structure of the uploaded paper in one call.",
   parameters: SampleParams,
+  prepareArguments: (args: unknown) => normalizeExamArgs(args) as never,
   async execute(_toolCallId, params) {
     const p: string[] = [];
     if (params.structure.trim().length < 40) p.push("structure 太短，要写清楚各部分与题型");

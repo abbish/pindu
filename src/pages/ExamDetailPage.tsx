@@ -88,11 +88,16 @@ export const ExamDetailPage: React.FC<ExamDetailPageProps> = ({ examId, tab: ini
     if (initialTab) setTab(initialTab);
   }, [initialTab]);
 
+  /** 有自己考了一半没交卷的（计划外）：页头按钮是「接着考」 */
+  const [hasOpenAttempt, setHasOpenAttempt] = useState(false);
+
   const load = useCallback(async () => {
     setError(null);
-    const result = await examService.getExam(examId);
+    const [result, attempts] = await Promise.all([examService.getExam(examId), examService.getAttempts(examId)]);
     if (result.success) setExam(result.data);
     else setError(result.error);
+    // 读不到作答时按「开始考试」显示，开始时后端照样会接着没交卷的那次
+    setHasOpenAttempt(attempts.success && attempts.data.some((a) => a.status === 'in_progress' && a.planId == null));
   }, [examId]);
 
   useEffect(() => {
@@ -191,7 +196,7 @@ export const ExamDetailPage: React.FC<ExamDetailPageProps> = ({ examId, tab: ini
             {ready ? (
               <Button onClick={() => onNavigate('exam-practice', { examId: exam.id })}>
                 <Play />
-                开始考试
+                {hasOpenAttempt ? '接着考' : '开始考试'}
               </Button>
             ) : (
               hasStructure && (

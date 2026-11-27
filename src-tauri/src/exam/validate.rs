@@ -47,6 +47,54 @@ pub fn word_count(text: &str) -> usize {
     text.split_whitespace().count()
 }
 
+/// 小写、只留字母数字、空白归一（比较原文是否被照抄）
+fn plain_words(text: &str) -> String {
+    text.to_lowercase()
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { ' ' })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// 填空的版式是不是就是材料那篇文章（整篇挖空的完形 / 选词填空），两种情况都算：
+/// - 照抄：材料里不少于 6 个词、本身没有空位的句子，有 2 句以上且至少三成原样出现在版式里；
+/// - 改写了一遍：版式不短于材料的六成，且材料里四个字母以上的词有一半以上出现在版式里
+///   （摘要 / 笔记填空比原文短得多，不会落在这里）。
+///
+/// 这种题组再显示材料，要么重复一遍文章，要么把空里的答案露出来
+pub fn layout_repeats_material(layout: &str, material: &[String]) -> bool {
+    let layout_plain = plain_words(&layout.replace("[[", " ").replace("]]", " "));
+    let padded = format!(" {layout_plain} ");
+    let candidates: Vec<String> = material
+        .iter()
+        .filter(|s| !s.contains("__") && !s.contains("[["))
+        .map(|s| plain_words(s))
+        .filter(|s| s.split(' ').count() >= 6)
+        .collect();
+    let copied = candidates
+        .iter()
+        .filter(|s| padded.contains(&format!(" {s} ")))
+        .count();
+    if copied >= 2 && copied * 10 >= candidates.len() * 3 {
+        return true;
+    }
+    let material_plain = plain_words(&material.join(" "));
+    let material_len = material_plain.split(' ').filter(|w| !w.is_empty()).count();
+    let layout_words: HashSet<&str> = layout_plain.split(' ').collect();
+    let layout_len = layout_plain.split(' ').filter(|w| !w.is_empty()).count();
+    let content: HashSet<&str> = material_plain
+        .split(' ')
+        .filter(|w| w.chars().count() >= 4)
+        .collect();
+    if material_len < 40 || content.is_empty() || layout_len * 10 < material_len * 6 {
+        return false;
+    }
+    let covered = content.iter().filter(|w| layout_words.contains(*w)).count();
+    covered * 2 >= content.len()
+}
+
 /// 大于 0（NaN 不算）
 fn positive(x: f64) -> bool {
     x > 0.0

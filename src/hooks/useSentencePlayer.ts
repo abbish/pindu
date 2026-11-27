@@ -151,9 +151,12 @@ export function useSentencePlayer(texts: string[], options: SentencePlayerOption
     setPausing(false);
   }, [audio]);
 
-  /** 从第 `from` 句开始播放；`single` 只播这一句（也按“每句读几遍”重复） */
+  /**
+   * 从第 `from` 句开始播放；`single` 只播这一句（也按“每句读几遍”重复）。
+   * 返回结果：`failedAt` 是没能播出来的那一句（取不到语音、播放出错；被停止不算），都播完或被停止时为 null
+   */
   const play = useCallback(
-    async (from: number, single = false) => {
+    async (from: number, single = false): Promise<{ finished: boolean; failedAt: number | null }> => {
       abortRef.current?.abort();
       const controller = new AbortController();
       const { signal } = controller;
@@ -161,6 +164,7 @@ export function useSentencePlayer(texts: string[], options: SentencePlayerOption
       setPlaying(true);
       const speech = () => ({ speed: optionsRef.current.speed, withTimings: optionsRef.current.withTimings });
       let finished = true;
+      let failedAt: number | null = null;
       for (let i = from; i < texts.length; i++) {
         setCurrent(i);
         if (!single && i + 1 < texts.length && !optionsRef.current.clip) audio.prefetch(texts[i + 1], 'sentence', undefined, speech());
@@ -175,6 +179,7 @@ export function useSentencePlayer(texts: string[], options: SentencePlayerOption
           }
           if (!ok || signal.aborted) {
             finished = false;
+            if (!ok && !signal.aborted) failedAt = i;
             break;
           }
           if (r < repeat && !(await wait(600, signal))) {
@@ -205,6 +210,7 @@ export function useSentencePlayer(texts: string[], options: SentencePlayerOption
         setRound(1);
         if (finished && !single) optionsRef.current.onFinish?.();
       }
+      return { finished, failedAt };
     },
     [audio, texts, playOne]
   );
