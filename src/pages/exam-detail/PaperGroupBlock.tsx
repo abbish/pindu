@@ -46,18 +46,15 @@ const Explanation: React.FC<{ text: string | null | undefined }> = ({ text }) =>
     </p>
   ) : null;
 
-/** 照原卷录入要核对的题：待核对的说明、AI 给的答案 */
-const CheckNote: React.FC<{ item: ExamItem; busy: boolean; onConfirm: () => void; onEdit: () => void }> = ({ item, busy, onConfirm, onEdit }) => (
-  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md bg-warning-soft px-3 py-2 text-sm text-warning">
+/** 照原卷录入时拿不准的地方：一行说明，没问题就点掉，不对用右边的「修改」 */
+const CheckNote: React.FC<{ doubt: string; busy: boolean; onConfirm: () => void }> = ({ doubt, busy, onConfirm }) => (
+  <p className="flex items-center gap-2 text-sm text-warning">
     <CircleAlert className="size-4 shrink-0" />
-    <span className="min-w-0 flex-1 select-text">{[item.source.doubt, item.source.answerFrom === 'ai' ? '原卷没有答案，答案由 AI 给出' : null].filter(Boolean).join('；')}</span>
-    <Button size="sm" variant="outline" className="h-7 bg-background text-foreground" onClick={onConfirm} disabled={busy}>
-      确认无误
+    <span className="min-w-0 select-text">{doubt}</span>
+    <Button size="sm" variant="ghost" className="h-6 px-2 text-muted-foreground" onClick={onConfirm} disabled={busy}>
+      没问题
     </Button>
-    <Button size="sm" variant="ghost" className="h-7 text-foreground" onClick={onEdit} disabled={busy}>
-      修改
-    </Button>
-  </div>
+  </p>
 );
 
 /** 选项都不长时排成一行（像卷面），有长的一行一个 */
@@ -166,7 +163,7 @@ const ItemBody: React.FC<{ item: ExamItem; params: GroupParams; numbers: Map<num
 
 /**
  * 试卷详情卷面上的一组题：题型名称与题号范围、作答说明、插图、题目（与考试页同样的排法）；
- * 显示答案时标出正确答案与解析。照原卷录入的题有待核对的说明时显示「确认无误 / 修改」。
+ * 显示答案时标出正确答案与解析。照原卷录入时拿不准的题显示一行说明。
  * 还没出好 / 录好的组只显示状态与重做；其余操作在悬停出现的 ⋯ 里，每道题悬停出现「修改」。
  */
 export const PaperGroupBlock: React.FC<PaperGroupBlockProps> = ({ group, numbers, showAnswers, transcribed, busy, onEditItem, onConfirmItem, onEditGroup, onRedo, onDelete, onShowSource }) => {
@@ -269,7 +266,7 @@ export const PaperGroupBlock: React.FC<PaperGroupBlockProps> = ({ group, numbers
               <div className="flex min-w-0 flex-1 flex-col gap-2">
                 {layoutBlank && item.source.figure && <ExamFigure figure={item.source.figure} />}
                 {!layoutBlank && <ItemBody item={item} params={params} numbers={numbers} showAnswers={showAnswers} />}
-                {check && <CheckNote item={item} busy={busy} onConfirm={() => onConfirmItem(item)} onEdit={() => onEditItem(item)} />}
+                {check && item.source.doubt && <CheckNote doubt={item.source.doubt} busy={busy} onConfirm={() => onConfirmItem(item)} />}
                 {showAnswers && <Explanation text={item.explanation} />}
               </div>
               <Tooltip>

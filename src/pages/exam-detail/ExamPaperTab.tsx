@@ -98,7 +98,9 @@ export const ExamPaperTab: React.FC<ExamPaperTabProps> = ({ exam, titles, busy, 
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const numbers = useMemo(() => examItemNumbers(exam.sections), [exam.sections]);
-  const toCheck = useMemo(() => exam.sections.flatMap((s) => s.groups.flatMap((g) => g.items)).filter(needsCheck).length, [exam.sections]);
+  const allItems = useMemo(() => exam.sections.flatMap((s) => s.groups.flatMap((g) => g.items)), [exam.sections]);
+  const toCheck = allItems.filter(needsCheck).length;
+  const aiAnswers = allItems.filter((it) => it.source.answerFrom === 'ai').length;
 
   // 题组用到的文章：按卷面显示原文
   const [passages, setPassages] = useState<Map<number, { title: string; paragraphs: string[] }>>(new Map());
@@ -169,11 +171,12 @@ export const ExamPaperTab: React.FC<ExamPaperTabProps> = ({ exam, titles, busy, 
         </Card>
       )}
 
-      {transcribed && (notes.length > 0 || toCheck > 0) && (
+      {transcribed && (notes.length > 0 || toCheck > 0 || aiAnswers > 0) && (
         <Card className="gap-2 px-5 py-4">
           <div className="text-sm font-semibold">录入说明</div>
           <ul className="flex list-disc flex-col gap-1 pl-5 text-sm text-muted-foreground select-text">
             {toCheck > 0 && <li className="text-warning">{toCheck} 道题待核对</li>}
+            {aiAnswers > 0 && <li>{aiAnswers === allItems.length ? '原卷没有答案，答案由 AI 给出' : `${aiAnswers} 道题原卷没有答案，答案由 AI 给出`}</li>}
             {notes.map((n, i) => (
               <li key={i}>{n}</li>
             ))}

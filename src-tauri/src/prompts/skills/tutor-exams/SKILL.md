@@ -14,8 +14,8 @@ description: 出一份模拟试卷（参照雅思、托福、四六级、中高�
 
 ## 照原卷录入之后
 
-1. 录入在后台进行，完成时会通知你。然后 `get_exam`：`sourceNote` 是录入说明（没录的部分、拿不准的地方），`toCheck` 是要核对的题数（每道题的 `source.doubt` 是待核对的说明，`source.answerFrom` 为 `ai` 表示原卷没有答案、答案是 AI 做的）。
-2. 用自己的话告诉学习者：录了几部分几道题、哪些没录（为什么）、有几道题要对照原卷核对；`open_page`（target `exam`，id 为试卷 id）让他打开试卷，点「原卷」对照着看。
+1. 录入在后台进行，完成时会通知你。然后 `get_exam`：`sourceNote` 是录入说明（没录的部分、拿不准的地方），`toCheck` 是录入时拿不准、要对照原卷看一眼的题数（每道题的 `source.doubt` 写着拿不准什么）。`source.answerFrom` 为 `ai` 表示原卷没有答案、答案是 AI 做的，不用学习者逐题确认。
+2. 用自己的话告诉学习者：录了几部分几道题、哪些没录（为什么）、有几道题拿不准；原卷没有答案时说一句答案是 AI 做的；`open_page`（target `exam`，id 为试卷 id）让他打开试卷，点「原卷」对照着看。
 3. 录入的试卷**不要**再 `plan_exam` 或 `generate_exam`（会被拒绝）。
 4. 学习者说某道题不对（「第 5 题答案是 B」「选项抄错了」）：`update_exam_item` 照他说的改，`resolved` 写 true；他说某几道核对过没问题：`confirm_exam_items`；某一组整组录得不对：`retranscribe_exam_groups`，把他说的问题写进 `note`。
 

@@ -234,7 +234,7 @@ fn exam_data(exam: &ExamDetail) -> Value {
         "origin": exam.summary.origin,
         "sourceNote": exam.source_note,
         "sourcePages": exam.source_pages,
-        "toCheck": exam.sections.iter().flat_map(|s| &s.groups).flat_map(|g| &g.items).filter(|i| i.source.doubt.is_some() || i.source.answer_from == Some(crate::types::exam::AnswerFrom::Ai)).count(),
+        "toCheck": exam.sections.iter().flat_map(|s| &s.groups).flat_map(|g| &g.items).filter(|i| i.source.doubt.is_some()).count(),
         "sections": exam.sections,
     })
 }

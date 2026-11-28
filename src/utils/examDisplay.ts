@@ -160,5 +160,5 @@ export function examItemNumbers(sections: { groups: { items: { id: number; sourc
   return numbers;
 }
 
-/** 照原卷录入的题要不要核对：有待核对的说明，或答案是 AI 给的 */
-export const needsCheck = (item: ExamItem) => Boolean(item.source.doubt) || item.source.answerFrom === 'ai';
+/** 照原卷录入的题要不要核对：录入时有拿不准的地方（AI 补的答案不用逐题核对） */
+export const needsCheck = (item: ExamItem) => Boolean(item.source.doubt);
