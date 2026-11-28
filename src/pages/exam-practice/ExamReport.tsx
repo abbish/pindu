@@ -121,6 +121,8 @@ export const ExamReport: React.FC<ExamReportProps> = ({ paper, paperError, attem
 
   const percent = attemptPercent(attempt);
   const paperTotal = attempt.total ?? paper?.totalScore ?? 0;
+  const gradedSkills = new Set((paper?.sections ?? []).map((s) => s.skill));
+  const gradingLabel = gradedSkills.has('writing') && !gradedSkills.has('speaking') ? '正在评写作…' : !gradedSkills.has('writing') && gradedSkills.has('speaking') ? '正在评口语…' : '正在评写作和口语…';
   const actions = (
     <div className="flex justify-end gap-2 select-none">
       <Button variant="outline" onClick={onBack}>
@@ -155,7 +157,7 @@ export const ExamReport: React.FC<ExamReportProps> = ({ paper, paperError, attem
       {grading && (
         <p className="flex items-center gap-2 rounded-lg bg-accent px-3 py-2 text-sm" role="status">
           <Loader2 className="size-4 animate-spin text-primary" />
-          正在评写作和口语…
+          {gradingLabel}
         </p>
       )}
       {!grading && attempt.gradingError && (

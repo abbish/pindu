@@ -24,6 +24,7 @@ import { passageService } from '@/services/passageService';
 import { videoService } from '@/services/videoService';
 import { wordBookService } from '@/services/wordbookService';
 import { examFacts } from '@/utils/exam';
+import { dropUnpairedBold } from '@/utils/markdownText';
 import { PROTOTYPE_LABEL, SKILL_LABEL, type DirectionMaterial, type ExamDetail, type ExamSummary, type Skill } from '@/types/exam';
 import type { CreateExamMode, NavigateFn } from '@/navigation';
 import { TranscribeExamForm } from './create-exam/TranscribeExamForm';
@@ -138,8 +139,8 @@ const PlanReview: React.FC<{ exam: ExamDetail }> = ({ exam }) => (
     {exam.understanding && (
       <Card className="gap-2 px-5 py-4">
         <div className="text-sm font-semibold">AI 对这场考试的理解</div>
-        <div className="prose prose-sm max-w-none dark:prose-invert">
-          <ReactMarkdown remarkPlugins={[remarkGfm]}>{exam.understanding}</ReactMarkdown>
+        <div className="markdown-body text-sm select-text">
+          <ReactMarkdown remarkPlugins={[remarkGfm]}>{dropUnpairedBold(exam.understanding)}</ReactMarkdown>
         </div>
       </Card>
     )}
