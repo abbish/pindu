@@ -8,6 +8,9 @@ use crate::exam::validate::{validate_items, validate_outline};
 use crate::logger::Logger;
 use crate::repositories::exam_repository::ExamRepository;
 use crate::services::exam_attempt::ExamAttemptService;
+
+/// 有一次考试还在评写作 / 口语时不能改答案、分值：评分任务按开始时的题目写分
+const GRADING_IN_PROGRESS: &str = "这份试卷有一次考试还在评分，评完再改答案或分值";
 use crate::services::passage::PassageService;
 use crate::types::common::Id;
 use crate::types::exam::{
@@ -370,7 +373,8 @@ impl ExamService {
                 ));
             }
             self.repo
-                .set_time_limit(request.exam_id, (seconds > 0).then_some(seconds))
+                // 0 = 学习者选了不限时（和「还没定」的 NULL 分开，重新规划不会再补上时长）
+                .set_time_limit(request.exam_id, seconds.max(0))
                 .await?;
         }
         self.get(request.exam_id).await
@@ -514,6 +518,12 @@ impl ExamService {
         &self,
         request: &AddExamQuestionSetRequest,
     ) -> AppResult<ExamDetail> {
+        // 考过的试卷加题：满分变了，以前的成绩就对不上（重算会按新卷面算）
+        if self.repo.exam_answered(request.exam_id).await? {
+            return Err(AppError::ValidationError(
+                "这份试卷已经考过，加题会让以前的成绩对不上。可以用「照这份的结构新建…」另出一份再加".to_string(),
+            ));
+        }
         let passages = PassageService::new(self.pool.clone(), self.logger.clone());
         let set = passages.get_set(request.set_id).await?;
         let passage = passages.get(set.passage_id).await?;
@@ -678,6 +688,9 @@ impl ExamService {
         }
         let answer_changed = item.answer != group.items[index].answer;
         let old_points = group.group.points;
+        if answer_changed && self.repo.exam_grading(exam_id).await? {
+            return Err(AppError::ValidationError(GRADING_IN_PROGRESS.to_string()));
+        }
         let mut tx = self.repo.begin().await?;
         ExamRepository::update_item_conn(&mut tx, request.item_id, &item).await?;
         ExamRepository::refresh_status_conn(&mut tx, exam_id).await?;
@@ -817,6 +830,10 @@ impl ExamService {
         };
         let points_changed = (edited.points - group.group.points).abs() > f64::EPSILON;
         let old_points = group.group.points;
+        // 评分任务按开始时读到的分值写分：评分中改分值或参数，评完的分会按旧的算
+        if (points_changed || params_changed) && self.repo.exam_grading(exam_id).await? {
+            return Err(AppError::ValidationError(GRADING_IN_PROGRESS.to_string()));
+        }
         let mut tx = self.repo.begin().await?;
         if params_changed {
             ExamRepository::set_group_params_conn(&mut tx, request.group_id, &edited.params)

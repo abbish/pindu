@@ -98,6 +98,55 @@ pub fn exam_transcribe_group_task(profile: &PromptProfile) -> AgentTask {
     }
 }
 
+/// 照原卷录入的核对：对照原卷逐项核对刚录好的一组，有不对的交回改好的整组
+pub fn exam_transcribe_check_task(profile: &PromptProfile) -> AgentTask {
+    AgentTask {
+        name: "exam-transcribe-check",
+        system_prompt: prompts::system_prompt(PromptTask::ExamTranscribeCheck, profile, &[]),
+        tools: &[
+            "list_material",
+            "view_image",
+            "read_text",
+            "submit_exam_group_check",
+        ],
+        // 逐字比对、自己做的答案要再验一遍
+        default_thinking: "medium",
+    }
+}
+
+/// 核对一组的消息：这组在原卷的位置 + 抄好的内容（照抄时提交的 JSON）
+pub struct GroupCheckSpec<'a> {
+    pub pages: &'a str,
+    pub section: &'a str,
+    pub type_name: &'a str,
+    pub labels: &'a str,
+    pub group_pages: &'a str,
+    pub answer_pages: &'a str,
+    pub instructions: &'a str,
+    pub copy: &'a str,
+    pub prototypes: &'a str,
+}
+
+pub fn transcribe_check_message(spec: &GroupCheckSpec) -> String {
+    prompts::message(
+        MessageTemplate::ExamTranscribeCheck,
+        &[
+            ("pages", spec.pages),
+            ("section", spec.section),
+            ("type_name", spec.type_name),
+            ("labels", non_empty_or(spec.labels, "原卷没有标")),
+            ("group_pages", spec.group_pages),
+            ("answer_pages", non_empty_or(spec.answer_pages, "没有")),
+            (
+                "instructions",
+                non_empty_or(spec.instructions, "原卷没有印"),
+            ),
+            ("copy", spec.copy),
+            ("prototypes", spec.prototypes),
+        ],
+    )
+}
+
 /// 在原卷页面目录里跑一个只交一次 `submit_*` 的任务，返回提交的参数
 #[allow(clippy::too_many_arguments)]
 pub async fn run_submit_in(

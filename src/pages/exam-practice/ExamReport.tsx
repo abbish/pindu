@@ -96,6 +96,15 @@ export const ExamReport: React.FC<ExamReportProps> = ({ paper, paperError, attem
     else setRegradeError(r.error);
   };
 
+  // 交了卷却没有评分任务在跑（应用重启过、任务丢了）：过几秒还没有就给「重新评分」，不让页面一直停在评分中
+  const [noJob, setNoJob] = useState(false);
+  const orphan = attempt.status === 'submitted' && !gradingJob && regradeJobId == null;
+  useEffect(() => {
+    if (!orphan) return setNoJob(false);
+    const t = window.setTimeout(() => setNoJob(true), 6000);
+    return () => window.clearTimeout(t);
+  }, [orphan]);
+
   // 评分中离开：先确认
   const [leaveConfirm, setLeaveConfirm] = useState(false);
   const requestBack = () => (grading ? setLeaveConfirm(true) : onBack());
@@ -156,11 +165,23 @@ export const ExamReport: React.FC<ExamReportProps> = ({ paper, paperError, attem
     const what = skills.has('writing') && skills.has('speaking') ? '写作和口语' : skills.has('speaking') ? '口语' : '写作';
     return frame(
       <div className="flex h-full items-center justify-center px-8" role="status">
-        <Card className="w-full max-w-md items-center gap-3 px-8 py-10 text-center">
-          <Loader2 className="size-8 animate-spin text-primary" />
-          <h1 className="text-lg font-semibold">正在评{what}</h1>
-          <p className="text-sm text-muted-foreground">评完就出成绩，一般要一两分钟</p>
-        </Card>
+        {noJob && orphan ? (
+          <Card className="w-full max-w-md items-center gap-3 px-8 py-10 text-center">
+            <AlertTriangle className="size-8 text-warning" />
+            <h1 className="text-lg font-semibold">{what}还没有评完</h1>
+            {regradeError && <InlineError title="无法重新评分">{regradeError}</InlineError>}
+            <Button onClick={() => void regrade()} disabled={regrading}>
+              {regrading ? <Loader2 className="animate-spin" /> : <RotateCw />}
+              重新评分
+            </Button>
+          </Card>
+        ) : (
+          <Card className="w-full max-w-md items-center gap-3 px-8 py-10 text-center">
+            <Loader2 className="size-8 animate-spin text-primary" />
+            <h1 className="text-lg font-semibold">正在评{what}</h1>
+            <p className="text-sm text-muted-foreground">评完就出成绩，一般要一两分钟</p>
+          </Card>
+        )}
       </div>,
     );
   }
@@ -226,7 +247,8 @@ export const ExamReport: React.FC<ExamReportProps> = ({ paper, paperError, attem
   );
 
   const sectionTable =
-    attempt.sections.length > 1 ? (
+    // 各部分得分在右边答题卡上；读不到试卷（没有答题卡）时才列成表
+    !paper && attempt.sections.length > 1 ? (
       <Card className="gap-0 p-0">
         <Table>
           <TableHeader>
@@ -308,7 +330,7 @@ export const ExamReport: React.FC<ExamReportProps> = ({ paper, paperError, attem
           <InlineError title="无法逐题回看">{paperError}</InlineError>
         )}
       </div>
-      {paper && <ExamSheet sections={sheetSections} summary={attemptScoreText(attempt)} onJump={jump} />}
+      {paper && <ExamSheet sections={sheetSections} onJump={jump} />}
     </div>,
   );
 };

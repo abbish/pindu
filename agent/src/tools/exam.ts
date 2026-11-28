@@ -739,6 +739,40 @@ export const submitExamGroupCopyTool = defineTool({
   },
 });
 
+// 照原卷录入的核对：对照原卷逐项核对刚录好的一组。全对交 ok；有不对的交 fixed + 改了什么 + 改好的整组（同照抄的格式与校验）
+const GroupCheckParams = Type.Object({
+  verdict: Type.Union([Type.Literal("ok"), Type.Literal("fixed")], { description: "ok: everything matches the original paper; fixed: you found and corrected mistakes" }),
+  fixes: Type.Optional(Type.Array(Type.String(), { description: "fixed only: what you corrected, one short Chinese sentence each (e.g. 「第 5 题选项 C 抄成了 natrual，改为 natural」)" })),
+  copy: Type.Optional(GroupCopyParams),
+});
+type GroupCheckT = Static<typeof GroupCheckParams>;
+
+export function groupCheckProblems(sub: GroupCheckT): string[] {
+  if (sub.verdict === "ok") return sub.copy ? ["全都对时不要写 copy；有改动时 verdict 写 fixed"] : [];
+  const p: string[] = [];
+  if (!sub.fixes || sub.fixes.filter(f => f.trim()).length === 0) p.push("verdict 是 fixed 时，fixes 里写清改了什么");
+  if (!sub.copy) p.push("verdict 是 fixed 时，copy 写改好后的整组完整内容");
+  else p.push(...groupCopyProblems(sub.copy).map(x => `copy：${x}`));
+  return p;
+}
+
+export const submitExamGroupCheckTool = defineTool({
+  name: "submit_exam_group_check",
+  label: "提交核对结果",
+  description: "Submit the result of checking one transcribed group against the original paper: ok, or fixed with what you corrected and the complete corrected group.",
+  parameters: GroupCheckParams,
+  prepareArguments: (args: unknown) => {
+    const a = normalizeExamArgs(args) as Record<string, unknown>;
+    if (a && typeof a === "object" && a.copy) a.copy = fixPrototypeNames(a.copy);
+    return a as never;
+  },
+  async execute(_toolCallId, params) {
+    const problems = groupCheckProblems(params);
+    if (problems.length > 0) fail(problems);
+    return { content: [{ type: "text", text: "Accepted." }], details: params, terminate: true };
+  },
+});
+
 export const EXAM_TOOLS = [
   submitExamPlanTool,
   submitExamPassageTool,
@@ -747,4 +781,5 @@ export const EXAM_TOOLS = [
   submitExamSampleTool,
   submitExamLayoutTool,
   submitExamGroupCopyTool,
+  submitExamGroupCheckTool,
 ];

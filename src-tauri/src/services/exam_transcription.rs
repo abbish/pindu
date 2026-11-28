@@ -6,6 +6,8 @@
 //! 3. 第二遍逐组照抄（`submit_exam_group_copy`）：原题号、题干、选项、答案与来源、插图、文章 / 听力原文 →
 //!    Rust 再核对：题数要和第一遍一样（不一样且没说明就交回去重抄一次）、原型参数与小题按 `exam::validate`、
 //!    PDF 有文字层时逐句比对原文（对不上的标「待核对」）、听力没有原文的组标失败。每组单独保存、单独失败。
+//! 4. 每组录好后再核对一遍（`submit_exam_group_check`）：模型对照原卷逐项看抄好的内容，有不对的交回改好的整组，
+//!    改好的也走第 3 步同样的整理与检查，通不过或核对没做完就用原来录的；改了什么写进录入说明。
 //!
 //! 录入的试卷不能再让 AI 规划或出题（`ExamService::ensure_generated`），只能重录某一组。
 
@@ -133,11 +135,24 @@ fn clean(s: &str) -> String {
     s.trim().to_string()
 }
 
+/// 说明类文字：模型没有可写的时会写成 "null" / "None" / "无" 这样的占位，当作没有
+pub(crate) fn clean_note(s: &str) -> String {
+    let t = s.trim();
+    if ["null", "none", "n/a", "无", "-", "—"]
+        .iter()
+        .any(|p| t.eq_ignore_ascii_case(p))
+    {
+        String::new()
+    } else {
+        t.to_string()
+    }
+}
+
 /// 部分说明里放了讲义时写进录入说明的话
 const HANDOUT_NOTE: &str = "试卷前面的讲义（词汇表、语法总结等）不是题目，没有录入";
 
-/// 部分的说明是不是讲义而不是作答说明：有表格、有标题，或者超过几行 / 很长。
-/// 作答说明是原卷印的一两句话；讲义（词汇表、语法总结）不属于试卷，不能进说明（D91）
+/// 部分的说明是不是讲义而不是作答说明：有表格、有 Markdown 标题，或者有单独一行的加粗标题（「**Part B 语法总结**」）。
+/// 讲义（词汇表、语法总结）不属于试卷，不能进说明（D91）。不按长短判断：国内试卷的部分说明本来就可能很长、好几行
 pub(crate) fn is_handout(instructions: &str) -> bool {
     let lines: Vec<&str> = instructions
         .lines()
@@ -148,7 +163,10 @@ pub(crate) fn is_handout(instructions: &str) -> bool {
         .iter()
         .any(|l| l.starts_with('|') && l.matches('|').count() >= 3);
     let heading = lines.iter().any(|l| l.starts_with('#'));
-    table || heading || lines.len() > 3 || instructions.chars().count() > 300
+    let bold_title = lines
+        .iter()
+        .any(|l| l.len() > 4 && l.starts_with("**") && l.ends_with("**"));
+    table || heading || bold_title
 }
 
 fn pages_label(pages: &[u32]) -> String {
@@ -214,7 +232,7 @@ fn outline_from_layout(
             groups.push(OutlineGroup {
                 id: None,
                 type_name: clean(&g.type_name),
-                instructions: clean(&g.instructions),
+                instructions: clean_note(&g.instructions),
                 params: g.params.clone(),
                 count: g.count,
                 points,
@@ -253,7 +271,7 @@ fn outline_from_layout(
                 }
                 // 和某一组的作答说明一样：卷面上那组下面已经有了
                 Some(i) if s.groups.iter().any(|g| g.instructions.trim() == i) => None,
-                Some(i) if !i.is_empty() => Some(i.to_string()),
+                Some(i) if !clean_note(i).is_empty() => Some(i.to_string()),
                 _ => None,
             },
             time_limit_sec: s.time_limit_sec.filter(|t| *t > 0),
@@ -389,8 +407,11 @@ pub(crate) fn clean_question_text(text: &str, instructions: &str, label: Option<
     let mut s = text.trim();
     let ins = instructions.trim();
     if !ins.is_empty() {
+        // 说明后面要断开（空白、标点或结束），免得把题干里正好接着的字一起去掉
         if let Some(rest) = s.strip_prefix(ins) {
-            s = rest.trim_start();
+            if rest.chars().next().is_none_or(|c| !c.is_alphanumeric()) {
+                s = rest.trim_start();
+            }
         }
     }
     if let Some(l) = label.map(str::trim).filter(|l| !l.is_empty()) {
@@ -420,11 +441,16 @@ pub(crate) fn clean_question_text(text: &str, instructions: &str, label: Option<
             format!("（{l}）"),
             format!("{l}、"),
         ];
-        if !l.chars().all(|c| c.is_ascii_digit()) {
+        // 「Q12 题干」这样只用空格隔开的题号：要带数字，单个字母（A / a / I）常常就是题干的第一个词
+        if !l.chars().all(|c| c.is_ascii_digit()) && l.chars().any(|c| c.is_ascii_digit()) {
             pats.push(format!("{l} "));
         }
         for p in pats {
             if let Some(rest) = s.strip_prefix(p.as_str()) {
+                // 「1.5 metres」：题号后面紧跟数字的是题干里的小数，不是题号
+                if rest.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+                    continue;
+                }
                 s = rest.trim_start();
                 break;
             }
@@ -572,6 +598,40 @@ fn missing_in_source(texts: &[String], source: &[String]) -> Vec<String> {
 
 /// 第二遍的提交 → 整理、核对；不合格返回给模型看的问题
 #[allow(clippy::too_many_arguments)]
+/// 核对一组要用到的：这组在原卷的位置与整理时的条件（和照抄时一样）
+struct GroupCheck<'a> {
+    pages: &'a str,
+    section: &'a ExamSectionDetail,
+    group: &'a ExamGroupDetail,
+    info: &'a GroupSourceInfo,
+    answer_pages: &'a str,
+    prototypes: &'a str,
+    wants_material: bool,
+    source_text: Option<&'a [String]>,
+    total_pages: u32,
+}
+
+/// 核对的提交 → 改好的整组与改了什么；全对（或没交改好的内容）为 None
+pub(crate) fn check_fixes(details: Value) -> Option<(Value, Vec<String>)> {
+    if details.get("verdict").and_then(Value::as_str) != Some("fixed") {
+        return None;
+    }
+    let copy = details.get("copy").filter(|c| c.is_object())?.clone();
+    let fixes: Vec<String> = details
+        .get("fixes")
+        .and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|f| !f.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    Some((copy, fixes))
+}
+
 fn copied_group(
     details: Value,
     section: &ExamSectionDetail,
@@ -1221,10 +1281,11 @@ impl ExamTranscriptionService {
                 format!("正在录：{}", group.group.type_name),
             );
             let info = store.groups.get(id).cloned().unwrap_or_default();
+            let on_stage = |stage: String| on_progress(k as u64, total, stage);
             match self
                 .copy_group(
                     &exam, section, group, &info, store, manifest, paths, data_dir, workspace,
-                    model, profile, note, group_note, cancelled,
+                    model, profile, note, group_note, cancelled, &on_stage,
                 )
                 .await
             {
@@ -1303,6 +1364,7 @@ impl ExamTranscriptionService {
         note: &str,
         group_note: Option<&str>,
         cancelled: &impl Fn() -> bool,
+        on_stage: &impl Fn(String),
     ) -> AppResult<Vec<String>> {
         let group_id = group.group.id.unwrap_or_default();
         let exam_id = exam.summary.id;
@@ -1393,6 +1455,7 @@ impl ExamTranscriptionService {
             )
             .await?;
             stop_if_cancelled(cancelled)?;
+            let submitted = details.clone();
             match copied_group(
                 details,
                 section,
@@ -1403,9 +1466,35 @@ impl ExamTranscriptionService {
                 attempt == GROUP_RETRIES,
             ) {
                 Ok(copied) => {
-                    return self
+                    // 录好以后对照原卷再核对一遍，发现不对的改好（改好的也要通过同样的检查）
+                    on_stage(format!("正在核对：{}", group.group.type_name));
+                    let check = GroupCheck {
+                        pages: &pages_text,
+                        section,
+                        group,
+                        info,
+                        answer_pages: &pages_label(&store.answer_pages),
+                        prototypes: &prototypes,
+                        wants_material,
+                        source_text: source_text.as_deref(),
+                        total_pages,
+                    };
+                    let (copied, fixes) = self
+                        .check_group(
+                            &check, &submitted, copied, paths, workspace, model, profile, cancelled,
+                        )
+                        .await?;
+                    let mut notes = self
                         .save_group(exam, section, group, info, shared, copied)
-                        .await
+                        .await?;
+                    if !fixes.is_empty() {
+                        notes.push(format!(
+                            "「{}」核对时改正了：{}",
+                            group.group.type_name,
+                            fixes.join("；")
+                        ));
+                    }
+                    return Ok(notes);
                 }
                 Err(problem) => {
                     self.logger.warn(
@@ -1429,6 +1518,92 @@ impl ExamTranscriptionService {
         Err(AppError::ExternalServiceError(
             "没有录好这组题，请再试一次".to_string(),
         ))
+    }
+
+    /// 核对录好的一组：模型对照原卷逐项看，全对交 ok，有不对的交改好的整组与改了什么。
+    /// 改好的整组走同样的整理与检查（`copied_group`），通不过就用原来录的；核对本身出错（模型没交、超时）
+    /// 也用原来录的，不让核对把录好的组弄丢。返回要保存的一组与改了什么
+    #[allow(clippy::too_many_arguments)]
+    async fn check_group(
+        &self,
+        check: &GroupCheck<'_>,
+        submitted: &Value,
+        copied: CopiedGroup,
+        paths: &AgentPaths,
+        workspace: &TaskWorkspace,
+        model: &crate::types::AIModelConfig,
+        profile: &crate::prompts::PromptProfile,
+        cancelled: &impl Fn() -> bool,
+    ) -> AppResult<(CopiedGroup, Vec<String>)> {
+        let group = check.group;
+        let group_id = group.group.id.unwrap_or_default();
+        let copy = serde_json::to_string_pretty(submitted).unwrap_or_default();
+        let message = exam_tasks::transcribe_check_message(&exam_tasks::GroupCheckSpec {
+            pages: check.pages,
+            section: &check.section.title,
+            type_name: &group.group.type_name,
+            labels: check.info.labels.as_deref().unwrap_or(""),
+            group_pages: &pages_label(&check.info.pages),
+            answer_pages: check.answer_pages,
+            instructions: &group.group.instructions,
+            copy: &copy,
+            prototypes: check.prototypes,
+        });
+        let result = exam_tasks::run_submit_in(
+            paths,
+            &exam_tasks::exam_transcribe_check_task(profile),
+            model,
+            workspace,
+            &message,
+            "submit_exam_group_check",
+            &self.logger,
+            cancelled,
+            "没有核对完这组题",
+        )
+        .await;
+        stop_if_cancelled(cancelled)?;
+        let details = match result {
+            Ok(d) => d,
+            Err(e) if is_cancel(&e) => return Err(e),
+            Err(e) => {
+                self.logger.warn(
+                    "EXAM",
+                    &format!("题组 {group_id} 核对没做完，用照抄的结果"),
+                    Some(&e.user_message()),
+                );
+                return Ok((copied, Vec::new()));
+            }
+        };
+        let Some((corrected, fixes)) = check_fixes(details) else {
+            self.logger
+                .info("EXAM", &format!("题组 {group_id} 核对：和原卷一致"));
+            return Ok((copied, Vec::new()));
+        };
+        match copied_group(
+            corrected,
+            check.section,
+            group,
+            check.wants_material,
+            check.source_text,
+            check.total_pages,
+            true,
+        ) {
+            Ok(fixed) => {
+                self.logger.info(
+                    "EXAM",
+                    &format!("题组 {group_id} 核对：改正了 {} 处", fixes.len()),
+                );
+                Ok((fixed, fixes))
+            }
+            Err(problem) => {
+                self.logger.warn(
+                    "EXAM",
+                    &format!("题组 {group_id} 核对改好的内容没通过检查，用照抄的结果"),
+                    Some(&problem),
+                );
+                Ok((copied, Vec::new()))
+            }
+        }
     }
 
     /// 保存照抄好的一组：参数、小题、插图、文章；听力没有原文时题目照样存下，这组标失败

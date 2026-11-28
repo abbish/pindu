@@ -318,7 +318,7 @@ export const ExamPaperTab: React.FC<ExamPaperTabProps> = ({ exam, titles, busy, 
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>删除「{deleting?.typeName}」这一组？</AlertDialogTitle>
-            <AlertDialogDescription>这一组的 {deleting?.items.length ?? 0} 道题会从试卷里删掉；部分里没有题了会连同部分一起删掉。用到的短文不受影响。</AlertDialogDescription>
+            <AlertDialogDescription>这一组的 {deleting?.items.length ?? 0} 道题会删掉，不能恢复。</AlertDialogDescription>
           </AlertDialogHeader>
           {deleteError && <InlineError title="无法删除这一组">{deleteError}</InlineError>}
           <AlertDialogFooter>

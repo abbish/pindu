@@ -363,11 +363,12 @@ pub enum PromptTask {
     ExamAnalyze,
     ExamTranscribeLayout,
     ExamTranscribeGroup,
+    ExamTranscribeCheck,
     Dialogue,
 }
 
 impl PromptTask {
-    pub const ALL: [PromptTask; 33] = [
+    pub const ALL: [PromptTask; 34] = [
         PromptTask::Extract,
         PromptTask::Generate,
         PromptTask::Phonics,
@@ -400,6 +401,7 @@ impl PromptTask {
         PromptTask::ExamAnalyze,
         PromptTask::ExamTranscribeLayout,
         PromptTask::ExamTranscribeGroup,
+        PromptTask::ExamTranscribeCheck,
         PromptTask::Dialogue,
     ];
 
@@ -437,6 +439,7 @@ impl PromptTask {
             PromptTask::ExamAnalyze => "exam_analyze",
             PromptTask::ExamTranscribeLayout => "exam_transcribe_layout",
             PromptTask::ExamTranscribeGroup => "exam_transcribe_group",
+            PromptTask::ExamTranscribeCheck => "exam_transcribe_check",
             PromptTask::Dialogue => "dialogue",
         }
     }
@@ -475,6 +478,7 @@ impl PromptTask {
             PromptTask::ExamAnalyze => "试卷：分析样卷",
             PromptTask::ExamTranscribeLayout => "试卷：照原卷录入（看版面）",
             PromptTask::ExamTranscribeGroup => "试卷：照原卷录入（照抄一组）",
+            PromptTask::ExamTranscribeCheck => "试卷：照原卷录入（核对一组）",
             PromptTask::Dialogue => "对话练习",
         }
     }
@@ -518,6 +522,9 @@ impl PromptTask {
             }
             PromptTask::ExamTranscribeGroup => {
                 include_str!("prompts/agent/exam_transcribe_group.md")
+            }
+            PromptTask::ExamTranscribeCheck => {
+                include_str!("prompts/agent/exam_transcribe_check.md")
             }
             PromptTask::Dialogue => include_str!("prompts/agent/dialogue_practice.md"),
         }
@@ -728,6 +735,7 @@ pub enum MessageTemplate {
     ExamGrade,
     ExamTranscribeLayout,
     ExamTranscribeGroup,
+    ExamTranscribeCheck,
     DialogueStart,
 }
 
@@ -775,6 +783,9 @@ pub fn message(template: MessageTemplate, vars: &[(&str, &str)]) -> String {
         }
         MessageTemplate::ExamTranscribeGroup => {
             include_str!("prompts/messages/exam_transcribe_group.md")
+        }
+        MessageTemplate::ExamTranscribeCheck => {
+            include_str!("prompts/messages/exam_transcribe_check.md")
         }
         MessageTemplate::DialogueStart => include_str!("prompts/messages/dialogue_start.md"),
     };
@@ -959,6 +970,7 @@ mod tests {
                 "exam_transcribe_layout.md",
             ),
             (PromptTask::ExamTranscribeGroup, "exam_transcribe_group.md"),
+            (PromptTask::ExamTranscribeCheck, "exam_transcribe_check.md"),
         ];
         let stopwords = crate::agent::tasks::FOCUS_STOPWORDS;
         for preset in ["primary", "secondary", "adult"] {

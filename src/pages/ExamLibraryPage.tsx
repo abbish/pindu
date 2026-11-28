@@ -273,7 +273,7 @@ export const ExamLibraryPage: React.FC<ExamLibraryPageProps> = ({ tagId, onNavig
         items={toDelete}
         onClose={() => setToDelete(null)}
         unit="份试卷"
-        description="试卷的题目与考试成绩会一起删除；它用到的短文还留在短文库里。"
+        description="题目和考试成绩会一起删除，不能恢复。"
         nameOf={(e: ExamSummary) => e.title}
         remove={(e: ExamSummary) => examService.deleteExam(e.id)}
         onDone={load}

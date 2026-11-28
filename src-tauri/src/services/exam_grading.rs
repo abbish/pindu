@@ -165,10 +165,31 @@ pub fn start_job(app: &AppHandle, attempt_id: Id) -> AppResult<String> {
     };
     let jobs = app.state::<Jobs>();
     Ok(jobs.spawn(spec, move |ctx| async move {
-        let grader = ExamGradingService::new(pool, logger);
-        grader
+        let grader = ExamGradingService::new(pool.clone(), logger.clone());
+        if let Err(e) = grader
             .grade(attempt_id, &paths, &data, || ctx.is_cancelled())
-            .await?;
+            .await
+        {
+            // 不管哪一步出错（含取消）都要出成绩：没评上的按 0 分记、写明原因，可以重新评分；
+            // 不能让这次作答一直停在「评分中」
+            let reason = if ctx.is_cancelled() {
+                "评分被取消了，可以重新评分".to_string()
+            } else {
+                format!("没有评完：{}", e.user_message())
+            };
+            if let Err(err) =
+                crate::services::exam_attempt::ExamAttemptService::new(pool, logger.clone())
+                    .recompute(attempt_id, true, Some(&reason))
+                    .await
+            {
+                logger.warn(
+                    "EXAM",
+                    &format!("作答 {attempt_id} 评分出错后没能出成绩"),
+                    Some(&err.to_string()),
+                );
+            }
+            return Err(e);
+        }
         Ok(serde_json::json!({ "attemptId": attempt_id }))
     }))
 }

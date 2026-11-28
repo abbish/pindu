@@ -4,6 +4,7 @@ import { FillGroupView, ItemNumber, MatchGroupView, OrderGroupView, SelectGroupV
 import { SpeakItem } from './SpeakItem';
 import { ExamFigures } from './ExamFigure';
 import { ExamMarkdown } from './ExamMarkdown';
+import { noteText } from '@/utils/examDisplay';
 import { isAnswered } from './paper';
 
 /** 题组的标题：题型名称 + 作答说明 + 每题几分 */
@@ -20,7 +21,7 @@ export const GroupHeader: React.FC<{ group: PaperGroup; numbers: Map<number, str
           </span>
         )}
       </h3>
-      {group.instructions && <ExamMarkdown text={group.instructions} className="text-sm text-muted-foreground" />}
+      {noteText(group.instructions) && <ExamMarkdown text={noteText(group.instructions)} className="text-sm text-muted-foreground" />}
       <ExamFigures figures={group.figures} />
     </header>
   );

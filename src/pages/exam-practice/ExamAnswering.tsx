@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Clock, Loader2, Lock } from 'lucide-react';
+import { Clock, Loader2 } from 'lucide-react';
 import { PracticeFrame } from '@/components/PracticeFrame';
 import { InlineError } from '@/components/InlineError';
 import { Badge } from '@/components/ui/badge';
@@ -165,12 +165,23 @@ export const ExamAnswering: React.FC<ExamAnsweringProps> = ({ paper, attempt, on
   const [confirmSubmit, setConfirmSubmit] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<{ title: string; message: string } | null>(null);
+  /** 交卷没成功时看一眼这次作答：后端已经交上了（命令报了错、或在别处交了卷）就直接去看成绩，不要卡在这里 */
+  const alreadySubmitted = async (): Promise<boolean> => {
+    const latest = await examService.getAttempt(attempt.id);
+    if (latest.success && latest.data.status !== 'in_progress') {
+      closed.current = true;
+      onSubmitted(latest.data);
+      return true;
+    }
+    return false;
+  };
   const submit = async () => {
     setConfirmSubmit(false);
     setSubmitting(true);
     setSubmitError(null);
     window.clearTimeout(debounce.current);
     if (!(await save())) {
+      if (await alreadySubmitted()) return;
       setSubmitting(false);
       setSubmitError({ title: '无法交卷', message: '作答还没保存上，请稍后再试' });
       return;
@@ -179,6 +190,7 @@ export const ExamAnswering: React.FC<ExamAnsweringProps> = ({ paper, attempt, on
     const r = await examService.submitAttempt(attempt.id);
     if (!r.success) {
       closed.current = false;
+      if (await alreadySubmitted()) return;
       setSubmitting(false);
       setSubmitError({ title: '无法交卷', message: r.error });
       return;
@@ -287,13 +299,6 @@ export const ExamAnswering: React.FC<ExamAnsweringProps> = ({ paper, attempt, on
     );
   };
 
-  const submitButton = (className?: string) => (
-    <Button size="lg" className={cn('transition-none', className)} onClick={requestSubmit} disabled={submitting || speakBusy != null}>
-      {submitting && <Loader2 className="animate-spin" />}
-      {submitting ? '正在交卷…' : '交卷'}
-    </Button>
-  );
-
   return (
     <PracticeFrame
       onExit={() => setLeaveConfirm(true)}
@@ -320,23 +325,10 @@ export const ExamAnswering: React.FC<ExamAnsweringProps> = ({ paper, attempt, on
             <p className="text-sm text-muted-foreground tabular-nums">
               {[`${total} 题`, `总分 ${totalScore}`, limitMs != null ? `限时 ${formatExamDuration(limitMs / 1000)}` : ''].filter(Boolean).join(' · ')}
             </p>
-            {timeUp && (
-              <p className="mt-2 flex items-center gap-2 rounded-lg bg-warning-soft px-3 py-2 text-sm text-warning" role="status">
-                <Lock className="size-4 shrink-0" />
-                时间到了，答案不能再改
-              </p>
-            )}
           </header>
 
           {sections.map(sectionView)}
-
-          <footer className="flex flex-col items-center gap-3 border-t pt-8 pb-10 select-none">
-            <p className="text-sm text-muted-foreground tabular-nums">
-              {unanswered > 0 ? `已答 ${answered} / ${total}，还有 ${unanswered} 题没答` : `${total} 题都答完了`}
-            </p>
-            {submitError && <InlineError title={submitError.title}>{submitError.message}</InlineError>}
-            {submitButton('min-w-48')}
-          </footer>
+          <div className="pb-10" />
         </div>
 
         <ExamSheet
@@ -347,8 +339,11 @@ export const ExamAnswering: React.FC<ExamAnsweringProps> = ({ paper, attempt, on
           onSection={goSection}
           footer={
             <>
-              {submitError && <InlineError title={submitError.title}>{submitError.message}</InlineError>}
-              {submitButton('w-full')}
+                {submitError && <InlineError title={submitError.title}>{submitError.message}</InlineError>}
+              <Button size="lg" className="w-full transition-none" onClick={requestSubmit} disabled={submitting || speakBusy != null}>
+                {submitting && <Loader2 className="animate-spin" />}
+                {submitting ? '正在交卷…' : '交卷'}
+              </Button>
             </>
           }
         />
@@ -373,7 +368,7 @@ export const ExamAnswering: React.FC<ExamAnsweringProps> = ({ paper, attempt, on
           <AlertDialogHeader>
             <AlertDialogTitle>离开考试？</AlertDialogTitle>
             <AlertDialogDescription>
-              已答 {answered} / {total} 题，作答会保存{limitMs != null ? '，计时暂停' : ''}，下次打开这份试卷可以继续考试。
+              已答 {answered} / {total} 题。作答会保存{limitMs != null ? '，计时暂停' : ''}，下次可以继续考试。
             </AlertDialogDescription>
           </AlertDialogHeader>
           {exitFailed.current && <InlineError title="作答还没保存上">再点一次「离开」会直接离开，没存上的作答会丢失。</InlineError>}
@@ -396,6 +391,12 @@ export const ExamAnswering: React.FC<ExamAnsweringProps> = ({ paper, attempt, on
           </AlertDialogHeader>
           {submitError && <InlineError title={submitError.title}>{submitError.message}</InlineError>}
           <AlertDialogFooter>
+            {/* 交卷失败时给一个出口（作答已保存，下次打开接着交卷），不把人困在这里 */}
+            {submitError && (
+              <Button variant="outline" onClick={() => void exit()} disabled={submitting || exiting}>
+                离开
+              </Button>
+            )}
             <Button onClick={() => void submit()} disabled={submitting}>
               {submitting && <Loader2 className="animate-spin" />}
               {submitting ? '正在交卷…' : '交卷'}

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fixPrototypeNames, groupCopyProblems, inferParamsPrototype, itemsProblems, layoutProblems, normalizeExamArgs, paramsShapeProblems, planProblems } from './exam.ts';
+import { fixPrototypeNames, groupCheckProblems, groupCopyProblems, inferParamsPrototype, itemsProblems, layoutProblems, normalizeExamArgs, paramsShapeProblems, planProblems } from './exam.ts';
 
 type Plan = Parameters<typeof planProblems>[0];
 type Items = Parameters<typeof itemsProblems>[0];
@@ -237,4 +237,14 @@ test('原型名写错时按字段改过来；看不出来的不动', () => {
   // 版面里的每一组也整理
   const layout = { sections: [{ groups: [{ params: { prototype: 'select', rubric: { criteria: [] } } }] }] };
   assert.equal((fixPrototypeNames(layout) as typeof layout).sections[0].groups[0].params.prototype, 'write');
+});
+test('核对一组：全对不带 copy；改了要写改了什么和改好的整组（同样的校验）', () => {
+  assert.deepEqual(groupCheckProblems({ verdict: 'ok' }), []);
+  assert.ok(groupCheckProblems({ verdict: 'ok', copy: copy() }).some(x => x.includes('不要写 copy')));
+  assert.deepEqual(groupCheckProblems({ verdict: 'fixed', fixes: ['第 3 题题干漏了 not'], copy: copy() }), []);
+  const p = groupCheckProblems({ verdict: 'fixed', fixes: [' '] });
+  assert.ok(p.some(x => x.includes('fixes')) && p.some(x => x.includes('copy')), p.join('\n'));
+  const dup = copy();
+  dup.items[1].label = '3';
+  assert.ok(groupCheckProblems({ verdict: 'fixed', fixes: ['x'], copy: dup }).some(x => x.startsWith('copy：') && x.includes('重复')));
 });

@@ -22,7 +22,7 @@ export interface ExamSheetSection {
 export interface ExamSheetProps {
   sections: ExamSheetSection[];
   /** 标题行右边（已答 n / m、总分） */
-  summary: React.ReactNode;
+  summary?: React.ReactNode;
   /** 作答中显示进度条 */
   progress?: number | null;
   /** 点题号：跳到那道题（在别的部分时先切过去） */
@@ -61,7 +61,7 @@ export const ExamSheet: React.FC<ExamSheetProps> = ({ sections, summary, progres
   <aside className="sticky top-6 flex max-h-[calc(100svh-7rem)] flex-col gap-4 rounded-xl border bg-card p-4 select-none" aria-label="答题卡">
     <div className="flex items-baseline justify-between gap-2">
       <h2 className="font-semibold">答题卡</h2>
-      <span className="text-sm text-muted-foreground tabular-nums">{summary}</span>
+      {summary != null && <span className="text-sm text-muted-foreground tabular-nums">{summary}</span>}
     </div>
     {progress != null && <Progress value={progress} className="h-1.5" />}
     <div className="-mx-1 flex min-h-0 flex-col gap-3 overflow-y-auto px-1">

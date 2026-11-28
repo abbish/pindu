@@ -630,6 +630,23 @@ fn repeated_instructions_and_numbers_come_off_the_question_text() {
         clean_question_text("A. Lisa works hard.", "", Some("A")),
         "Lisa works hard."
     );
+    // 回归（代码审查）：字母题号和题干第一个词一样时不删；题号后面是小数时不删；说明后面接着字母时不删
+    assert_eq!(
+        clean_question_text("A man is reading.", "", Some("A")),
+        "A man is reading."
+    );
+    assert_eq!(
+        clean_question_text("1.5 metres is the height.", "", Some("1")),
+        "1.5 metres is the height."
+    );
+    assert_eq!(
+        clean_question_text("Q12 Where is the bag?", "", Some("Q12")),
+        "Where is the bag?"
+    );
+    assert_eq!(
+        clean_question_text("Readings are fun.", "Read", Some("4")),
+        "Readings are fun."
+    );
 }
 
 #[test]
@@ -671,6 +688,11 @@ fn handout_never_becomes_section_instructions() {
         "Read the text and answer Questions 16–20. / 阅读以下短文并回答问题。"
     ));
     assert!(!is_handout("Choose the best answer.\n选择最佳答案。"));
+    // 回归（代码审查）：长、多行的正式说明不是讲义
+    let long = "第一部分 听力（共两节，满分 30 分）\n做题时，先将答案标在试卷上。\n第一节（共 5 小题；每小题 1.5 分，满分 7.5 分）\n听下面 5 段对话。每段对话后有一个小题，从题中所给的 A、B、C 三个选项中选出最佳选项。听完每段对话后，你都有 10 秒钟的时间来回答有关小题和阅读下一小题。每段对话仅读一遍。";
+    assert!(!is_handout(long));
+    assert!(!is_handout("Questions 1–5\nFor each question, choose the correct answer.\nYou will hear each conversation twice.\nLook at question 1."));
+    assert!(!is_handout("请在 **答题卡** 上作答"), "行内加粗不算标题");
 }
 
 #[test]
@@ -770,6 +792,24 @@ async fn the_exam_has_one_duration() {
             .collect(),
         scale: None,
     };
+    // 回归（代码审查）：学习者选了不限时（存 0），重新规划不能悄悄补上时长
+    let still_none = exams
+        .save_outline(&crate::types::exam::SaveExamOutlineRequest {
+            exam_id: exam.summary.id,
+            outline: outline.clone(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        still_none.summary.time_limit_sec, None,
+        "选了不限时就一直不限时"
+    );
+    // 还没定（NULL）：照各部分的总和定下
+    sqlx::query("UPDATE exams SET time_limit_sec = NULL WHERE id = ?")
+        .bind(exam.summary.id)
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
     let filled = exams
         .save_outline(&crate::types::exam::SaveExamOutlineRequest {
             exam_id: exam.summary.id,
@@ -791,4 +831,31 @@ async fn the_exam_has_one_duration() {
         .await
         .unwrap();
     assert_eq!(again.summary.time_limit_sec, filled.summary.time_limit_sec);
+}
+
+#[test]
+fn a_check_either_confirms_or_hands_back_the_fixed_group() {
+    assert!(check_fixes(json!({ "verdict": "ok" })).is_none());
+    // 交了 fixed 却没给改好的整组：当作没改
+    assert!(check_fixes(json!({ "verdict": "fixed", "fixes": ["x"] })).is_none());
+    let (copy, fixes) = check_fixes(json!({
+        "verdict": "fixed",
+        "fixes": ["第 5 题选项 C 抄成了 natrual，改为 natural", "  "],
+        "copy": { "expected_count": 1, "params": { "prototype": "select" }, "items": [] }
+    }))
+    .unwrap();
+    assert_eq!(
+        fixes,
+        vec!["第 5 题选项 C 抄成了 natrual，改为 natural".to_string()]
+    );
+    assert_eq!(copy["expected_count"], 1);
+}
+
+#[test]
+fn placeholder_notes_count_as_none() {
+    // 真实试跑：没有部分说明时模型写了字符串 "null"，卷面上显示出「null」
+    assert_eq!(clean_note("null"), "");
+    assert_eq!(clean_note(" None "), "");
+    assert_eq!(clean_note("无"), "");
+    assert_eq!(clean_note("Read the text."), "Read the text.");
 }

@@ -96,6 +96,8 @@ export const ExamDetailPage: React.FC<ExamDetailPageProps> = ({ examId, tab: ini
 
   /** 有自己考了一半没交卷的（计划外）：页头按钮是「继续考试」 */
   const [hasOpenAttempt, setHasOpenAttempt] = useState(false);
+  /** 交过卷：不能重新规划、不能加题（以前的成绩会对不上） */
+  const [taken, setTaken] = useState(false);
 
   const load = useCallback(async () => {
     setError(null);
@@ -104,6 +106,7 @@ export const ExamDetailPage: React.FC<ExamDetailPageProps> = ({ examId, tab: ini
     else setError(result.error);
     // 读不到作答时按「开始考试」显示，开始时后端照样会接着没交卷的那次
     setHasOpenAttempt(attempts.success && attempts.data.some((a) => a.status === 'in_progress' && a.planId == null));
+    setTaken(attempts.success && attempts.data.some((a) => a.status !== 'in_progress'));
   }, [examId]);
 
   useEffect(() => {
@@ -230,11 +233,11 @@ export const ExamDetailPage: React.FC<ExamDetailPageProps> = ({ examId, tab: ini
                 </DropdownMenuItem>
                 {!transcribed && (
                   <>
-                    <DropdownMenuItem onSelect={() => onNavigate('create-exam', { replanExamId: exam.id })} disabled={busy}>
+                    <DropdownMenuItem onSelect={() => onNavigate('create-exam', { replanExamId: exam.id })} disabled={busy || taken} title={taken ? '已经考过：可以用「照这份的结构新建…」另出一份' : undefined}>
                       <Sparkles />
                       重新规划…
                     </DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => setAddingSet(true)} disabled={busy}>
+                    <DropdownMenuItem onSelect={() => setAddingSet(true)} disabled={busy || taken} title={taken ? '已经考过：可以用「照这份的结构新建…」另出一份' : undefined}>
                       <Plus />
                       加入已有的题组…
                     </DropdownMenuItem>
@@ -320,7 +323,7 @@ export const ExamDetailPage: React.FC<ExamDetailPageProps> = ({ examId, tab: ini
           <AlertDialogHeader>
             <AlertDialogTitle>删除试卷「{exam.title}」？</AlertDialogTitle>
             <AlertDialogDescription>
-              {itemCount > 0 ? `${itemCount} 道题和全部作答记录会一起删掉，不能恢复。` : '全部作答记录会一起删掉，不能恢复。'}用到的短文与词汇本不受影响。
+              {itemCount > 0 ? `${itemCount} 道题和全部作答记录会一起删掉，不能恢复。` : '全部作答记录会一起删掉，不能恢复。'}
             </AlertDialogDescription>
           </AlertDialogHeader>
           {deleteError && <InlineError title="无法删除试卷">{deleteError}</InlineError>}

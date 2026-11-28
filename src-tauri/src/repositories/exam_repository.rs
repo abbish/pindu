@@ -111,7 +111,8 @@ fn row_to_summary(r: &SqliteRow) -> AppResult<(ExamRow, ExamSummary)> {
         pending_groups: r.get("pending_groups"),
         item_count: r.get("item_count"),
         total_score: r.get("total_score"),
-        time_limit_sec: r.get("time_limit_sec"),
+        // 0 是选了不限时，界面上和没定一样是「不限时」
+        time_limit_sec: r.get::<Option<i64>, _>("time_limit_sec").filter(|t| *t > 0),
         tags: Vec::new(),
         created_at: exam.created_at.clone(),
         updated_at: exam.updated_at.clone(),
@@ -329,8 +330,8 @@ impl ExamRepository {
         Ok(n > 0)
     }
 
-    /// 改考试时长（秒）；None 不限时
-    pub async fn set_time_limit(&self, id: Id, seconds: Option<i64>) -> AppResult<()> {
+    /// 改考试时长（秒）；0 = 不限时（学习者选的，NULL 是还没定）
+    pub async fn set_time_limit(&self, id: Id, seconds: i64) -> AppResult<()> {
         sqlx::query("UPDATE exams SET time_limit_sec = ? WHERE id = ?")
             .bind(seconds)
             .bind(id)
@@ -348,7 +349,7 @@ impl ExamRepository {
         match seconds {
             Some(s) => {
                 sqlx::query("UPDATE exams SET time_limit_sec = ? WHERE id = ?")
-                    .bind((s > 0).then_some(s))
+                    .bind(s.max(0))
                     .bind(id)
                     .execute(&mut *conn)
                     .await?;
@@ -643,6 +644,17 @@ impl ExamRepository {
     }
 
     /// 这份试卷有没有作答记录
+    /// 这份试卷有没有正在评分（交了卷、写作 / 口语还没评完）的作答
+    pub async fn exam_grading(&self, exam_id: Id) -> AppResult<bool> {
+        Ok(sqlx::query_scalar::<_, i64>(
+            "SELECT EXISTS (SELECT 1 FROM exam_attempts WHERE exam_id = ? AND status = 'submitted')",
+        )
+        .bind(exam_id)
+        .fetch_one(self.pool.as_ref())
+        .await?
+            != 0)
+    }
+
     pub async fn exam_answered(&self, exam_id: Id) -> AppResult<bool> {
         Ok(sqlx::query_scalar::<_, i64>(
             "SELECT EXISTS (SELECT 1 FROM exam_attempts a JOIN exam_responses r ON r.attempt_id = a.id

@@ -82,7 +82,22 @@ pub async fn submit_exam_attempt(app: AppHandle, attempt_id: i64) -> AppResult<E
     let result = async {
         let attempt = attempts(&app).submit(attempt_id).await?;
         if attempt.brief.status == "submitted" {
-            crate::services::exam_grading::start_job(&app, attempt_id)?;
+            // 交卷已经生效：评分开不起来也不能让交卷报错（前端会以为没交上），出成绩并写明原因，可以重新评分
+            if let Err(e) = crate::services::exam_grading::start_job(&app, attempt_id) {
+                logger.warn(
+                    "EXAM",
+                    &format!("作答 {attempt_id} 交卷后没能开始评分"),
+                    Some(&e.to_string()),
+                );
+                attempts(&app)
+                    .recompute(
+                        attempt_id,
+                        true,
+                        Some(&format!("没能开始评分：{}", e.user_message())),
+                    )
+                    .await?;
+                return attempts(&app).get(attempt_id).await;
+            }
         }
         Ok(attempt)
     }

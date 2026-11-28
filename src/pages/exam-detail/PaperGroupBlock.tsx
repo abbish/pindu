@@ -5,7 +5,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import type { ExamGroupDetail, ExamItem, GroupParams } from '@/types/exam';
-import { GROUP_STATUS, TRANSCRIBED_GROUP_STATUS, answerText, needsCheck } from '@/utils/examDisplay';
+import { GROUP_STATUS, TRANSCRIBED_GROUP_STATUS, answerText, needsCheck, noteText } from '@/utils/examDisplay';
 import { ExamFigure, ExamFigures } from '../exam-practice/ExamFigure';
 import { ExamMarkdown } from '../exam-practice/ExamMarkdown';
 import { ItemNumber, MatchBank } from '../exam-practice/ItemViews';
@@ -212,7 +212,7 @@ export const PaperGroupBlock: React.FC<PaperGroupBlockProps> = ({ group, numbers
               </span>
             )}
           </h3>
-          {group.instructions && <ExamMarkdown text={group.instructions} className="text-sm text-muted-foreground" />}
+          {noteText(group.instructions) && <ExamMarkdown text={noteText(group.instructions)} className="text-sm text-muted-foreground" />}
         </div>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>

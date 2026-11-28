@@ -174,10 +174,11 @@ pub async fn start_exam_analysis(
     let result = async {
         let paths = agent_paths(&app)?;
         let files = check_files(&request.files)?;
-        let exam = ExamService::new(pool(&app), logger(&app))
-            .get(request.exam_id)
-            .await?;
+        let exams = ExamService::new(pool(&app), logger(&app));
+        let exam = exams.get(request.exam_id).await?;
         ExamService::ensure_generated(&exam)?;
+        // 读样卷之后要重新规划：考过的试卷先拒绝，不白跑一趟 AI
+        exams.ensure_can_replan(request.exam_id).await?;
         check_not_busy(&app, request.exam_id)?;
         let spec = JobSpec {
             kind: "exam_analyze",

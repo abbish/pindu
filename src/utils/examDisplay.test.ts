@@ -11,6 +11,7 @@ import {
   isDateNotBefore,
   isOpenPlanStatus,
   itemPromptText,
+  noteText,
   optionLetter,
   parseMatchBank,
   sectionScoresText,
@@ -159,4 +160,11 @@ test('部分说明和某组说明一样时不重复显示', () => {
   assert.equal(sectionNote({ instructions: ' Choose the best answer. ', groups }), '');
   assert.equal(sectionNote({ instructions: 'Read the text.', groups }), 'Read the text.');
   assert.equal(sectionNote({ instructions: null, groups }), '');
+});
+test('说明里 AI 留下的占位当作没有', () => {
+  assert.equal(noteText('null'), '');
+  assert.equal(noteText(' None '), '');
+  assert.equal(noteText('无'), '');
+  assert.equal(noteText('Read the text.'), 'Read the text.');
+  assert.equal(sectionNote({ instructions: 'null', groups: [] }), '');
 });

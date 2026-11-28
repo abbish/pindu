@@ -17,7 +17,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -93,10 +93,9 @@ const MaterialPicker: React.FC<{ open: boolean; value: DirectionMaterial[]; onCl
 
   return (
     <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
-      <DialogContent className="flex max-h-[85vh] flex-col sm:max-w-4xl">
+      <DialogContent className="flex max-h-[85vh] flex-col sm:max-w-4xl" aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>选择要用的素材</DialogTitle>
-          <DialogDescription>AI 规划时优先用这些素材出对应的部分：短文和场景片段出阅读或听力，词汇本出词汇题。</DialogDescription>
         </DialogHeader>
         <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索素材名称" aria-label="搜索素材名称" />
         <div className="min-h-0 flex-1 overflow-y-auto">
@@ -258,9 +257,16 @@ const GenerateExam: React.FC<{ copyFromExamId?: number; replanExamId?: number; h
     void examService.getExams().then((r) => r.success && setExams(r.data.filter((e) => e.sectionCount > 0)));
   }, [replan]);
 
-  // 重新规划：读这份试卷，方向填进表单；还没规划过的直接看表单
+  // 重新规划：读这份试卷，方向填进表单；还没规划过的直接看表单。考过的不能重新规划（以前的成绩会对不上）
+  const [locked, setLocked] = useState(false);
   useEffect(() => {
     if (replanExamId == null) return;
+    void examService.getAttempts(replanExamId).then((r) => {
+      if (r.success && r.data.some((a) => a.status !== 'in_progress')) {
+        setLocked(true);
+        setError('这份试卷已经考过，不能重新规划。可以用「照这份的结构新建…」另出一份');
+      }
+    });
     void examService.getExam(replanExamId).then((r) => {
       if (!r.success) return setError(r.error);
       const d = r.data.direction;
@@ -301,6 +307,9 @@ const GenerateExam: React.FC<{ copyFromExamId?: number; replanExamId?: number; h
   const plan = async (examId: number, withFeedback?: string) => {
     const r = await examService.startPlanning({ examId, feedback: withFeedback ?? null });
     if (!r.success) {
+      // 读完样卷接着规划时被拒（如试卷已经考过）：收起任务面板，让错误看得见
+      setJobId(null);
+      setPhase(null);
       setError(r.error);
       return;
     }
@@ -318,6 +327,8 @@ const GenerateExam: React.FC<{ copyFromExamId?: number; replanExamId?: number; h
         setJobId(null);
         setPhase(null);
         setFeedback('');
+        // 规划成功了才能按新结构出题
+        setReplanned(true);
         void reload(exam.id);
       }
     } else {
@@ -358,7 +369,6 @@ const GenerateExam: React.FC<{ copyFromExamId?: number; replanExamId?: number; h
     if (!saved.success) return setError(saved.error);
     setExam(saved.data);
     setEditingDirection(false);
-    setReplanned(true);
     if (files.length > 0) {
       const r = await examService.startAnalysis({ examId: exam.id, files });
       if (!r.success) return setError(r.error);
@@ -444,7 +454,7 @@ const GenerateExam: React.FC<{ copyFromExamId?: number; replanExamId?: number; h
                 </Button>
               ))}
             </div>
-            <p className="text-xs text-muted-foreground">口语题要先在「设置 → 本机模型」里下载语音输入模型，朗读题还要发音评估模型。</p>
+            {skills.includes('speaking') && <p className="text-xs text-muted-foreground">口语题要先在「设置 → 本机模型」里下载语音输入模型，朗读题还要发音评估模型。</p>}
           </div>
 
           <div className="grid grid-cols-2 gap-4 max-md:grid-cols-1">
@@ -530,7 +540,7 @@ const GenerateExam: React.FC<{ copyFromExamId?: number; replanExamId?: number; h
             >
               取消
             </Button>
-            <Button onClick={start} disabled={submitting}>
+            <Button onClick={start} disabled={submitting || locked}>
               {submitting ? <Loader2 className="animate-spin" /> : copyFrom === 'none' ? <Sparkles /> : <Wand2 />}
               {replan ? '按这个方向重新规划' : copyFrom === 'none' ? (files.length > 0 ? '读样卷并规划' : '让 AI 规划') : '照这个结构新建'}
             </Button>
@@ -545,23 +555,22 @@ const GenerateExam: React.FC<{ copyFromExamId?: number; replanExamId?: number; h
       {exam && !busy && !editingDirection && (
         <>
           {error && <InlineError>{error}</InlineError>}
-          {planned ? <PlanReview exam={exam} /> : <Card className="px-5 py-4 text-sm text-muted-foreground">还没有规划出结构。可以重新规划，或到试卷详情里手动放进已有的题组。</Card>}
+          {planned ? <PlanReview exam={exam} /> : <Card className="px-5 py-4 text-sm text-muted-foreground">还没有规划出结构</Card>}
           {copyFrom === 'none' && (
             <Card className="gap-3 px-5 py-4">
               <Label htmlFor="exam-feedback">哪里不对？写一句纠正，AI 按意见重新规划</Label>
               <Textarea id="exam-feedback" value={feedback} onChange={(e) => setFeedback(e.target.value)} rows={3} maxLength={1000} placeholder="例如：托福已经改版，阅读部分现在是……；听力只要两段对话" />
               <div className="flex justify-end gap-2">
                 {replan && (
-                  <Button variant="ghost" onClick={() => setEditingDirection(true)}>
+                  <Button variant="ghost" onClick={() => setEditingDirection(true)} disabled={locked}>
                     改出卷方向
                   </Button>
                 )}
                 <Button
                   variant="outline"
-                  disabled={!feedback.trim() && planned === true}
+                  disabled={locked || (!feedback.trim() && planned === true)}
                   onClick={() =>
                     withConfirm(async () => {
-                      setReplanned(true);
                       await plan(exam.id, feedback.trim() || undefined);
                     })
                   }

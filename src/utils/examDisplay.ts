@@ -191,8 +191,14 @@ export function parseMatchBank(text: string): BankOption[] | null {
   }
   return bank.length > 0 ? bank : null;
 }
+/** 说明类文字：AI 没有可写时留下的占位（"null"、"无"）当作没有 */
+export function noteText(text: string | null | undefined): string {
+  const t = text?.trim() ?? '';
+  return /^(null|none|n\/a|无|-|—)$/i.test(t) ? '' : t;
+}
+
 /** 部分的说明：和这部分某一组的作答说明一样时不再显示（那组下面已经有了） */
 export function sectionNote(section: { instructions?: string | null; groups: { instructions: string }[] }): string {
-  const note = section.instructions?.trim() ?? '';
-  return note && !section.groups.some((g) => g.instructions.trim() === note) ? note : '';
+  const note = noteText(section.instructions);
+  return note && !section.groups.some((g) => noteText(g.instructions) === note) ? note : '';
 }
