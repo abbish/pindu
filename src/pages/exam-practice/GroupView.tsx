@@ -4,17 +4,17 @@ import { FillGroupView, ItemNumber, MatchGroupView, OrderGroupView, SelectGroupV
 import { SpeakItem } from './SpeakItem';
 import { ExamFigures } from './ExamFigure';
 import { ExamMarkdown } from './ExamMarkdown';
-import { noteText } from '@/utils/examDisplay';
+import { groupHeading, noteText } from '@/utils/examDisplay';
 import { isAnswered } from './paper';
 
 /** 题组的标题：题型名称 + 作答说明 + 每题几分 */
-export const GroupHeader: React.FC<{ group: PaperGroup; numbers: Map<number, string> }> = ({ group, numbers }) => {
+export const GroupHeader: React.FC<{ group: PaperGroup; numbers: Map<number, string>; sectionTitle?: string }> = ({ group, numbers, sectionTitle = '' }) => {
   const first = numbers.get(group.items[0]?.id ?? -1);
   const last = numbers.get(group.items[group.items.length - 1]?.id ?? -1);
   return (
     <header className="flex flex-col gap-1">
       <h3 className="flex items-baseline gap-2 font-semibold select-none">
-        {group.typeName}
+        {groupHeading(sectionTitle, group.typeName)}
         {first != null && (
           <span className="text-sm font-normal text-muted-foreground tabular-nums">
             {first === last ? `第 ${first} 题` : `第 ${first}–${last} 题`} · 每题 {group.points} 分
@@ -29,13 +29,15 @@ export const GroupHeader: React.FC<{ group: PaperGroup; numbers: Map<number, str
 
 export interface GroupViewProps extends GroupAnswerProps {
   attemptId: number;
+  /** 所在部分的标题：题组名称和它一样时不再显示 */
+  sectionTitle?: string;
   /** 有一道口头作答正在录音：别的口头作答先不能开始 */
   speakBusy: boolean;
   onSpeakBusyChange: (itemId: number, busy: boolean) => void;
 }
 
 /** 一组题的作答：按原型分派 */
-export const GroupView: React.FC<GroupViewProps> = ({ attemptId, speakBusy, onSpeakBusyChange, ...props }) => {
+export const GroupView: React.FC<GroupViewProps> = ({ attemptId, sectionTitle, speakBusy, onSpeakBusyChange, ...props }) => {
   const { group, numbers, responses, onChange, disabled } = props;
   const params = group.params;
   let body: React.ReactNode = null;
@@ -83,7 +85,7 @@ export const GroupView: React.FC<GroupViewProps> = ({ attemptId, speakBusy, onSp
   }
   return (
     <section className="flex flex-col gap-4 rounded-xl border bg-card p-5">
-      <GroupHeader group={group} numbers={numbers} />
+      <GroupHeader group={group} numbers={numbers} sectionTitle={sectionTitle} />
       {body}
     </section>
   );

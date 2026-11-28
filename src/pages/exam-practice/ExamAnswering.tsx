@@ -233,10 +233,11 @@ export const ExamAnswering: React.FC<ExamAnsweringProps> = ({ paper, attempt, on
   const totalScore = sections.reduce((sum, s) => sum + s.score, 0);
   const locked = timeUp || submitting;
 
-  const groupView = (g: PaperSection['groups'][number]) => (
+  const groupView = (sectionTitle: string) => (g: PaperSection['groups'][number]) => (
     <GroupView
       key={g.id}
       attemptId={attempt.id}
+      sectionTitle={sectionTitle}
       group={g}
       numbers={numbers}
       responses={responses}
@@ -278,7 +279,7 @@ export const ExamAnswering: React.FC<ExamAnsweringProps> = ({ paper, attempt, on
                     onRefund={() => setPlaysUsed((p) => ({ ...p, [passage.id]: Math.max(0, (p[passage.id] ?? 0) - 1) }))}
                   />
                 </div>
-                {block.groups.map(groupView)}
+                {block.groups.map(groupView(s.title))}
               </div>
             );
           }
@@ -289,11 +290,11 @@ export const ExamAnswering: React.FC<ExamAnsweringProps> = ({ paper, attempt, on
                   <h3 className="text-lg font-semibold select-text">{block.passage.title}</h3>
                   <p className="leading-relaxed select-text">{block.passage.sentences.join(' ')}</p>
                 </article>
-                <div className="flex min-w-0 flex-col gap-4">{block.groups.map(groupView)}</div>
+                <div className="flex min-w-0 flex-col gap-4">{block.groups.map(groupView(s.title))}</div>
               </div>
             );
           }
-          return <React.Fragment key={key}>{block.groups.map(groupView)}</React.Fragment>;
+          return <React.Fragment key={key}>{block.groups.map(groupView(s.title))}</React.Fragment>;
         })}
       </section>
     );

@@ -322,7 +322,7 @@ export const ExamReport: React.FC<ExamReportProps> = ({ paper, paperError, attem
                 <Badge variant="secondary">{SKILL_LABEL[s.skill]}</Badge>
               </div>
               {s.groups.map((g) => (
-                <ReviewGroup key={g.id} attemptId={attempt.id} group={g} numbers={numbers} responseOf={(id) => responses.get(id)} answerOf={(id) => answers.get(id)} />
+                <ReviewGroup key={g.id} attemptId={attempt.id} sectionTitle={s.title} group={g} numbers={numbers} responseOf={(id) => responses.get(id)} answerOf={(id) => answers.get(id)} />
               ))}
             </section>
           ))

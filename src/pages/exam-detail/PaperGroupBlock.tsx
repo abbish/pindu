@@ -5,7 +5,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import type { ExamGroupDetail, ExamItem, GroupParams } from '@/types/exam';
-import { GROUP_STATUS, TRANSCRIBED_GROUP_STATUS, answerText, needsCheck, noteText } from '@/utils/examDisplay';
+import { GROUP_STATUS, TRANSCRIBED_GROUP_STATUS, answerText, groupHeading, needsCheck, noteText } from '@/utils/examDisplay';
 import { ExamFigure, ExamFigures } from '../exam-practice/ExamFigure';
 import { ExamMarkdown } from '../exam-practice/ExamMarkdown';
 import { ItemNumber, MatchBank } from '../exam-practice/ItemViews';
@@ -13,6 +13,8 @@ import { itemsByBlank, selectOptions, splitBlanks, wordLimitText } from '../exam
 
 export interface PaperGroupBlockProps {
   group: ExamGroupDetail;
+  /** 所在部分的标题：题组名称和它一样时不再显示 */
+  sectionTitle?: string;
   numbers: Map<number, string>;
   /** 标出正确答案与解析 */
   showAnswers: boolean;
@@ -179,7 +181,7 @@ const ItemBody: React.FC<{ item: ExamItem; params: GroupParams; showAnswers: boo
  * 显示答案时标出正确答案与解析。照原卷录入时拿不准的题显示一行说明。
  * 还没出好 / 录好的组只显示状态与重做；其余操作在悬停出现的 ⋯ 里，每道题悬停出现「修改」。
  */
-export const PaperGroupBlock: React.FC<PaperGroupBlockProps> = ({ group, numbers, showAnswers, transcribed, busy, onEditItem, onConfirmItem, onEditGroup, onRedo, onDelete, onShowSource }) => {
+export const PaperGroupBlock: React.FC<PaperGroupBlockProps> = ({ group, sectionTitle = '', numbers, showAnswers, transcribed, busy, onEditItem, onConfirmItem, onEditGroup, onRedo, onDelete, onShowSource }) => {
   const params = group.params;
   const status = (transcribed ? TRANSCRIBED_GROUP_STATUS : GROUP_STATUS)[group.status];
   const first = numbers.get(group.items[0]?.id ?? -1);
@@ -205,7 +207,7 @@ export const PaperGroupBlock: React.FC<PaperGroupBlockProps> = ({ group, numbers
       <header className="flex items-start gap-2">
         <div className="min-w-0 flex-1 space-y-1">
           <h3 className="flex flex-wrap items-baseline gap-x-2 font-semibold select-none">
-            {group.typeName}
+            {groupHeading(sectionTitle, group.typeName)}
             {first != null && (
               <span className="text-sm font-normal text-muted-foreground tabular-nums">
                 {first === last ? `第 ${first} 题` : `第 ${first}–${last} 题`} · 每题 {group.points} 分

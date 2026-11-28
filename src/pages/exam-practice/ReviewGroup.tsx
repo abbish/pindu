@@ -12,6 +12,8 @@ import { answerText, formatScore, itemsByBlank, orderedSegments, responseText, s
 
 export interface ReviewGroupProps {
   attemptId: number;
+  /** 所在部分的标题：题组名称和它一样时不再显示 */
+  sectionTitle?: string;
   group: PaperGroup;
   numbers: Map<number, string>;
   responseOf: (itemId: number) => ExamResponseView | undefined;
@@ -115,7 +117,7 @@ const ItemShell: React.FC<{ item: PaperItem; n: string | undefined; view: ExamRe
 );
 
 /** 交卷后逐题回看一组题：学习者的作答、得分、标准答案与解析；写作 / 口语看评语 */
-export const ReviewGroup: React.FC<ReviewGroupProps> = ({ attemptId, group, numbers, responseOf, answerOf }) => {
+export const ReviewGroup: React.FC<ReviewGroupProps> = ({ attemptId, sectionTitle, group, numbers, responseOf, answerOf }) => {
   const params = group.params;
   const isFull = (id: number) => {
     const v = responseOf(id);
@@ -283,7 +285,7 @@ export const ReviewGroup: React.FC<ReviewGroupProps> = ({ attemptId, group, numb
 
   return (
     <section className="flex flex-col gap-4 rounded-xl border bg-card p-5">
-      <GroupHeader group={group} numbers={numbers} />
+      <GroupHeader group={group} numbers={numbers} sectionTitle={sectionTitle} />
       {body}
     </section>
   );

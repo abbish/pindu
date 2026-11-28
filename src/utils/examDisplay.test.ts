@@ -7,6 +7,7 @@ import {
   attemptTrend,
   canTakePlanExam,
   examItemNumbers,
+  groupHeading,
   groupScoreText,
   isDateNotBefore,
   isOpenPlanStatus,
@@ -167,4 +168,16 @@ test('说明里 AI 留下的占位当作没有', () => {
   assert.equal(noteText('无'), '');
   assert.equal(noteText('Read the text.'), 'Read the text.');
   assert.equal(sectionNote({ instructions: 'null', groups: [] }), '');
+});
+test('题组名称和部分标题一样时不再显示；带着部分标题的只留具体题型', () => {
+  assert.equal(groupHeading('书面表达', '书面表达'), '');
+  assert.equal(groupHeading('阅读理解', '阅读理解（单项选择）'), '单项选择');
+  assert.equal(groupHeading('Reading', 'Reading - Matching Headings'), 'Matching Headings');
+  assert.equal(groupHeading('Section I Vocabulary', 'Choose the best answer'), 'Choose the best answer');
+  assert.equal(groupHeading('', '单项选择'), '单项选择');
+});
+test('只有一组题、组里有说明时，部分说明不再重复显示', () => {
+  assert.equal(sectionNote({ instructions: '根据提示写一段话。', groups: [{ instructions: 'Write a short paragraph.' }] }), '');
+  assert.equal(sectionNote({ instructions: '根据提示写一段话。', groups: [{ instructions: '' }] }), '根据提示写一段话。');
+  assert.equal(sectionNote({ instructions: '本部分共两节。', groups: [{ instructions: 'A' }, { instructions: 'B' }] }), '本部分共两节。');
 });

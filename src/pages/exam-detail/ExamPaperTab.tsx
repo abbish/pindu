@@ -239,6 +239,7 @@ export const ExamPaperTab: React.FC<ExamPaperTabProps> = ({ exam, titles, busy, 
                       {m.source === 'word_book' && <p className="text-sm text-muted-foreground">词汇本：{titles.books[m.bookId] ?? '…'}</p>}
                       <PaperGroupBlock
                         group={group}
+                        sectionTitle={section.title}
                         numbers={numbers}
                         showAnswers={showAnswers}
                         transcribed={transcribed}

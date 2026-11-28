@@ -70,6 +70,23 @@ fn stop_if_cancelled(cancelled: &impl Fn() -> bool) -> AppResult<()> {
     Ok(())
 }
 
+/// 一部分只有一组题时，部分的说明和题组的作答说明是同一件事，卷面上会出现两遍（真实走查）：
+/// 合成一处放到题组上——题组没写说明就用部分的，两边都写了就只留题组的；部分的说明清空
+pub(crate) fn merge_single_group_notes(outline: &mut ExamOutline) {
+    for s in &mut outline.sections {
+        if s.groups.len() != 1 {
+            continue;
+        }
+        let Some(note) = s.instructions.take().filter(|n| !n.trim().is_empty()) else {
+            continue;
+        };
+        let g = &mut s.groups[0];
+        if g.instructions.trim().is_empty() {
+            g.instructions = note;
+        }
+    }
+}
+
 /// 同 `key` 的新文章：只有一组写了说明时，补到其余几组
 fn fill_shared_briefs(outline: &mut ExamOutline) {
     let mut briefs: HashMap<String, String> = HashMap::new();
@@ -210,6 +227,7 @@ impl ExamGenerationService {
             scale: submission.scale,
         };
         fill_shared_briefs(&mut outline);
+        merge_single_group_notes(&mut outline);
         let problems = validate_outline(&outline);
         if !problems.is_empty() {
             return Err(AppError::ExternalServiceError(format!(
@@ -796,5 +814,40 @@ mod tests {
             scale: sub.scale,
         };
         assert!(validate_outline(&outline).is_empty());
+    }
+
+    /// 回归（走查）：一部分只有一组题时，部分说明和题组说明在卷面上重复，合成一处放到题组上
+    #[test]
+    fn a_single_group_section_keeps_one_note() {
+        let sub: PlanSubmission = serde_json::from_value(json!({
+            "understanding": "两部分",
+            "sections": [
+                { "skill": "writing", "title": "书面表达", "instructions": "根据提示写一段话，约 30 词。", "groups": [
+                    { "typeName": "书面表达", "instructions": "Write a short paragraph. 约 30 词。", "params": { "prototype": "write",
+                      "rubric": { "criteria": [{ "name": "内容", "max": 5 }] } }, "count": 1, "points": 5, "material": { "source": "none" } }
+                ] },
+                { "skill": "writing", "title": "翻译", "instructions": "把下面的句子译成英文。", "groups": [
+                    { "typeName": "句子翻译", "instructions": "", "params": { "prototype": "write",
+                      "rubric": { "criteria": [{ "name": "准确", "max": 2 }] } }, "count": 2, "points": 2, "material": { "source": "none" } }
+                ] }
+            ]
+        }))
+        .unwrap();
+        let mut outline = ExamOutline {
+            sections: sub.sections,
+            scale: None,
+        };
+        merge_single_group_notes(&mut outline);
+        assert_eq!(outline.sections[0].instructions, None);
+        assert_eq!(
+            outline.sections[0].groups[0].instructions,
+            "Write a short paragraph. 约 30 词。"
+        );
+        // 题组没写说明：用部分的
+        assert_eq!(outline.sections[1].instructions, None);
+        assert_eq!(
+            outline.sections[1].groups[0].instructions,
+            "把下面的句子译成英文。"
+        );
     }
 }

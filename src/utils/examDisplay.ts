@@ -191,14 +191,35 @@ export function parseMatchBank(text: string): BankOption[] | null {
   }
   return bank.length > 0 ? bank : null;
 }
+/**
+ * 题组在卷面上的名称：和所在部分的标题一样时不再显示（部分标题已经说了）；
+ * 「部分标题（具体题型）」这样带着部分标题的，只显示具体题型
+ */
+export function groupHeading(sectionTitle: string, typeName: string): string {
+  const section = sectionTitle.trim();
+  const name = typeName.trim();
+  if (!section || !name.startsWith(section)) return name;
+  return name
+    .slice(section.length)
+    .trim()
+    .replace(/^[（(]\s*(.*?)\s*[)）]$/, '$1')
+    .replace(/^[·:：\-—/|]\s*/, '')
+    .trim();
+}
+
 /** 说明类文字：AI 没有可写时留下的占位（"null"、"无"）当作没有 */
 export function noteText(text: string | null | undefined): string {
   const t = text?.trim() ?? '';
   return /^(null|none|n\/a|无|-|—)$/i.test(t) ? '' : t;
 }
 
-/** 部分的说明：和这部分某一组的作答说明一样时不再显示（那组下面已经有了） */
+/**
+ * 部分的说明：和这部分某一组的作答说明一样时不再显示（那组下面已经有了）；
+ * 只有一组题、这组自己有作答说明时也不显示（说的是同一件事，以前出的卷两处都写了）
+ */
 export function sectionNote(section: { instructions?: string | null; groups: { instructions: string }[] }): string {
   const note = noteText(section.instructions);
-  return note && !section.groups.some((g) => noteText(g.instructions) === note) ? note : '';
+  if (!note) return '';
+  if (section.groups.length === 1 && noteText(section.groups[0].instructions)) return '';
+  return section.groups.some((g) => noteText(g.instructions) === note) ? '' : note;
 }
