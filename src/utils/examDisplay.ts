@@ -118,17 +118,16 @@ export function attemptTrend(attempts: ExamAttemptBrief[]): { id: number; ratio:
     .sort((x, y) => x.at.localeCompare(y.at));
 }
 
-/** 作答的总分：「72 / 100」；还没分数为「—」 */
-export function attemptScoreText(a: Pick<ExamAttemptBrief, 'score' | 'total'>): string {
-  if (a.score === null) return '—';
-  return a.total !== null ? `${formatPoints(a.score)} / ${formatPoints(a.total)}` : formatPoints(a.score);
+/** 百分制成绩：卷面得分 ÷ 卷面满分 × 100，四舍五入到整数；还没分数或满分为 0 为 null */
+export function attemptPercent(a: Pick<ExamAttemptBrief, 'score' | 'total'>): number | null {
+  if (a.score === null || a.total === null || a.total <= 0) return null;
+  return Math.round(Math.max(0, Math.min(1, a.score / a.total)) * 100);
 }
 
-/** 参考分：「雅思总分 6.5 / 9」；没有为空串 */
-export function reportedText(a: Pick<ExamAttemptBrief, 'reported'>): string {
-  const r = a.reported;
-  if (!r) return '';
-  return `${r.label} ${formatPoints(r.value)}${r.max !== null ? ` / ${formatPoints(r.max)}` : ''}`;
+/** 作答的成绩（百分制）：「72 分」；还没分数为「—」 */
+export function attemptScoreText(a: Pick<ExamAttemptBrief, 'score' | 'total'>): string {
+  const p = attemptPercent(a);
+  return p === null ? '—' : `${p} 分`;
 }
 
 /** 各部分得分：「听力 30/40 · 阅读 28/40」 */

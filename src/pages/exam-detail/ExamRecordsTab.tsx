@@ -11,7 +11,7 @@ import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { examService } from '@/services/examService';
 import { formatDate, formatDateTime, formatWeekday } from '@/utils/datetime';
-import { ATTEMPT_STATUS, PLAN_EXAM_STATUS, attemptScoreText, attemptTrend, reportedText, sectionScoresText } from '@/utils/examDisplay';
+import { ATTEMPT_STATUS, PLAN_EXAM_STATUS, attemptScoreText, attemptTrend, sectionScoresText } from '@/utils/examDisplay';
 import { PLAN_STATUS } from '@/types/study';
 import type { UnifiedStudyPlanStatus } from '@/types';
 import type { ExamAttemptBrief, PlanExamTask } from '@/types/exam';
@@ -24,7 +24,7 @@ export interface ExamRecordsTabProps {
   onNavigate: NavigateFn;
 }
 
-/** 已交卷各次的得分率（按时间先后的柱子） */
+/** 已交卷各次的成绩（百分制，按时间先后的柱子） */
 const Trend: React.FC<{ attempts: ExamAttemptBrief[] }> = ({ attempts }) => {
   const points = attemptTrend(attempts);
   if (points.length === 0) return null;
@@ -32,12 +32,12 @@ const Trend: React.FC<{ attempts: ExamAttemptBrief[] }> = ({ attempts }) => {
   return (
     <Card className="gap-3 p-5">
       <div className="flex items-baseline justify-between">
-        <h2 className="text-sm font-semibold">得分率</h2>
+        <h2 className="text-sm font-semibold">成绩变化</h2>
         <span className="text-xs text-muted-foreground">
-          最近一次 <span className="text-base font-semibold text-foreground tabular-nums">{Math.round(last.ratio * 100)}%</span>
+          最近一次 <span className="text-base font-semibold text-foreground tabular-nums">{Math.round(last.ratio * 100)}</span> 分
         </span>
       </div>
-      <div className="flex h-24 items-end gap-1.5" aria-label="已交卷各次的得分率">
+      <div className="flex h-24 items-end gap-1.5" aria-label="已交卷各次的成绩">
         {points.map((p) => (
           <Tooltip key={p.id}>
             <TooltipTrigger asChild>
@@ -46,7 +46,7 @@ const Trend: React.FC<{ attempts: ExamAttemptBrief[] }> = ({ attempts }) => {
               </div>
             </TooltipTrigger>
             <TooltipContent>
-              {formatDate(p.at)} · {Math.round(p.ratio * 100)}%
+              {formatDate(p.at)} · {Math.round(p.ratio * 100)} 分
             </TooltipContent>
           </Tooltip>
         ))}
@@ -56,7 +56,7 @@ const Trend: React.FC<{ attempts: ExamAttemptBrief[] }> = ({ attempts }) => {
 };
 
 /**
- * 「成绩记录」页签：得分率趋势 → 每次作答（日期、状态、总分、参考分、各部分）→ 在哪些学习计划里。
+ * 「成绩记录」页签：成绩变化 → 每次作答（日期、状态、成绩（百分制）、各部分卷面得分）→ 在哪些学习计划里。
  * 点一行打开那次作答（没交卷的接着考，交了卷的看成绩报告）。
  */
 export const ExamRecordsTab: React.FC<ExamRecordsTabProps> = ({ examId, reloadKey, onNavigate }) => {
@@ -109,8 +109,7 @@ export const ExamRecordsTab: React.FC<ExamRecordsTabProps> = ({ examId, reloadKe
               <TableRow>
                 <TableHead className="w-44 pl-4">日期</TableHead>
                 <TableHead className="w-36">状态</TableHead>
-                <TableHead className="w-28">总分</TableHead>
-                <TableHead className="w-40">参考分</TableHead>
+                <TableHead className="w-28">成绩</TableHead>
                 <TableHead className="pr-4">各部分</TableHead>
               </TableRow>
             </TableHeader>
@@ -128,7 +127,6 @@ export const ExamRecordsTab: React.FC<ExamRecordsTabProps> = ({ examId, reloadKe
                     <span className={cn('text-sm', a.status === 'in_progress' ? 'font-medium text-primary' : a.status === 'submitted' ? 'text-muted-foreground' : '')}>{ATTEMPT_STATUS[a.status]}</span>
                   </TableCell>
                   <TableCell className="tabular-nums">{attemptScoreText(a)}</TableCell>
-                  <TableCell className="text-sm">{reportedText(a) || <span className="text-muted-foreground">—</span>}</TableCell>
                   <TableCell className="max-w-0 truncate pr-4 text-sm text-muted-foreground" title={sectionScoresText(a)}>
                     {a.status === 'in_progress' ? '' : sectionScoresText(a)}
                   </TableCell>

@@ -10,6 +10,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { useJob, useJobs } from '@/hooks/useJobs';
 import { examService } from '@/services/examService';
 import { formatDateTime } from '@/utils/datetime';
+import { attemptPercent, attemptScoreText } from '@/utils/examDisplay';
 import { cn } from '@/lib/utils';
 import { SKILL_LABEL, type ExamAttempt, type ExamAttemptBrief, type ExamPaper } from '@/types/exam';
 import { ExamSheet, type ExamCellState, type ExamSheetSection } from './ExamSheet';
@@ -32,11 +33,8 @@ export interface ExamReportProps {
   backLabel: string;
 }
 
-const reportedText = (a: Pick<ExamAttemptBrief, 'reported'>) => (a.reported ? `${formatScore(a.reported.value)}${a.reported.max != null ? ` / ${formatScore(a.reported.max)}` : ''}` : '—');
-const totalText = (a: Pick<ExamAttemptBrief, 'score' | 'total'>) => (a.score != null && a.total != null ? `${formatScore(a.score)} / ${formatScore(a.total)}` : '—');
-
 /**
- * 成绩报告：总分、参考分、各部分得分；写作 / 口语评分中每 3 秒刷新，评分出错可以重新评分；和前几次对比；
+ * 成绩报告：成绩（百分制，卷面得分折算）、各部分卷面得分；写作 / 口语评分中每 3 秒刷新，评分出错可以重新评分；和前几次对比；
  * 逐题回看（作答、对错、标准答案与解析、写作口语的评语与录音）。底部「再考一次」「返回」。
  */
 export const ExamReport: React.FC<ExamReportProps> = ({ paper, paperError, attempt, onAttemptChange, onRetake, onBack, backLabel }) => {
@@ -121,8 +119,8 @@ export const ExamReport: React.FC<ExamReportProps> = ({ paper, paperError, attem
   });
   const jump = (_si: number, itemId: number) => document.getElementById(itemDomId(itemId))?.scrollIntoView({ behavior: 'smooth', block: 'center' });
 
-  const reported = attempt.reported;
-  const showConverted = attempt.sections.some((s) => s.converted != null);
+  const percent = attemptPercent(attempt);
+  const paperTotal = attempt.total ?? paper?.totalScore ?? 0;
   const actions = (
     <div className="flex justify-end gap-2 select-none">
       <Button variant="outline" onClick={onBack}>
@@ -140,22 +138,17 @@ export const ExamReport: React.FC<ExamReportProps> = ({ paper, paperError, attem
     <Card className="gap-5 px-6 py-5">
       <div className="flex flex-wrap items-end gap-x-10 gap-y-4">
         <div className="space-y-1">
-          <div className="text-sm text-muted-foreground select-none">总分</div>
+          <div className="text-sm text-muted-foreground select-none">成绩</div>
           <div className="text-3xl font-semibold tabular-nums">
-            {attempt.score != null ? formatScore(attempt.score) : '—'}
-            <span className="text-lg font-normal text-muted-foreground"> / {formatScore(attempt.total ?? paper?.totalScore ?? 0)}</span>
+            {percent ?? '—'}
+            <span className="text-lg font-normal text-muted-foreground"> 分</span>
           </div>
-        </div>
-        {reported && (
-          <div className="space-y-1">
-            <div className="text-sm text-muted-foreground select-none">{reported.label}</div>
-            <div className="text-3xl font-semibold tabular-nums">
-              {formatScore(reported.value)}
-              {reported.max != null && <span className="text-lg font-normal text-muted-foreground"> / {formatScore(reported.max)}</span>}
+          {attempt.score != null && paperTotal !== 100 && (
+            <div className="text-xs text-muted-foreground select-none">
+              卷面 {formatScore(attempt.score)} / {formatScore(paperTotal)} 分，换成百分制
             </div>
-            <div className="text-xs text-muted-foreground select-none">参考分，按 AI 对这场考试的理解换算</div>
-          </div>
-        )}
+          )}
+        </div>
         <div className="ml-auto text-sm text-muted-foreground select-none">{attempt.submittedAt ? `${formatDateTime(attempt.submittedAt)} 交卷` : ''}</div>
       </div>
 
@@ -184,7 +177,6 @@ export const ExamReport: React.FC<ExamReportProps> = ({ paper, paperError, attem
               <TableHead>部分</TableHead>
               <TableHead className="w-28">技能</TableHead>
               <TableHead className="w-32 text-right">得分</TableHead>
-              {showConverted && <TableHead className="w-32 text-right">换算</TableHead>}
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -195,7 +187,6 @@ export const ExamReport: React.FC<ExamReportProps> = ({ paper, paperError, attem
                 <TableCell className="text-right tabular-nums">
                   {formatScore(s.raw)} / {formatScore(s.full)}
                 </TableCell>
-                {showConverted && <TableCell className="text-right tabular-nums">{s.converted != null ? formatScore(s.converted) : '—'}</TableCell>}
               </TableRow>
             ))}
           </TableBody>
@@ -213,8 +204,7 @@ export const ExamReport: React.FC<ExamReportProps> = ({ paper, paperError, attem
             <TableRow>
               <TableHead className="w-16">次</TableHead>
               <TableHead>交卷时间</TableHead>
-              <TableHead className="w-32 text-right">总分</TableHead>
-              {history.some((h) => h.reported) && <TableHead className="w-32 text-right">{history.find((h) => h.reported)?.reported?.label ?? '参考分'}</TableHead>}
+              <TableHead className="w-32 text-right">成绩</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -232,8 +222,7 @@ export const ExamReport: React.FC<ExamReportProps> = ({ paper, paperError, attem
                       {h.status === 'submitted' && <span className="text-xs text-muted-foreground">评分中</span>}
                     </span>
                   </TableCell>
-                  <TableCell className="text-right tabular-nums">{totalText(h)}</TableCell>
-                  {history.some((x) => x.reported) && <TableCell className="text-right tabular-nums">{reportedText(h)}</TableCell>}
+                  <TableCell className="text-right tabular-nums">{attemptScoreText(h)}</TableCell>
                 </TableRow>
               );
             })}

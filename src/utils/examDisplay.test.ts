@@ -10,7 +10,6 @@ import {
   isOpenPlanStatus,
   itemPromptText,
   optionLetter,
-  reportedText,
   sectionScoresText,
   selectOptions,
 } from './examDisplay';
@@ -98,9 +97,10 @@ test('成绩趋势：只算交了卷、有分数的，按时间排', () => {
 
 test('作答的分数文字', () => {
   assert.equal(attemptScoreText(attempt({})), '—');
-  assert.equal(attemptScoreText(attempt({ score: 72.5, total: 100 })), '72.5 / 100');
-  assert.equal(reportedText(attempt({ reported: { label: '雅思总分', value: 6.5, max: 9, sections: [] } })), '雅思总分 6.5 / 9');
-  assert.equal(reportedText(attempt({})), '');
+  // 百分制：卷面得分 ÷ 卷面满分，和 AI 换算的参考分无关
+  assert.equal(attemptScoreText(attempt({ score: 8, total: 32, reported: { label: '总分', value: 40, max: 100, sections: [] } })), '25 分');
+  assert.equal(attemptScoreText(attempt({ score: 72.5, total: 100 })), '73 分');
+  assert.equal(attemptScoreText(attempt({ score: 3, total: 0 })), '—');
   assert.equal(
     sectionScoresText(attempt({ sections: [{ sectionId: 1, title: '听力', skill: 'listening', raw: 30, full: 40, converted: null }] })),
     '听力 30/40'
