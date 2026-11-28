@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { CalendarPlus, Copy, Loader2, MoreHorizontal, Pencil, Play, Sparkles, Trash2 } from 'lucide-react';
+import { CalendarPlus, Copy, Loader2, MoreHorizontal, Pencil, Play, Plus, Sparkles, Trash2 } from 'lucide-react';
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -32,7 +32,6 @@ import type { Job } from '@/types/job';
 import type { ExamDetailTab, NavigateFn } from '@/navigation';
 import { ExamPaperTab } from './exam-detail/ExamPaperTab';
 import { ExamSourceContext, useExamSourcePages } from './exam-practice/ExamFigure';
-import { ExamDirectionTab } from './exam-detail/ExamDirectionTab';
 import { ExamRecordsTab } from './exam-detail/ExamRecordsTab';
 import { ExamInfoDialog } from './exam-detail/ExamInfoDialog';
 import { useMaterialTitles } from './exam-detail/useMaterialTitles';
@@ -56,8 +55,9 @@ const examIdOf = (job: Job) => (job.link?.params as { examId?: number } | null |
 const container = 'mx-auto flex w-full max-w-[1400px] flex-col gap-6 px-8 py-7';
 
 /**
- * 试卷详情：页头（状态、开始考试 / 出题、⋯）→ 后台任务进度 → 三个页签：
- * 试卷结构（理解、部分与题组、看题与答案）/ 出卷方向（方向、样卷、重新规划）/ 成绩记录（趋势、每次作答、所在计划）。
+ * 试卷详情：页头（状态、开始考试 / 出题、⋯：编辑信息、重新规划、加入已有的题组、照这份新建、放进计划、发送、删除）
+ * → 后台任务进度 → 两个页签：试卷（只有卷面，悬停改题）/ 成绩记录（趋势、每次作答、所在计划）。
+ * 重新规划和新建试卷是同一个流程（新建试卷页带 replanExamId）。
  */
 export const ExamDetailPage: React.FC<ExamDetailPageProps> = ({ examId, tab: initialTab, onNavigate }) => {
   const toast = useToast();
@@ -66,6 +66,7 @@ export const ExamDetailPage: React.FC<ExamDetailPageProps> = ({ examId, tab: ini
   const [tab, setTab] = useState<ExamDetailTab>(initialTab ?? 'structure');
   const [editing, setEditing] = useState(false);
   const [addingToPlan, setAddingToPlan] = useState(false);
+  const [addingSet, setAddingSet] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -123,21 +124,16 @@ export const ExamDetailPage: React.FC<ExamDetailPageProps> = ({ examId, tab: ini
       setTab('structure');
     } else if (job.kind === 'exam_generate') {
       const r = job.result as { ready?: number; failed?: number } | null;
-      if (r?.failed) toast.showError(`有 ${r.failed} 组没能出题`, '在「试卷结构」里看原因，可以重出这一组');
+      if (r?.failed) toast.showError(`有 ${r.failed} 组没能出题`, '在「试卷」里看原因，可以重出这一组');
       else toast.showSuccess('已出好题');
     } else if (job.kind === 'exam_analyze') {
-      toast.showSuccess('已分析样卷', '结构写进了出卷方向');
+      toast.showSuccess('已分析样卷');
     } else if (job.kind === 'exam_transcribe') {
       const r = job.result as { failed?: number } | null;
-      if (r?.failed) toast.showError(`有 ${r.failed} 组没录好`, '在「试卷结构」里看原因，可以重录这一组');
+      if (r?.failed) toast.showError(`有 ${r.failed} 组没录好`, '在「试卷」里看原因，可以重录这一组');
       else toast.showSuccess('已录好');
     }
   });
-
-  const startPlanning = async (feedback?: string): Promise<string | null> => {
-    const result = await examService.startPlanning({ examId, feedback: feedback ?? null });
-    return result.success ? null : result.error;
-  };
 
   const startGeneration = async (groupIds?: number[]) => {
     setStarting(true);
@@ -153,11 +149,6 @@ export const ExamDetailPage: React.FC<ExamDetailPageProps> = ({ examId, tab: ini
     setStarting(false);
     if (!result.success) toast.showError('无法重新录入', result.error);
     return result.success;
-  };
-
-  const startAnalysis = async (files: string[]): Promise<string | null> => {
-    const result = await examService.startAnalysis({ examId, files });
-    return result.success ? null : result.error;
   };
 
   const removeExam = async () => {
@@ -235,8 +226,21 @@ export const ExamDetailPage: React.FC<ExamDetailPageProps> = ({ examId, tab: ini
               <DropdownMenuContent align="end">
                 <DropdownMenuItem onSelect={() => setEditing(true)}>
                   <Pencil />
-                  改名与说明…
+                  编辑信息…
                 </DropdownMenuItem>
+                {!transcribed && (
+                  <>
+                    <DropdownMenuItem onSelect={() => onNavigate('create-exam', { replanExamId: exam.id })} disabled={busy}>
+                      <Sparkles />
+                      重新规划…
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => setAddingSet(true)} disabled={busy}>
+                      <Plus />
+                      加入已有的题组…
+                    </DropdownMenuItem>
+                  </>
+                )}
+                <DropdownMenuSeparator />
                 <DropdownMenuItem onSelect={() => onNavigate('create-exam', { copyFromExamId: exam.id })}>
                   <Copy />
                   照这份的结构新建…
@@ -273,11 +277,6 @@ export const ExamDetailPage: React.FC<ExamDetailPageProps> = ({ examId, tab: ini
           <TabsTrigger value="structure" className="gap-1.5 px-3">
             试卷
           </TabsTrigger>
-          {!transcribed && (
-            <TabsTrigger value="direction" className="px-3">
-              出卷方向
-            </TabsTrigger>
-          )}
           <TabsTrigger value="records" className="px-3">
             成绩记录
           </TabsTrigger>
@@ -293,19 +292,12 @@ export const ExamDetailPage: React.FC<ExamDetailPageProps> = ({ examId, tab: ini
               onChanged={setExam}
               onGenerate={(groupIds) => void startGeneration(groupIds)}
               onRetranscribe={startRetranscribe}
-              onPlan={async () => {
-                const err = await startPlanning();
-                if (err) toast.showError('无法开始规划', err);
-              }}
+              onPlan={() => onNavigate('create-exam', { replanExamId: exam.id })}
+              adding={addingSet}
+              onAddingChange={setAddingSet}
             />
           </ExamSourceContext.Provider>
         </TabsContent>
-        {/* 一直挂着：切到别的页签再回来，没保存的方向与修改意见还在 */}
-        {!transcribed && (
-          <TabsContent value="direction" forceMount className="data-[state=inactive]:hidden">
-          <ExamDirectionTab exam={exam} titles={titles} busy={busy} onChanged={setExam} onStartPlanning={startPlanning} onStartAnalysis={startAnalysis} />
-          </TabsContent>
-        )}
         <TabsContent value="records">
           <ExamRecordsTab examId={exam.id} reloadKey={recordsKey} onNavigate={onNavigate} />
         </TabsContent>

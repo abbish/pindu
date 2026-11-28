@@ -3,6 +3,16 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { open as openFileDialog } from '@tauri-apps/plugin-dialog';
 import { ArrowLeft, BookOpen, FileText, FileUp, Loader2, Sparkles, Wand2, X } from 'lucide-react';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -31,6 +41,8 @@ import { TranscribeExamForm } from './create-exam/TranscribeExamForm';
 
 export interface CreateExamPageProps {
   copyFromExamId?: number;
+  /** 重新规划这份试卷（出卷方向 → AI 规划 → 出题，和新建同一个流程） */
+  replanExamId?: number;
   /** 直接进某一种方式（不显示选择） */
   mode?: CreateExamMode;
   onNavigate: NavigateFn;
@@ -156,7 +168,6 @@ const PlanReview: React.FC<{ exam: ExamDetail }> = ({ exam }) => (
               {SKILL_LABEL[s.skill]}
             </Badge>
             {s.title}
-            {s.timeLimitSec ? <span className="text-xs font-normal text-muted-foreground">{Math.round(s.timeLimitSec / 60)} 分钟</span> : null}
           </div>
           <ul className="mt-2 flex flex-col gap-1 text-sm">
             {s.groups.map((g) => (
@@ -182,16 +193,16 @@ const PlanReview: React.FC<{ exam: ExamDetail }> = ({ exam }) => (
  *   ③ 出题（后台任务），到试卷详情里看进度。离开页面后试卷作为草稿留在试卷库里，任务照常进行。
  * - 照原卷录入（D91）：见 `create-exam/TranscribeExamForm`。
  */
-export const CreateExamPage: React.FC<CreateExamPageProps> = ({ copyFromExamId, mode, onNavigate }) => {
-  const transcribe = mode === 'transcribe' && !copyFromExamId;
-  usePageTitle(transcribe ? '照原卷录入' : null);
+export const CreateExamPage: React.FC<CreateExamPageProps> = ({ copyFromExamId, replanExamId, mode, onNavigate }) => {
+  const transcribe = mode === 'transcribe' && !copyFromExamId && !replanExamId;
+  usePageTitle(transcribe ? '照原卷录入' : replanExamId ? '重新规划' : null);
   const header = (
     <PageHeader
-      title={transcribe ? '照原卷录入' : '新建试卷'}
+      title={transcribe ? '照原卷录入' : replanExamId ? '重新规划' : '新建试卷'}
       actions={
-        <Button variant="ghost" onClick={() => onNavigate('exams')}>
+        <Button variant="ghost" onClick={() => (replanExamId ? onNavigate('exam-detail', { examId: replanExamId }) : onNavigate('exams'))}>
           <ArrowLeft />
-          试卷库
+          {replanExamId ? '返回试卷' : '试卷库'}
         </Button>
       }
     />
@@ -204,11 +215,14 @@ export const CreateExamPage: React.FC<CreateExamPageProps> = ({ copyFromExamId, 
       </div>
     );
   }
-  return <GenerateExam copyFromExamId={copyFromExamId} header={header} onNavigate={onNavigate} />;
+  return <GenerateExam copyFromExamId={replanExamId ? undefined : copyFromExamId} replanExamId={replanExamId} header={header} onNavigate={onNavigate} />;
 };
 
-/** AI 出一份新卷：出卷方向 → AI 规划 → 出题 */
-const GenerateExam: React.FC<{ copyFromExamId?: number; header: React.ReactNode; onNavigate: NavigateFn }> = ({ copyFromExamId, header, onNavigate }) => {
+/**
+ * AI 出一份新卷：出卷方向 → AI 规划 → 出题。重新规划（replanExamId）走同一个流程：打开时先看 AI 现在的理解，
+ * 写修改意见重新规划，或「改出卷方向」回到表单；结构会整体换掉，已经有题时先确认。
+ */
+const GenerateExam: React.FC<{ copyFromExamId?: number; replanExamId?: number; header: React.ReactNode; onNavigate: NavigateFn }> = ({ copyFromExamId, replanExamId, header, onNavigate }) => {
   const toast = useToast();
   const [title, setTitle] = useState('');
   const [style, setStyle] = useState('');
@@ -231,10 +245,39 @@ const GenerateExam: React.FC<{ copyFromExamId?: number; header: React.ReactNode;
   const [phase, setPhase] = useState<'analyze' | 'plan' | null>(null);
   const job = useJob(jobId);
   const [feedback, setFeedback] = useState('');
+  const replan = replanExamId != null;
+  /** 重新规划：在改出卷方向（表单）还是看规划结果 */
+  const [editingDirection, setEditingDirection] = useState(false);
+  /** 重新规划：这次规划过了（之后才出题） */
+  const [replanned, setReplanned] = useState(false);
+  /** 等确认的重新规划（结构会换掉、已出的题清掉） */
+  const [confirmRun, setConfirmRun] = useState<(() => Promise<void>) | null>(null);
 
   useEffect(() => {
+    if (replan) return;
     void examService.getExams().then((r) => r.success && setExams(r.data.filter((e) => e.sectionCount > 0)));
-  }, []);
+  }, [replan]);
+
+  // 重新规划：读这份试卷，方向填进表单；还没规划过的直接看表单
+  useEffect(() => {
+    if (replanExamId == null) return;
+    void examService.getExam(replanExamId).then((r) => {
+      if (!r.success) return setError(r.error);
+      const d = r.data.direction;
+      setExam(r.data);
+      setStyle(d.examStyle ?? '');
+      setSkills(d.skills);
+      setDifficulty(d.difficulty ?? '');
+      setTopic(d.topic ?? '');
+      setRequirements(d.requirements ?? '');
+      setMaterials(d.materials);
+      setEditingDirection(!r.data.understanding || r.data.sections.length === 0);
+    });
+  }, [replanExamId]);
+
+  const itemCount = exam ? exam.sections.reduce((sum, s) => sum + s.groups.reduce((n, g) => n + g.items.length, 0), 0) : 0;
+  /** 重新规划会换掉结构：已经有题时先确认 */
+  const withConfirm = (run: () => Promise<void>) => (replan && itemCount > 0 ? setConfirmRun(() => run) : void run());
 
   // 照已有试卷的结构：方向跟着那份
   useEffect(() => {
@@ -306,6 +349,27 @@ const GenerateExam: React.FC<{ copyFromExamId?: number; header: React.ReactNode;
     [style, skills, difficulty, topic, requirements, materials]
   );
 
+  /** 重新规划：保存改过的方向 →（读样卷 →）AI 规划 */
+  const startReplan = async () => {
+    if (!exam) return;
+    setSubmitting(true);
+    const saved = await examService.updateDirection({ examId: exam.id, direction: { ...exam.direction, ...direction, sample: exam.direction.sample } });
+    setSubmitting(false);
+    if (!saved.success) return setError(saved.error);
+    setExam(saved.data);
+    setEditingDirection(false);
+    setReplanned(true);
+    if (files.length > 0) {
+      const r = await examService.startAnalysis({ examId: exam.id, files });
+      if (!r.success) return setError(r.error);
+      setFiles([]);
+      setPhase('analyze');
+      setJobId(r.data);
+    } else {
+      await plan(exam.id);
+    }
+  };
+
   /** 建草稿 → （读样卷 →）AI 规划；照已有结构时直接看结构 */
   const start = async () => {
     if (skills.length === 0) {
@@ -313,6 +377,7 @@ const GenerateExam: React.FC<{ copyFromExamId?: number; header: React.ReactNode;
       return;
     }
     setError(null);
+    if (replan) return withConfirm(startReplan);
     setSubmitting(true);
     const created = await examService.createExam({
       title: title.trim() || null,
@@ -356,7 +421,7 @@ const GenerateExam: React.FC<{ copyFromExamId?: number; header: React.ReactNode;
     <div className="mx-auto flex w-full max-w-[1000px] flex-col gap-6 px-8 py-7">
       {header}
 
-      {!exam && (
+      {(!exam || (editingDirection && !busy)) && (
         <Card className="gap-5 px-6 py-5">
           <div className="grid gap-2">
             <Label htmlFor="exam-style">参照的考试</Label>
@@ -411,10 +476,13 @@ const GenerateExam: React.FC<{ copyFromExamId?: number; header: React.ReactNode;
 
           <div className="grid gap-2">
             <Label>样卷（可选）</Label>
+            {replan && exam?.direction.sample && files.length === 0 && (
+              <div className="max-h-48 overflow-y-auto rounded-md bg-muted/50 px-3 py-2 text-sm whitespace-pre-wrap select-text">{exam.direction.sample}</div>
+            )}
             <div className="flex flex-wrap items-center gap-2">
               <Button type="button" variant="outline" size="sm" onClick={pickFiles} disabled={copyFrom !== 'none'}>
                 <FileUp />
-                上传样卷
+                {replan && exam?.direction.sample ? '重新上传样卷' : '上传样卷'}
               </Button>
               {files.map((f) => (
                 <Badge key={f} variant="secondary" className="gap-1 font-normal">
@@ -428,7 +496,7 @@ const GenerateExam: React.FC<{ copyFromExamId?: number; header: React.ReactNode;
             </div>
           </div>
 
-          {exams.length > 0 && (
+          {!replan && exams.length > 0 && (
             <div className="grid gap-2">
               <Label>或者照已有试卷的结构</Label>
               <Select value={copyFrom} onValueChange={setCopyFrom}>
@@ -447,19 +515,24 @@ const GenerateExam: React.FC<{ copyFromExamId?: number; header: React.ReactNode;
             </div>
           )}
 
-          <div className="grid gap-2">
-            <Label htmlFor="exam-title">试卷名称（可选）</Label>
-            <Input id="exam-title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="不填按参照的考试起名" maxLength={100} />
-          </div>
+          {!replan && (
+            <div className="grid gap-2">
+              <Label htmlFor="exam-title">试卷名称（可选）</Label>
+              <Input id="exam-title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="不填按参照的考试起名" maxLength={100} />
+            </div>
+          )}
 
           {error && <InlineError>{error}</InlineError>}
           <div className="flex justify-end gap-2">
-            <Button variant="ghost" onClick={() => onNavigate('exams')}>
+            <Button
+              variant="ghost"
+              onClick={() => (replan && exam ? (exam.understanding && exam.sections.length > 0 ? setEditingDirection(false) : onNavigate('exam-detail', { examId: exam.id })) : onNavigate('exams'))}
+            >
               取消
             </Button>
             <Button onClick={start} disabled={submitting}>
               {submitting ? <Loader2 className="animate-spin" /> : copyFrom === 'none' ? <Sparkles /> : <Wand2 />}
-              {copyFrom === 'none' ? (files.length > 0 ? '读样卷并规划' : '让 AI 规划') : '照这个结构新建'}
+              {replan ? '按这个方向重新规划' : copyFrom === 'none' ? (files.length > 0 ? '读样卷并规划' : '让 AI 规划') : '照这个结构新建'}
             </Button>
           </div>
         </Card>
@@ -469,7 +542,7 @@ const GenerateExam: React.FC<{ copyFromExamId?: number; header: React.ReactNode;
         <JobPanel job={job} title={phase === 'analyze' ? '正在读样卷' : '正在规划试卷结构'} actions={{ stop: true, onBackground: () => onNavigate('exam-detail', { examId: exam.id }) }} />
       )}
 
-      {exam && !busy && (
+      {exam && !busy && !editingDirection && (
         <>
           {error && <InlineError>{error}</InlineError>}
           {planned ? <PlanReview exam={exam} /> : <Card className="px-5 py-4 text-sm text-muted-foreground">还没有规划出结构。可以重新规划，或到试卷详情里手动放进已有的题组。</Card>}
@@ -477,8 +550,22 @@ const GenerateExam: React.FC<{ copyFromExamId?: number; header: React.ReactNode;
             <Card className="gap-3 px-5 py-4">
               <Label htmlFor="exam-feedback">哪里不对？写一句纠正，AI 按意见重新规划</Label>
               <Textarea id="exam-feedback" value={feedback} onChange={(e) => setFeedback(e.target.value)} rows={3} maxLength={1000} placeholder="例如：托福已经改版，阅读部分现在是……；听力只要两段对话" />
-              <div className="flex justify-end">
-                <Button variant="outline" disabled={!feedback.trim() && planned === true} onClick={() => plan(exam.id, feedback.trim() || undefined)}>
+              <div className="flex justify-end gap-2">
+                {replan && (
+                  <Button variant="ghost" onClick={() => setEditingDirection(true)}>
+                    改出卷方向
+                  </Button>
+                )}
+                <Button
+                  variant="outline"
+                  disabled={!feedback.trim() && planned === true}
+                  onClick={() =>
+                    withConfirm(async () => {
+                      setReplanned(true);
+                      await plan(exam.id, feedback.trim() || undefined);
+                    })
+                  }
+                >
                   <Sparkles />
                   {feedback.trim() ? '按意见重新规划' : '重新规划'}
                 </Button>
@@ -486,16 +573,45 @@ const GenerateExam: React.FC<{ copyFromExamId?: number; header: React.ReactNode;
             </Card>
           )}
           <div className="flex justify-end gap-2">
-            <Button variant="ghost" onClick={() => onNavigate('exam-detail', { examId: exam.id })}>
-              先不出题，去试卷详情
-            </Button>
-            <Button onClick={generate} disabled={!planned}>
-              <Wand2 />
-              按这个结构出题
-            </Button>
+            {replan && !replanned ? (
+              <Button variant="outline" onClick={() => onNavigate('exam-detail', { examId: exam.id })}>
+                返回试卷
+              </Button>
+            ) : (
+              <>
+                <Button variant="ghost" onClick={() => onNavigate('exam-detail', { examId: exam.id })}>
+                  先不出题，去试卷详情
+                </Button>
+                <Button onClick={generate} disabled={!planned}>
+                  <Wand2 />
+                  按这个结构出题
+                </Button>
+              </>
+            )}
           </div>
         </>
       )}
+
+      <AlertDialog open={confirmRun !== null} onOpenChange={(o) => !o && setConfirmRun(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>重新规划这份试卷？</AlertDialogTitle>
+            <AlertDialogDescription>现在的结构会整体换掉，已出的 {itemCount} 道题会清掉。</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>取消</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                const run = confirmRun;
+                setConfirmRun(null);
+                if (run) void run();
+              }}
+            >
+              重新规划
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <MaterialPicker open={picking} value={materials} onClose={() => setPicking(false)} onChange={setMaterials} />
     </div>

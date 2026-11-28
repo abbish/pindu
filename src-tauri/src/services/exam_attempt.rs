@@ -142,6 +142,7 @@ impl ExamAttemptService {
             title: exam.summary.title.clone(),
             exam_style: exam.direction.exam_style.clone(),
             total_score: exam.summary.total_score,
+            time_limit_sec: exam.summary.time_limit_sec,
             sections,
         })
     }

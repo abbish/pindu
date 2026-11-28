@@ -711,31 +711,84 @@ async fn a_section_title_and_note_can_be_edited() {
     let exam = saved_exam(&pool).await;
     let exams = ExamService::new(pool.clone(), test_logger());
     let section_id = exam.sections[0].id;
-    let edit = |title: &str, note: Option<&str>, time: Option<u32>| {
-        crate::types::exam::UpdateExamSectionRequest {
-            section_id,
-            title: title.into(),
-            instructions: note.map(str::to_string),
-            time_limit_sec: time,
-        }
+    let edit = |title: &str, note: Option<&str>| crate::types::exam::UpdateExamSectionRequest {
+        section_id,
+        title: title.into(),
+        instructions: note.map(str::to_string),
     };
-    let err = exams
-        .update_section(&edit("  ", None, None))
-        .await
-        .unwrap_err();
+    let err = exams.update_section(&edit("  ", None)).await.unwrap_err();
     assert!(err.to_string().contains("标题"), "{err}");
     let after = exams
-        .update_section(&edit("Section I 词汇", Some("  "), Some(300)))
+        .update_section(&edit("Section I 词汇", Some("  ")))
         .await
         .unwrap();
     let s = &after.sections[0];
     assert_eq!(s.title, "Section I 词汇");
     assert_eq!(s.instructions, None, "空说明不显示");
-    assert_eq!(s.time_limit_sec, Some(300));
     assert_eq!(s.groups.len(), exam.sections[0].groups.len(), "题组不动");
     let missing = crate::types::exam::UpdateExamSectionRequest {
         section_id: 9999,
-        ..edit("x", None, None)
+        ..edit("x", None)
     };
     assert!(exams.update_section(&missing).await.is_err());
+}
+
+/// 考试时长：整张卷子一个；保存大纲时各部分都有限时就照总和定下，学习者可以改，0 是不限时
+#[tokio::test]
+async fn the_exam_has_one_duration() {
+    let pool = memory_pool().await;
+    let exam = saved_exam(&pool).await;
+    let exams = ExamService::new(pool.clone(), test_logger());
+    let info = |seconds: Option<i64>| crate::types::exam::UpdateExamInfoRequest {
+        exam_id: exam.summary.id,
+        title: exam.summary.title.clone(),
+        description: None,
+        time_limit_sec: seconds,
+    };
+    let set = exams.update_info(&info(Some(1500))).await.unwrap();
+    assert_eq!(set.summary.time_limit_sec, Some(1500));
+    // 不传不改
+    let kept = exams.update_info(&info(None)).await.unwrap();
+    assert_eq!(kept.summary.time_limit_sec, Some(1500));
+    let none = exams.update_info(&info(Some(0))).await.unwrap();
+    assert_eq!(none.summary.time_limit_sec, None, "0 是不限时");
+    assert!(exams.update_info(&info(Some(25 * 3600))).await.is_err());
+    // 各部分都有限时的大纲：照总和定下
+    let mut outline = crate::types::exam::ExamOutline {
+        sections: none
+            .sections
+            .iter()
+            .map(|s| crate::types::exam::OutlineSection {
+                id: Some(s.id),
+                skill: s.skill,
+                title: s.title.clone(),
+                instructions: s.instructions.clone(),
+                time_limit_sec: Some(300),
+                conversion: None,
+                groups: s.groups.iter().map(|g| g.group.clone()).collect(),
+            })
+            .collect(),
+        scale: None,
+    };
+    let filled = exams
+        .save_outline(&crate::types::exam::SaveExamOutlineRequest {
+            exam_id: exam.summary.id,
+            outline: outline.clone(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        filled.summary.time_limit_sec,
+        Some(300 * outline.sections.len() as i64)
+    );
+    // 已经定了的不再改
+    outline.sections[0].time_limit_sec = Some(60);
+    let again = exams
+        .save_outline(&crate::types::exam::SaveExamOutlineRequest {
+            exam_id: exam.summary.id,
+            outline,
+        })
+        .await
+        .unwrap();
+    assert_eq!(again.summary.time_limit_sec, filled.summary.time_limit_sec);
 }

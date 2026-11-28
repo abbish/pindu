@@ -363,6 +363,16 @@ impl ExamService {
         {
             return Err(AppError::NotFound("试卷不存在，可能已被删除".to_string()));
         }
+        if let Some(seconds) = request.time_limit_sec {
+            if seconds > 24 * 3600 {
+                return Err(AppError::ValidationError(
+                    "考试时长最多 24 小时".to_string(),
+                ));
+            }
+            self.repo
+                .set_time_limit(request.exam_id, (seconds > 0).then_some(seconds))
+                .await?;
+        }
         self.get(request.exam_id).await
     }
 
@@ -480,6 +490,8 @@ impl ExamService {
         ExamRepository::update_scale_conn(&mut tx, request.exam_id, outline.scale.as_ref()).await?;
         ExamRepository::refresh_status_conn(&mut tx, request.exam_id).await?;
         tx.commit().await?;
+        // 还没定考试时长：照各部分的限时定下（AI 规划或原卷上印着的），之后学习者可以改
+        self.repo.fill_time_limit(request.exam_id).await?;
         self.logger.info(
             "EXAM",
             &format!(
@@ -717,10 +729,9 @@ impl ExamService {
             .as_deref()
             .map(str::trim)
             .filter(|i| !i.is_empty());
-        let time = request.time_limit_sec.filter(|t| *t > 0);
         let exam_id = self
             .repo
-            .update_section_info(request.section_id, title, instructions, time)
+            .update_section_info(request.section_id, title, instructions)
             .await?
             .ok_or_else(|| AppError::NotFound("这一部分不存在，可能已被删除".to_string()))?;
         self.logger.info(

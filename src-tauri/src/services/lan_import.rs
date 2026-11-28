@@ -673,6 +673,8 @@ async fn import_exam(
         }
     }
     ExamRepository::refresh_status_conn(&mut *tx, exam_id).await?;
+    // 考试时长：发来的照用；旧版本发来的没有，按各部分限时之和（都有限时时）补上
+    ExamRepository::set_time_limit_conn(&mut *tx, exam_id, e.time_limit_sec).await?;
     Ok(exam_id)
 }
 

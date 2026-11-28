@@ -1,7 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import { ChevronDown, FileImage, LayoutList, Loader2, Pencil, Plus, Sparkles } from 'lucide-react';
+import { FileImage, LayoutList, Loader2, Pencil, Plus, Sparkles } from 'lucide-react';
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -20,12 +18,9 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { EmptyState } from '@/components/EmptyState/EmptyState';
 import { InlineError } from '@/components/InlineError';
 import { useToast } from '@/components/Toast/ToastContainer';
-import { cn } from '@/lib/utils';
 import { examService } from '@/services/examService';
 import { passageService } from '@/services/passageService';
-import { dropUnpairedBold } from '@/utils/markdownText';
-import { formatExamDuration } from '@/utils/exam';
-import { examItemNumbers, formatPoints, needsCheck, sectionNote } from '@/utils/examDisplay';
+import { examItemNumbers, formatPoints, sectionNote } from '@/utils/examDisplay';
 import { SKILL_LABEL, type ExamDetail, type ExamGroupDetail, type ExamItem, type ExamSectionDetail } from '@/types/exam';
 import type { PassageSentence } from '@/types/passage';
 import { ExamMarkdown } from '../exam-practice/ExamMarkdown';
@@ -50,8 +45,11 @@ export interface ExamPaperTabProps {
   onGenerate: (groupIds: number[]) => void;
   /** 重新录入这几组（照原卷录入的卷） */
   onRetranscribe: (groupIds: number[], note: string | null) => Promise<boolean>;
-  /** 还没有结构时：按出卷方向规划 */
+  /** 还没有结构时：规划试卷 */
   onPlan: () => void;
+  /** 「加入已有的题组」弹窗（入口在页头 ⋯ 与空状态） */
+  adding: boolean;
+  onAddingChange: (open: boolean) => void;
 }
 
 /** 一篇文章的段落：按句子的「新段落」标记分段 */
@@ -67,11 +65,10 @@ function paragraphsOf(sentences: PassageSentence[]): string[] {
 const SHOW_ANSWERS_KEY = 'pindu.examPaper.showAnswers';
 
 /**
- * 「试卷」页签：按卷面显示整份试卷——部分标题与说明、文章、各组题（与考试页同样的排法），
- * 「显示答案」打开时标出正确答案与解析。照原卷录入的试卷在上面显示录入说明与待核对的题数，可以对照原卷。
- * 改题、改题组、重做、删除都在悬停出现的按钮与 ⋯ 里。
+ * 「试卷」页签：只有卷面——部分标题与说明、文章、各组题（与考试页同样的排法），「显示答案」打开时标出正确答案与解析；
+ * 照原卷录入的试卷可以打开原卷对照（录入时的说明在原卷抽屉里）。改题、改题组、重做、删除都在悬停出现的按钮与 ⋯ 里。
  */
-export const ExamPaperTab: React.FC<ExamPaperTabProps> = ({ exam, titles, busy, sourcePages, onChanged, onGenerate, onRetranscribe, onPlan }) => {
+export const ExamPaperTab: React.FC<ExamPaperTabProps> = ({ exam, titles, busy, sourcePages, onChanged, onGenerate, onRetranscribe, onPlan, adding, onAddingChange }) => {
   const toast = useToast();
   const transcribed = exam.origin === 'transcribed';
   const [showAnswers, setShowAnswers] = useState(() => {
@@ -89,8 +86,6 @@ export const ExamPaperTab: React.FC<ExamPaperTabProps> = ({ exam, titles, busy, 
       // 记不住只是下次打开要重新打开
     }
   };
-  const [understandingOpen, setUnderstandingOpen] = useState(false);
-  const [adding, setAdding] = useState(false);
   const [editingItem, setEditingItem] = useState<{ item: ExamItem; group: ExamGroupDetail; number: string } | null>(null);
   const [editingGroup, setEditingGroup] = useState<{ group: ExamGroupDetail; listening: boolean } | null>(null);
   const [redoing, setRedoing] = useState<ExamGroupDetail | null>(null);
@@ -101,9 +96,6 @@ export const ExamPaperTab: React.FC<ExamPaperTabProps> = ({ exam, titles, busy, 
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const numbers = useMemo(() => examItemNumbers(exam.sections), [exam.sections]);
-  const allItems = useMemo(() => exam.sections.flatMap((s) => s.groups.flatMap((g) => g.items)), [exam.sections]);
-  const toCheck = allItems.filter(needsCheck).length;
-  const aiAnswers = allItems.filter((it) => it.source.answerFrom === 'ai').length;
 
   // 题组用到的文章：按卷面显示原文
   const [passages, setPassages] = useState<Map<number, { title: string; paragraphs: string[] }>>(new Map());
@@ -149,44 +141,19 @@ export const ExamPaperTab: React.FC<ExamPaperTabProps> = ({ exam, titles, busy, 
     onChanged(result.data);
   };
 
-  const notes = (exam.sourceNote ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
+  // 录入时的说明（没录的讲义、看不清的地方、哪些答案是 AI 给的）：放在原卷抽屉里，对照原卷时看
+  const sourceNotes = useMemo(() => {
+    if (!transcribed) return [];
+    const items = exam.sections.flatMap((s) => s.groups.flatMap((g) => g.items));
+    const ai = items.filter((it) => it.source.answerFrom === 'ai').length;
+    return [
+      ...(ai > 0 ? [ai === items.length ? '原卷没有答案，答案由 AI 给出' : `${ai} 道题原卷没有答案，答案由 AI 给出`] : []),
+      ...(exam.sourceNote ?? '').split('\n').map((l) => l.trim()).filter(Boolean),
+    ];
+  }, [transcribed, exam.sections, exam.sourceNote]);
 
   return (
     <div className="flex flex-col gap-4">
-      {exam.understanding && (
-        <Card className="gap-0 p-0">
-          <button
-            type="button"
-            className="flex w-full items-center gap-2 px-5 py-3 text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-            onClick={() => setUnderstandingOpen((o) => !o)}
-            aria-expanded={understandingOpen}
-          >
-            <span className="text-sm font-semibold">对这场考试的理解</span>
-            <ChevronDown className={cn('ml-auto size-4 text-muted-foreground transition-transform', understandingOpen && 'rotate-180')} />
-          </button>
-          {understandingOpen && (
-            <div className="border-t px-5 py-4">
-              <div className="markdown-body text-sm select-text">
-                <ReactMarkdown remarkPlugins={[remarkGfm]}>{dropUnpairedBold(exam.understanding)}</ReactMarkdown>
-              </div>
-            </div>
-          )}
-        </Card>
-      )}
-
-      {transcribed && (notes.length > 0 || toCheck > 0 || aiAnswers > 0) && (
-        <Card className="gap-2 px-5 py-4">
-          <div className="text-sm font-semibold">录入说明</div>
-          <ul className="flex list-disc flex-col gap-1 pl-5 text-sm text-muted-foreground select-text">
-            {toCheck > 0 && <li className="text-warning">{toCheck} 道题待核对</li>}
-            {aiAnswers > 0 && <li>{aiAnswers === allItems.length ? '原卷没有答案，答案由 AI 给出' : `${aiAnswers} 道题原卷没有答案，答案由 AI 给出`}</li>}
-            {notes.map((n, i) => (
-              <li key={i}>{n}</li>
-            ))}
-          </ul>
-        </Card>
-      )}
-
       {exam.sections.length > 0 && (
         <div className="flex min-h-8 items-center justify-end gap-3">
           <div className="flex items-center gap-2">
@@ -201,12 +168,6 @@ export const ExamPaperTab: React.FC<ExamPaperTabProps> = ({ exam, titles, busy, 
               原卷
             </Button>
           )}
-          {!transcribed && (
-            <Button variant="outline" size="sm" onClick={() => setAdding(true)} disabled={busy}>
-              <Plus />
-              加入已有的题组
-            </Button>
-          )}
         </div>
       )}
 
@@ -218,9 +179,9 @@ export const ExamPaperTab: React.FC<ExamPaperTabProps> = ({ exam, titles, busy, 
             <div className="flex gap-2">
               <Button onClick={onPlan} disabled={busy}>
                 <Sparkles />
-                按出卷方向规划
+                规划试卷
               </Button>
-              <Button variant="outline" onClick={() => setAdding(true)} disabled={busy}>
+              <Button variant="outline" onClick={() => onAddingChange(true)} disabled={busy}>
                 <Plus />
                 加入已有的题组
               </Button>
@@ -231,7 +192,6 @@ export const ExamPaperTab: React.FC<ExamPaperTabProps> = ({ exam, titles, busy, 
         <Card className="gap-10 px-10 py-8">
           {exam.sections.map((section) => {
             const score = section.groups.reduce((sum, g) => sum + g.count * g.points, 0);
-            const time = formatExamDuration(section.timeLimitSec);
             let shownPassage: number | null = null;
             return (
               <section key={section.id} className="group/section flex flex-col gap-6">
@@ -241,7 +201,7 @@ export const ExamPaperTab: React.FC<ExamPaperTabProps> = ({ exam, titles, busy, 
                     <Badge variant="outline" className="font-normal">
                       {SKILL_LABEL[section.skill]}
                     </Badge>
-                    <span className="text-sm text-muted-foreground tabular-nums">{[`${formatPoints(score)} 分`, time ? `建议 ${time}` : ''].filter(Boolean).join(' · ')}</span>
+                    <span className="text-sm text-muted-foreground tabular-nums">{formatPoints(score)} 分</span>
                     <Tooltip>
                       <TooltipTrigger asChild>
                         <Button variant="ghost" size="icon-sm" className="ml-auto self-center opacity-0 group-hover/section:opacity-100 focus-visible:opacity-100" aria-label="编辑这一部分" onClick={() => setEditingSection(section)} disabled={busy}>
@@ -305,7 +265,7 @@ export const ExamPaperTab: React.FC<ExamPaperTabProps> = ({ exam, titles, busy, 
       <AddQuestionSetDialog
         exam={exam}
         open={adding}
-        onOpenChange={setAdding}
+        onOpenChange={onAddingChange}
         onAdded={(next, name) => {
           toast.showSuccess(`已加入「${name}」`);
           onChanged(next);
@@ -352,7 +312,7 @@ export const ExamPaperTab: React.FC<ExamPaperTabProps> = ({ exam, titles, busy, 
           return ok;
         }}
       />
-      <SourceSheet pages={sourcePages} page={sourcePage} onClose={() => setSourcePage(null)} />
+      <SourceSheet pages={sourcePages} page={sourcePage} notes={sourceNotes} onClose={() => setSourcePage(null)} />
 
       <AlertDialog open={deleting !== null} onOpenChange={(o) => !o && !deleteBusy && setDeleting(null)}>
         <AlertDialogContent>

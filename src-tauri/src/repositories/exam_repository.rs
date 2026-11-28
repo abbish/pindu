@@ -76,7 +76,7 @@ const SUMMARY_SELECT: &str = "SELECT e.id, e.title, e.description, e.status, e.d
           WHERE s.exam_id = e.id) AS item_count,
         (SELECT COALESCE(SUM(g.count * g.points), 0.0) FROM exam_groups g
           JOIN exam_sections s ON s.id = g.section_id WHERE s.exam_id = e.id) AS total_score,
-        (SELECT SUM(s.time_limit_sec) FROM exam_sections s WHERE s.exam_id = e.id) AS time_limit_sec
+        e.time_limit_sec
      FROM exams e";
 
 fn row_to_exam(r: &SqliteRow) -> AppResult<ExamRow> {
@@ -329,6 +329,55 @@ impl ExamRepository {
         Ok(n > 0)
     }
 
+    /// 改考试时长（秒）；None 不限时
+    pub async fn set_time_limit(&self, id: Id, seconds: Option<i64>) -> AppResult<()> {
+        sqlx::query("UPDATE exams SET time_limit_sec = ? WHERE id = ?")
+            .bind(seconds)
+            .bind(id)
+            .execute(self.pool.as_ref())
+            .await?;
+        Ok(())
+    }
+
+    /// 收到的试卷：有考试时长照用；没有（旧版本发来的）按各部分限时补上
+    pub async fn set_time_limit_conn(
+        conn: &mut SqliteConnection,
+        id: Id,
+        seconds: Option<i64>,
+    ) -> AppResult<()> {
+        match seconds {
+            Some(s) => {
+                sqlx::query("UPDATE exams SET time_limit_sec = ? WHERE id = ?")
+                    .bind((s > 0).then_some(s))
+                    .bind(id)
+                    .execute(&mut *conn)
+                    .await?;
+            }
+            None => Self::fill_time_limit_conn(conn, id).await?,
+        }
+        Ok(())
+    }
+
+    /// 还没定考试时长、各部分都有限时（AI 规划或原卷上印着的）：照它们的总和定下
+    pub async fn fill_time_limit(&self, id: Id) -> AppResult<()> {
+        let mut conn = self.pool.acquire().await?;
+        Self::fill_time_limit_conn(&mut conn, id).await
+    }
+
+    async fn fill_time_limit_conn(conn: &mut SqliteConnection, id: Id) -> AppResult<()> {
+        sqlx::query(
+            "UPDATE exams
+             SET time_limit_sec = (SELECT SUM(s.time_limit_sec) FROM exam_sections s WHERE s.exam_id = exams.id)
+             WHERE id = ? AND time_limit_sec IS NULL
+               AND EXISTS (SELECT 1 FROM exam_sections s WHERE s.exam_id = exams.id)
+               AND NOT EXISTS (SELECT 1 FROM exam_sections s WHERE s.exam_id = exams.id AND s.time_limit_sec IS NULL)",
+        )
+        .bind(id)
+        .execute(&mut *conn)
+        .await?;
+        Ok(())
+    }
+
     pub async fn update_direction(&self, id: Id, direction: &ExamDirection) -> AppResult<bool> {
         let n = sqlx::query("UPDATE exams SET direction = ?, updated_at = ? WHERE id = ?")
             .bind(json(direction)?)
@@ -472,13 +521,12 @@ impl ExamRepository {
         Ok(())
     }
 
-    /// 改一部分的标题、说明与限时；返回所在的试卷（这一部分不存在为 None）
+    /// 改一部分的标题与说明；返回所在的试卷（这一部分不存在为 None）
     pub async fn update_section_info(
         &self,
         id: Id,
         title: &str,
         instructions: Option<&str>,
-        time_limit_sec: Option<u32>,
     ) -> AppResult<Option<Id>> {
         let mut tx = self.pool.begin().await?;
         let exam_id: Option<Id> =
@@ -487,15 +535,12 @@ impl ExamRepository {
                 .fetch_optional(&mut *tx)
                 .await?;
         if exam_id.is_some() {
-            sqlx::query(
-                "UPDATE exam_sections SET title = ?, instructions = ?, time_limit_sec = ? WHERE id = ?",
-            )
-            .bind(title)
-            .bind(instructions)
-            .bind(time_limit_sec.map(i64::from))
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
+            sqlx::query("UPDATE exam_sections SET title = ?, instructions = ? WHERE id = ?")
+                .bind(title)
+                .bind(instructions)
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
             sqlx::query("UPDATE exams SET updated_at = ? WHERE id = ?")
                 .bind(crate::time::now_utc())
                 .bind(exam_id)

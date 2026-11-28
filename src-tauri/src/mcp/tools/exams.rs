@@ -75,6 +75,9 @@ pub struct RenameExamArgs {
     pub title: String,
     #[serde(default)]
     pub description: Option<String>,
+    /// Exam duration in minutes (one countdown for the whole paper); 0 = no time limit; omit to keep it
+    #[serde(default)]
+    pub time_limit_minutes: Option<i64>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -360,7 +363,7 @@ impl PinduTools {
     }
 
     #[tool(
-        description = "Renames a mock exam or change its description.",
+        description = "Renames a mock exam, changes its description, or sets its duration (one countdown for the whole paper; when time is up the learner can only hand in).",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     async fn rename_exam(
@@ -371,6 +374,7 @@ impl PinduTools {
             exam_id: args.exam_id,
             title: args.title,
             description: args.description,
+            time_limit_sec: args.time_limit_minutes.map(|m| m.max(0) * 60),
         };
         match crate::handlers::update_exam_info(self.app.clone(), request).await {
             Ok(exam) => done(

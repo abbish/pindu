@@ -163,8 +163,9 @@ function App() {
       case 'create-exam':
         return (
           <CreateExamPage
-            key={`${route.params?.copyFromExamId ?? 'new'}:${route.params?.mode ?? ''}`}
+            key={`${route.params?.copyFromExamId ?? 'new'}:${route.params?.replanExamId ?? ''}:${route.params?.mode ?? ''}`}
             copyFromExamId={route.params?.copyFromExamId}
+            replanExamId={route.params?.replanExamId}
             mode={route.params?.mode}
             onNavigate={navigate}
           />

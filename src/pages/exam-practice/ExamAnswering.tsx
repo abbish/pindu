@@ -27,7 +27,7 @@ import { GroupView } from './GroupView';
 import { itemDomId } from './ItemViews';
 import { ListeningBar } from './ListeningBar';
 import { useExamTimer } from './useExamTimer';
-import { clusterGroups, examTimeLimitMs, isAnswered, numberItems, remainingMs, sectionInView } from './paper';
+import { clusterGroups, isAnswered, numberItems, remainingMs, sectionInView } from './paper';
 
 /** 作答变化后多久保存 */
 const SAVE_DEBOUNCE_MS = 1500;
@@ -48,9 +48,9 @@ export interface ExamAnsweringProps {
 
 /**
  * 模拟考试的作答：一张卷子从头滚到尾（各部分标题与说明 → 各组题），右边答题卡（点题号跳过去，正在看的部分加粗），
- * 卷子末尾和答题卡上都能交卷。计时按整张卷子：各部分都有限时就倒数它们的总和，否则显示已用时间；
- * 用时记在正在看的部分名下（存法不变）。作答变化 1.5 秒后保存，另外每 15 秒、退出时保存用时，退出不丢东西。
- * 时间到了不能再改，先确认再交卷。
+ * 卷子末尾和答题卡上都能交卷。计时按试卷的考试时长倒数（没设时长显示已用时间）；用时记在正在看的部分名下（存法不变）。
+ * 作答变化 1.5 秒后保存，另外每 15 秒、退出时保存用时，退出不丢东西。
+ * 时间到了停止作答，弹出关不掉的提示，只能交卷。
  */
 export const ExamAnswering: React.FC<ExamAnsweringProps> = ({ paper, attempt, onSubmitted, onExit, exitLabel }) => {
   const toast = useToast();
@@ -150,18 +150,11 @@ export const ExamAnswering: React.FC<ExamAnsweringProps> = ({ paper, attempt, on
   const onSpeakBusyChange = useCallback((itemId: number, busy: boolean) => setSpeakBusy((cur) => (busy ? itemId : cur === itemId ? null : cur)), []);
 
   // ---------- 计时（整张卷子） ----------
-  const limitMs = examTimeLimitMs(sections);
+  const limitMs = paper.timeLimitSec != null && paper.timeLimitSec > 0 ? paper.timeLimitSec * 1000 : null;
   const elapsed = sections.reduce((sum, s) => sum + elapsedOf(s.id), 0);
   const remaining = limitMs == null ? null : remainingMs(limitMs / 1000, elapsed);
+  /** 时间到：停止作答，只能交卷 */
   const timeUp = remaining === 0;
-  const [timeUpConfirm, setTimeUpConfirm] = useState(false);
-  const timeUpHandled = useRef(false);
-  useEffect(() => {
-    // 正在录音（录到作答时间上限会自己停）：等这段录完、存好再提示，免得丢录音
-    if (!timeUp || timeUpHandled.current || speakBusy != null) return;
-    timeUpHandled.current = true;
-    setTimeUpConfirm(true);
-  }, [timeUp, speakBusy]);
 
   // ---------- 听力播放次数（只记在内存） ----------
   const [playsUsed, setPlaysUsed] = useState<Record<number, number>>({});
@@ -174,7 +167,6 @@ export const ExamAnswering: React.FC<ExamAnsweringProps> = ({ paper, attempt, on
   const [submitError, setSubmitError] = useState<{ title: string; message: string } | null>(null);
   const submit = async () => {
     setConfirmSubmit(false);
-    setTimeUpConfirm(false);
     setSubmitting(true);
     setSubmitError(null);
     window.clearTimeout(debounce.current);
@@ -251,7 +243,7 @@ export const ExamAnswering: React.FC<ExamAnsweringProps> = ({ paper, attempt, on
             <h2 className="text-xl font-semibold">{s.title}</h2>
             <Badge variant="secondary">{SKILL_LABEL[s.skill]}</Badge>
             <span className="text-sm text-muted-foreground tabular-nums">
-              {s.score} 分{s.timeLimitSec != null ? ` · 建议 ${formatExamDuration(s.timeLimitSec)}` : ''}
+              {s.score} 分
             </span>
           </div>
           {note && <ExamMarkdown text={note} className="text-sm text-muted-foreground" />}
@@ -373,15 +365,19 @@ export const ExamAnswering: React.FC<ExamAnsweringProps> = ({ paper, attempt, on
         </AlertDialogContent>
       </AlertDialog>
 
-      <AlertDialog open={timeUpConfirm} onOpenChange={setTimeUpConfirm}>
-        <AlertDialogContent>
+      {/* 时间到：停止作答，只能交卷（关不掉；正在录音的等录完存好再弹出） */}
+      <AlertDialog open={timeUp && speakBusy == null}>
+        <AlertDialogContent onEscapeKeyDown={(e) => e.preventDefault()}>
           <AlertDialogHeader>
-            <AlertDialogTitle>时间到了，现在交卷？</AlertDialogTitle>
-            <AlertDialogDescription>{unanswered > 0 ? `还有 ${unanswered} 题没答，没答的题不得分。` : '交卷后不能再改答案。'}</AlertDialogDescription>
+            <AlertDialogTitle>考试时间到</AlertDialogTitle>
+            <AlertDialogDescription>{unanswered > 0 ? `停止作答，请交卷。还有 ${unanswered} 题没答，没答的题不得分。` : '停止作答，请交卷。'}</AlertDialogDescription>
           </AlertDialogHeader>
+          {submitError && <InlineError title={submitError.title}>{submitError.message}</InlineError>}
           <AlertDialogFooter>
-            <AlertDialogCancel>先不交</AlertDialogCancel>
-            <AlertDialogAction onClick={() => void submit()}>交卷</AlertDialogAction>
+            <Button onClick={() => void submit()} disabled={submitting}>
+              {submitting && <Loader2 className="animate-spin" />}
+              {submitting ? '正在交卷…' : '交卷'}
+            </Button>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

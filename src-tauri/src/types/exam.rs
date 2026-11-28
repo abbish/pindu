@@ -644,7 +644,7 @@ pub struct ExamSummary {
     pub pending_groups: i64,
     pub item_count: i64,
     pub total_score: f64,
-    /// 各部分限时之和（秒）；都没限时为空
+    /// 考试时长（秒）：整张卷子一个倒计时；为空不限时
     pub time_limit_sec: Option<i64>,
     pub tags: Vec<crate::types::material::Tag>,
     pub created_at: String,
@@ -751,6 +751,9 @@ pub struct UpdateExamInfoRequest {
     pub title: String,
     #[serde(default)]
     pub description: Option<String>,
+    /// 考试时长（秒）：不传不改，0 不限时
+    #[serde(default)]
+    pub time_limit_sec: Option<i64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -847,7 +850,7 @@ pub struct UpdateExamGroupRequest {
     pub params: Option<GroupParams>,
 }
 
-/// 改一部分的标题、说明与限时（不动题组）
+/// 改一部分的标题与说明（不动题组；计时按整张卷子，见试卷的考试时长）
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateExamSectionRequest {
@@ -856,9 +859,6 @@ pub struct UpdateExamSectionRequest {
     /// 这一部分的总说明；为空就不显示
     #[serde(default)]
     pub instructions: Option<String>,
-    /// 限时（秒）；为空不限时
-    #[serde(default)]
-    pub time_limit_sec: Option<u32>,
 }
 
 // ==================== 作答（模拟考试） ====================
@@ -923,6 +923,8 @@ pub struct ExamPaper {
     pub title: String,
     pub exam_style: Option<String>,
     pub total_score: f64,
+    /// 考试时长（秒）；为空不限时
+    pub time_limit_sec: Option<i64>,
     pub sections: Vec<PaperSection>,
 }
 

@@ -202,7 +202,8 @@ async fn copied_question_set_is_a_ready_snapshot_and_outline_edits_keep_or_clear
     assert_eq!(exam.summary.item_count, 4);
     assert_eq!(exam.summary.total_score, 4.0);
 
-    // 原样保存（带编号）：题目保留；加一个写作部分：新组待出题，试卷回到草稿
+    // 原样保存（带编号）：题目保留；加一个写作部分：新组待出题，试卷回到草稿；考试时长定下了就不跟着部分变
+    let time_before = exam.summary.time_limit_sec;
     let mut outline = outline_of(&exam.sections, None);
     outline.sections.push(writing_section());
     let exam = svc
@@ -215,7 +216,7 @@ async fn copied_question_set_is_a_ready_snapshot_and_outline_edits_keep_or_clear
     assert_eq!(exam.sections[0].groups[0].items.len(), 2);
     assert_eq!(exam.sections[1].groups[0].status, "pending");
     assert_eq!(exam.summary.status, "draft");
-    assert_eq!(exam.summary.time_limit_sec, Some(1800));
+    assert_eq!(exam.summary.time_limit_sec, time_before);
     assert_eq!(exam.summary.total_score, 4.0 + 15.0);
 
     // 改分值不影响题目；选择题改成 2 道：题目对不上，清掉等重出

@@ -786,6 +786,8 @@ async fn add_exam(
         scale: exam.scale,
         tags,
         sections,
+        // 一定带上（0 = 不限时），好和旧版本发来的「没有这一项」分开
+        time_limit_sec: Some(summary.time_limit_sec.unwrap_or(0)),
         source,
     });
     Ok(())

@@ -133,12 +133,6 @@ export function remainingMs(limitSec: number | null, elapsedMs: number): number 
   return Math.max(0, limitSec * 1000 - elapsedMs);
 }
 
-/** 整张卷子的限时（毫秒）：各部分都有限时时是它们的总和；有一部分不限时就整张不限时（null） */
-export function examTimeLimitMs(sections: Pick<PaperSection, 'timeLimitSec'>[]): number | null {
-  if (sections.length === 0 || sections.some((s) => s.timeLimitSec == null)) return null;
-  return sections.reduce((sum, s) => sum + (s.timeLimitSec ?? 0), 0) * 1000;
-}
-
 /**
  * 正在看哪一部分：标题已经滚到参考线（或更上面）的最后一部分；都还没到时是第一部分。
  * 滚到底时（最后几部分太短，标题到不了参考线）取标题在屏幕里（bottom 以上）的最后一部分

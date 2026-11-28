@@ -6,7 +6,6 @@ import {
   clusterGroups,
   completedAttempts,
   countWords,
-  examTimeLimitMs,
   currentOrder,
   formatScore,
   isAnswered,
@@ -96,13 +95,10 @@ test('排序：没作答按显示顺序，移动越界不动', () => {
   assert.deepEqual(moveIndex([0, 1, 2], 2, 3), [0, 1, 2]);
 });
 
-test('计时：剩余时间不为负，不限时为 null；整张卷子的限时是各部分之和', () => {
+test('计时：剩余时间不为负，不限时为 null', () => {
   assert.equal(remainingMs(null, 5000), null);
   assert.equal(remainingMs(60, 15_000), 45_000);
   assert.equal(remainingMs(60, 90_000), 0);
-  assert.equal(examTimeLimitMs([{ timeLimitSec: 300 }, { timeLimitSec: 420 }]), 720_000);
-  assert.equal(examTimeLimitMs([{ timeLimitSec: 300 }, { timeLimitSec: null }]), null);
-  assert.equal(examTimeLimitMs([]), null);
 });
 
 test('正在看的部分：标题滚过参考线的最后一部分', () => {

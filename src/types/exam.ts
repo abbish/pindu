@@ -279,7 +279,7 @@ export interface ExamSummary {
   pendingGroups: number;
   itemCount: number;
   totalScore: number;
-  /** 各部分限时之和（秒）；都没限时为 null */
+  /** 考试时长（秒）：整张卷子一个倒计时；为 null 不限时 */
   timeLimitSec: number | null;
   tags: Tag[];
   createdAt: string;
@@ -363,6 +363,8 @@ export interface UpdateExamInfoRequest {
   examId: Id;
   title: string;
   description?: string | null;
+  /** 考试时长（秒）：不传不改，0 不限时 */
+  timeLimitSec?: number | null;
 }
 
 export interface SaveExamOutlineRequest {
@@ -400,14 +402,12 @@ export interface UpdateExamGroupRequest {
   params?: GroupParams | null;
 }
 
-/** 改一部分的标题、说明与限时（不动题组） */
+/** 改一部分的标题与说明（不动题组；计时按整张卷子的考试时长） */
 export interface UpdateExamSectionRequest {
   sectionId: Id;
   title: string;
   /** 这一部分的总说明；为空就不显示 */
   instructions?: string | null;
-  /** 限时（秒）；为空不限时 */
-  timeLimitSec?: number | null;
 }
 
 // ==================== 模拟考试（作答） ====================
@@ -462,6 +462,8 @@ export interface ExamPaper {
   title: string;
   examStyle: string | null;
   totalScore: number;
+  /** 考试时长（秒）；为 null 不限时 */
+  timeLimitSec: number | null;
   sections: PaperSection[];
 }
 

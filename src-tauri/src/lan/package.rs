@@ -366,6 +366,9 @@ pub struct PkgExam {
     pub tags: Vec<String>,
     #[serde(default)]
     pub sections: Vec<PkgExamSection>,
+    /// 考试时长（秒），0 = 不限时；旧版本发来的没有这一项，收到后按各部分限时补上
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_limit_sec: Option<i64>,
     /// 照原卷录入的原卷（D91）；AI 出的卷没有。旧版本收到时忽略（试卷照样能考，只是没有原卷对照与插图）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<PkgExamSource>,
