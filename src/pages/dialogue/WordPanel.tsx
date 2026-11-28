@@ -9,11 +9,11 @@ import { wordState, type WordState } from '@/utils/dialogueTranscript';
 import { NewWordsAdd } from './NewWordsAdd';
 
 const STATE: Record<WordState, { label: string; icon: React.ElementType; className: string }> = {
-  unused: { label: '还没用上', icon: CircleDashed, className: 'border-dashed text-muted-foreground' },
-  used: { label: '用上了', icon: Check, className: 'border-primary/40 bg-primary/5' },
-  good: { label: '用对了', icon: Check, className: 'border-success/50 bg-success-soft text-foreground' },
-  awkward: { label: '不太自然', icon: TriangleAlert, className: 'border-warning/50 bg-warning-soft' },
-  wrong: { label: '用错了', icon: X, className: 'border-destructive/40 bg-destructive/5' },
+  unused: { label: '未使用', icon: CircleDashed, className: 'border-dashed text-muted-foreground' },
+  used: { label: '已使用', icon: Check, className: 'border-primary/40 bg-primary/5' },
+  good: { label: '用法正确', icon: Check, className: 'border-success/50 bg-success-soft text-foreground' },
+  awkward: { label: '不够地道', icon: TriangleAlert, className: 'border-warning/50 bg-warning-soft' },
+  wrong: { label: '用法有误', icon: X, className: 'border-destructive/40 bg-destructive/5' },
 };
 
 const STATE_ICON_COLOR: Record<WordState, string> = {
@@ -25,11 +25,11 @@ const STATE_ICON_COLOR: Record<WordState, string> = {
 };
 
 export const CARD_KIND: Record<DialogueCardKind, string> = {
-  missing_word: '用上今天的词',
-  word_choice: '换个词',
+  missing_word: '使用练习词汇',
+  word_choice: '用词',
   grammar: '语法',
-  better: '更地道',
-  english: '用英语说',
+  better: '更地道的表达',
+  english: '英文表达',
 };
 
 type Audio = ReturnType<typeof useAudioPlayer>;
@@ -68,9 +68,9 @@ export const WordPanel: React.FC<{
 
       <section className="flex flex-col gap-2">
         <div className="flex items-baseline justify-between">
-          <h3 className="text-sm font-medium">这次的词</h3>
+          <h3 className="text-sm font-medium">练习词汇</h3>
           <span className="text-xs text-muted-foreground">
-            用上 {used} / {record.targets.length}
+            已使用 {used}/{record.targets.length}
           </span>
         </div>
         <ul className="flex flex-col gap-2">
@@ -89,7 +89,7 @@ export const WordPanel: React.FC<{
                   <Icon className={cn('size-4 shrink-0', STATE_ICON_COLOR[state])} />
                   <span className="font-medium">{t.word}</span>
                   <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{t.meaning}</span>
-                  <span className="shrink-0 text-xs text-muted-foreground">{lit ? '这句会用上' : s.label}</span>
+                  <span className="shrink-0 text-xs text-muted-foreground">{lit ? '本句用到' : s.label}</span>
                 </div>
                 {note && <div className="mt-1 text-xs text-muted-foreground">{note}</div>}
               </li>
@@ -100,7 +100,7 @@ export const WordPanel: React.FC<{
 
       {record.newWords.length > 0 && (
         <section className="flex flex-col gap-2">
-          <h3 className="text-sm font-medium">值得记下的词</h3>
+          <h3 className="text-sm font-medium">补充词汇</h3>
           {/* 收尾后可以勾选加进词汇本；练习中先列出来 */}
           {summary ? (
             <NewWordsAdd words={record.newWords} defaultBookId={record.kind === 'word_book' ? record.refId : undefined} />
@@ -118,9 +118,6 @@ export const WordPanel: React.FC<{
         </section>
       )}
 
-      {!summary && record.cards.length > 0 && (
-        <div className="text-xs text-muted-foreground">老师留了 {record.cards.length} 张纠正卡片，在对话里你说的那句下面。</div>
-      )}
     </aside>
   );
 };
@@ -132,19 +129,24 @@ const SummaryCard: React.FC<{ record: DialogueSession; audio: Audio; onAgain: ()
     <section className="flex flex-col gap-3 rounded-xl border bg-background p-4 shadow-sm">
       <div className="flex items-center gap-2">
         <PartyPopper className="size-5 text-primary" />
-        <h3 className="font-semibold">这次的小结</h3>
+        <h3 className="font-semibold">练习小结</h3>
       </div>
       <p className="text-sm">{summary.comment}</p>
       <div className="flex flex-wrap gap-1.5 text-xs">
-        <span className="rounded-full bg-success-soft px-2 py-0.5">用上 {summary.used.length} 个词</span>
-        {summary.unused.length > 0 && <span className="rounded-full bg-muted px-2 py-0.5">下次试试：{summary.unused.join('、')}</span>}
-        <span className="rounded-full bg-muted px-2 py-0.5">说了 {summary.sentences} 句</span>
+        <span className="rounded-full bg-success-soft px-2 py-0.5">已使用 {summary.used.length} 个词</span>
+        <span className="rounded-full bg-muted px-2 py-0.5">{summary.sentences} 句</span>
+        {summary.unused.length > 0 && (
+          <span className="rounded-full bg-muted px-2 py-0.5">
+            未使用：{summary.unused.slice(0, 8).join('、')}
+            {summary.unused.length > 8 && ` 等 ${summary.unused.length} 个`}
+          </span>
+        )}
       </div>
       {summary.highlights.length > 0 && (
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center gap-1 text-xs font-medium text-muted-foreground">
             <Sparkles className="size-3.5" />
-            说得好的
+            好的表达
           </div>
           {summary.highlights.map((h) => (
             <div key={`${h.word}-${h.index}`} className="text-sm">
@@ -156,7 +158,7 @@ const SummaryCard: React.FC<{ record: DialogueSession; audio: Audio; onAgain: ()
       )}
       {summary.remember.length > 0 && (
         <div className="flex flex-col gap-1.5">
-          <div className="text-xs font-medium text-muted-foreground">要记住的说法</div>
+          <div className="text-xs font-medium text-muted-foreground">需要记住的表达</div>
           {summary.remember.map((r) => {
             const speak = audio.speak(r.say, { kind: 'sentence' });
             return (

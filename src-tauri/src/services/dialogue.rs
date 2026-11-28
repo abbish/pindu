@@ -63,8 +63,8 @@ pub const MAX_TIME_PER_REPORT_MS: i64 = 5 * 60 * 1000;
 
 /// 学生一句话的长度上限（字符）
 pub const MAX_MESSAGE_CHARS: usize = 1000;
-/// 学生最多自选几个目标词
-const MAX_TARGETS: usize = 10;
+/// 练习状态里「还没用上」最多列几个（选了很多词时，其余只报个数）
+const MAX_LISTED_UNUSED: usize = 20;
 /// 素材原文最多带多少句
 const MAX_LINES: usize = 60;
 /// 片段讲解最多带多少字
@@ -125,9 +125,7 @@ pub fn pick_targets(
     count: usize,
 ) -> AppResult<Vec<DialogueTarget>> {
     if candidates.is_empty() {
-        return Err(AppError::ValidationError(
-            "这份素材还没有词汇，先加几个要学的词再来练".to_string(),
-        ));
+        return Err(AppError::ValidationError("这份素材还没有词汇".to_string()));
     }
     if !chosen.is_empty() {
         let mut out: Vec<DialogueTarget> = Vec::new();
@@ -141,10 +139,9 @@ pub fn pick_targets(
         }
         if out.is_empty() {
             return Err(AppError::ValidationError(
-                "选的词不在这份素材里，请重新选".to_string(),
+                "所选的词不在这份素材里，请重新选择".to_string(),
             ));
         }
-        out.truncate(MAX_TARGETS);
         return Ok(out);
     }
     let mut ranked: Vec<(usize, DialogueTarget)> = candidates.into_iter().enumerate().collect();
@@ -280,6 +277,12 @@ pub fn status_text(
         "还没用上：{}；已经用上：{}",
         if unused.is_empty() {
             "（全都用上了）".to_string()
+        } else if unused.len() > MAX_LISTED_UNUSED {
+            format!(
+                "{} 等 {} 个",
+                unused[..MAX_LISTED_UNUSED].join("、"),
+                unused.len()
+            )
         } else {
             unused.join("、")
         },
@@ -1289,6 +1292,20 @@ mod tests {
         assert!(status.contains("学生说了 2 句") && !status.contains("分钟"));
         let none = status_text(&targets, &[], &all, 3, None);
         assert!(none.contains("这句没用到目标词"));
+    }
+
+    #[test]
+    fn many_targets_are_all_kept_and_status_lists_only_some_unused() {
+        // 学生全选几十个词：不截断；练习状态里「还没用上」只列前 20 个，其余报个数
+        let candidates: Vec<DialogueTarget> = (0..30)
+            .map(|i| target(&format!("word{i}"), "new"))
+            .collect();
+        let chosen: Vec<String> = candidates.iter().map(|t| t.word.clone()).collect();
+        let picked = pick_targets(candidates, &chosen, 3).unwrap();
+        assert_eq!(picked.len(), 30);
+        let status = status_text(&picked, &[], &[], 0, None);
+        assert!(status.contains("word19 等 30 个"));
+        assert!(!status.contains("word20"));
     }
 
     #[test]

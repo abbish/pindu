@@ -35,9 +35,9 @@ export function studentText(text: string): string {
 /** 按钮发的请求 → 给学生看的一行 */
 export function actionNotice(text: string): string | null {
   if (!text.startsWith(ACTION_MARKER)) return null;
-  if (text.includes('「结束」')) return '你请老师收尾';
-  if (text.includes('「给我提示」')) return '你请老师给点提示';
-  return '你点了一个按钮';
+  if (text.includes('「结束」')) return '已请求结束练习';
+  if (text.includes('「给我提示」')) return '已请求提示';
+  return '已发送请求';
 }
 
 /** 消息整理成练习里要显示的样子 */

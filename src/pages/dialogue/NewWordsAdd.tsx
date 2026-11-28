@@ -36,7 +36,7 @@ export const NewWordsAdd: React.FC<{ words: DialogueNewWord[]; defaultBookId?: n
     return (
       <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
         <Check className="size-3.5 text-success" />
-        已在后台加进词汇本，分析好就能在词汇本里看到
+        已加入词汇本
       </div>
     );
   }
@@ -61,8 +61,8 @@ export const NewWordsAdd: React.FC<{ words: DialogueNewWord[]; defaultBookId?: n
     setAdded((list) => [...list, ...chosen.map((w) => w.word)]);
     const book = books?.find((b) => b.id === id)?.title ?? '词汇本';
     toast.showSuccess(
-      fresh.length > 0 ? `已开始把 ${fresh.length} 个词加进《${book}》` : `这些词《${book}》里已经有了`,
-      fresh.length > 0 ? '拼读分析好就能在词汇本里看到' : undefined
+      fresh.length > 0 ? `已将 ${fresh.length} 个词加入《${book}》` : `《${book}》中已有这些词`,
+      fresh.length > 0 ? '拼读分析完成后显示在词汇本中' : undefined
     );
   };
 
@@ -89,7 +89,7 @@ export const NewWordsAdd: React.FC<{ words: DialogueNewWord[]; defaultBookId?: n
         <div className="flex items-center gap-2">
           <Select value={bookId} onValueChange={setBookId}>
             <SelectTrigger size="sm" className="min-w-0 flex-1">
-              <SelectValue placeholder="选一个词汇本" />
+              <SelectValue placeholder="选择词汇本" />
             </SelectTrigger>
             <SelectContent>
               {books.map((b) => (
@@ -101,11 +101,11 @@ export const NewWordsAdd: React.FC<{ words: DialogueNewWord[]; defaultBookId?: n
           </Select>
           <Button size="sm" variant="outline" disabled={adding || picked.filter((p) => left.some((w) => w.word === p)).length === 0} onClick={() => void add()}>
             {adding ? <Loader2 className="animate-spin" /> : <BookPlus />}
-            加进词汇本
+            加入词汇本
           </Button>
         </div>
       )}
-      {error && <InlineError title="没能加进词汇本">{error}</InlineError>}
+      {error && <InlineError title="无法加入词汇本">{error}</InlineError>}
     </div>
   );
 };

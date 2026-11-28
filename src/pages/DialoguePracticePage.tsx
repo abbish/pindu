@@ -130,7 +130,7 @@ export const DialoguePracticePage: React.FC<Props> = ({ kind, refId, dialogueId,
       {record.status !== 'completed' && (
         <Button variant="outline" size="sm" disabled={running} onClick={() => void chat.act('finish')}>
           <Flag />
-          结束
+          结束练习
         </Button>
       )}
     </>
@@ -208,7 +208,7 @@ export const DialoguePracticePage: React.FC<Props> = ({ kind, refId, dialogueId,
               {turns.length === 0 && running && (
                 <div className="flex items-center gap-2 text-sm text-muted-foreground">
                   <Loader2 className="size-4 animate-spin" />
-                  老师正在准备开场…
+                  正在开始…
                 </div>
               )}
             </div>
@@ -240,7 +240,7 @@ export const DialoguePracticePage: React.FC<Props> = ({ kind, refId, dialogueId,
                   }}
                   {...ime.compositionHandlers}
                   rows={2}
-                  placeholder={record.status === 'completed' ? '还想接着练？直接说就行' : '用英语回答老师……（回车发送，Shift+回车换行）'}
+                  placeholder={record.status === 'completed' ? '用英语继续对话' : '用英语回答'}
                   className="max-h-40 min-h-12 flex-1 resize-none border-0 shadow-none focus-visible:ring-0"
                 />
                 <MicButton
@@ -266,9 +266,9 @@ export const DialoguePracticePage: React.FC<Props> = ({ kind, refId, dialogueId,
               <div className="flex items-center gap-2 text-xs text-muted-foreground">
                 <Button variant="ghost" size="sm" className="h-7 px-2" disabled={running} onClick={() => void chat.act('hint')}>
                   <Lightbulb />
-                  给我提示
+                  提示
                 </Button>
-                {drafting.length > 0 && <span>这句会用上：{drafting.join('、')}</span>}
+                {drafting.length > 0 && <span>本句用到：{drafting.join('、')}</span>}
               </div>
             </div>
           </div>

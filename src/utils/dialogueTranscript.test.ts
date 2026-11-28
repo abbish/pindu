@@ -42,8 +42,8 @@ const record = (updatedAt: string, uses: DialogueUse[] = []): DialogueSession =>
 test('学生的话去掉练习状态；开场消息不显示；按钮请求显示成提示', () => {
   assert.equal(studentText('Hello!\n\n〔练习状态〕这句没用到目标词。'), 'Hello!');
   assert.equal(studentText('Hello!'), 'Hello!');
-  assert.equal(actionNotice('〔学生点了「结束」〕学生想结束'), '你请老师收尾');
-  assert.equal(actionNotice('〔学生点了「给我提示」〕'), '你请老师给点提示');
+  assert.equal(actionNotice('〔学生点了「结束」〕学生想结束'), '已请求结束练习');
+  assert.equal(actionNotice('〔学生点了「给我提示」〕'), '已请求提示');
   assert.equal(actionNotice('I want to stop'), null);
   const messages = dialogueMessages([start, teacher(2, 'Hi! Who are you?'), said, hint]);
   assert.equal(messages.length, 3);
@@ -69,7 +69,7 @@ test('轮次：练习工具不显示成步骤，回答开头显示成按钮', ()
         toolCallId: 't3',
         toolName: 'ask_to_read',
         content: [],
-        details: { redlark: { step: "请你读了一句：I'd like to reserve a table." } },
+        details: { redlark: { step: "跟读：I'd like to reserve a table." } },
         isError: false,
         timestamp: 4,
       },
@@ -86,10 +86,10 @@ test('轮次：练习工具不显示成步骤，回答开头显示成按钮', ()
   assert.equal(reply.steps.length, 0);
   assert.ok(reply.items.every((i) => i.kind === 'text'));
   // 跟读留下一行（卡片收起后也看得到读了哪句）
-  assert.ok(reply.items.some((i) => i.kind === 'text' && i.text === "> 请你读了一句：I'd like to reserve a table."));
+  assert.ok(reply.items.some((i) => i.kind === 'text' && i.text === "> 跟读：I'd like to reserve a table."));
   assert.deepEqual(reply.suggestions, ["I'd like to reserve…", 'Can I…']);
   const notice = turns[3];
-  assert.ok(notice.role === 'notice' && notice.text === '你请老师给点提示');
+  assert.ok(notice.role === 'notice' && notice.text === '已请求提示');
   // 还没确认的按钮请求不显示成学生的话
   const pending = dialogueTurns({ ...emptyTranscript([]), pendingUser: { text: '〔学生点了「结束」〕', images: [], files: [] } });
   assert.equal(pending.filter((t) => t.role === 'user').length, 0);

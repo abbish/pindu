@@ -34,11 +34,11 @@ export const ReadAloudCard: React.FC<{
     <div className="flex flex-col gap-2 rounded-xl border border-primary/40 bg-primary/5 p-4">
       <div className="flex items-center gap-2 text-xs text-muted-foreground">
         <Mic className="size-3.5" />
-        {hint || '读一读这句'}
+        {hint || '跟读'}
       </div>
       <div className="group flex items-start gap-2">
         <div className="min-w-0 flex-1 select-text text-lg font-medium">{sentence}</div>
-        <SpeakButton status={speak.status} onClick={speak.onClick} label="先听一遍" variant="ghost" size="icon" className="size-8" />
+        <SpeakButton status={speak.status} onClick={speak.onClick} label="朗读" variant="ghost" size="icon" className="size-8" />
         {say.action(0)}
       </div>
       {say.below(0)}
@@ -46,7 +46,7 @@ export const ReadAloudCard: React.FC<{
         {!band && (
           <Button size="sm" variant="secondary" disabled={sent || say.recording} onClick={() => void say.run(0).then(() => say.release())}>
             <Mic />
-            开始读
+            开始跟读
           </Button>
         )}
         <Button size="sm" variant="ghost" disabled={sent} onClick={() => onAnswer({ cancelled: true })}>
@@ -55,7 +55,7 @@ export const ReadAloudCard: React.FC<{
         </Button>
         <Button size="sm" disabled={sent || !band || say.recording} onClick={submit}>
           <Send />
-          读好了
+          提交
         </Button>
       </div>
     </div>

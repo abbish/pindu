@@ -88,7 +88,7 @@ export const askToReadTool = defineTool({
     const answer = (await ctx.ui.input(`${READ_MARKER}${text}`, why?.trim() || "读一读这句", { signal }))?.trim();
     return {
       content: [{ type: "text", text: answer ? `Reading result: ${answer}` : "The learner skipped reading it." }],
-      details: { redlark: { step: answer ? `请你读了一句：${text}` : `请你读一句（跳过）：${text}` } },
+      details: { redlark: { step: answer ? `跟读：${text}` : `跟读（已跳过）：${text}` } },
     };
   },
 });
