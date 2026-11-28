@@ -137,6 +137,7 @@ function App() {
             kind={route.params.kind}
             refId={route.params.refId}
             dialogueId={route.params.dialogueId}
+            summary={route.params.summary}
             onNavigate={navigate}
           />
         ) : null;

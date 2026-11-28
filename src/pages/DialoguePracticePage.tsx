@@ -11,6 +11,7 @@ import { dialogueService } from '@/services/dialogueService';
 import type { NavigateFn, RouteParams } from '@/navigation';
 import type { DialogueMode, DialoguePreparation } from '@/types/dialogue';
 import { readSentence, speakableText, usedInDraft } from '@/utils/dialogueTranscript';
+import { notifyGrowthChanged } from '@/utils/badges';
 import { AgentTurnView, NoticeRow, UserBubble } from './tutor/TurnViews';
 import { useStickToBottom } from './tutor/useStickToBottom';
 import { useDialogue } from './dialogue/useDialogue';
@@ -28,7 +29,7 @@ type Props = RouteParams['dialogue-practice'] & { onNavigate: NavigateFn };
  * 对话练习（D92）：用素材里的词跟 AI 老师对话。AI 老师主导对话、什么时候收尾由它判断；
  * 学生打字或说话，用上的目标词在右边点亮，老师的纠正以卡片显示在学生那句下面，收尾后右边出小结。
  */
-export const DialoguePracticePage: React.FC<Props> = ({ kind, refId, dialogueId, onNavigate }) => {
+export const DialoguePracticePage: React.FC<Props> = ({ kind, refId, dialogueId, summary, onNavigate }) => {
   const audio = useAudioPlayer();
   const chat = useDialogue();
   const stick = useStickToBottom();
@@ -61,6 +62,17 @@ export const DialoguePracticePage: React.FC<Props> = ({ kind, refId, dialogueId,
   const reading = firstAsk ? readSentence(firstAsk.title) : null;
   const drafting = useMemo(() => (record ? usedInDraft(draft, record.targets) : []), [draft, record]);
 
+  // 练习收尾时：徽章、学习时长可能变了（「对话」徽章升级时弹出庆祝）
+  const status = record?.status;
+  const wasActive = useRef(false);
+  useEffect(() => {
+    if (status === 'active') wasActive.current = true;
+    else if (status === 'completed' && wasActive.current) {
+      wasActive.current = false;
+      notifyGrowthChanged();
+    }
+  }, [status]);
+
   // 老师说完一轮：自动朗读（只读英文）
   const lastRead = useRef<string | null>(null);
   useEffect(() => {
@@ -85,7 +97,8 @@ export const DialoguePracticePage: React.FC<Props> = ({ kind, refId, dialogueId,
 
   const exit = () => {
     audio.stop();
-    if (kind === 'word_book') onNavigate('wordbook-detail', { id: refId });
+    if (summary) onNavigate('today-summary', summary);
+    else if (kind === 'word_book') onNavigate('wordbook-detail', { id: refId });
     else onNavigate('passage-detail', { passageId: refId, clip: prep?.kindLabel === '场景片段' || undefined });
   };
 

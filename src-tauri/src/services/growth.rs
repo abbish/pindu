@@ -43,6 +43,8 @@ pub struct GrowthInput {
     pub time: Vec<(String, i64)>,
     pub attempts: Vec<GrowthAttemptRow>,
     pub corrected_words: i64,
+    /// 算数的对话练习（D92）的日期：说了几句、用上了练习词汇，同一份素材一天一次
+    pub dialogues: Vec<String>,
 }
 
 /// 每周目标：一周里有几天、每天学满多久，这周就算达标（好习惯徽章与首页「本周目标」）
@@ -349,6 +351,10 @@ impl GrowthService {
             time: self.repository.daily_time().await?,
             attempts: self.repository.completed_attempts().await?,
             corrected_words: self.repository.corrected_words().await?,
+            dialogues: self
+                .repository
+                .counted_dialogues(crate::services::badges::DIALOGUE_MIN_SENTENCES)
+                .await?,
         })
     }
 }

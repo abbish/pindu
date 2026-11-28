@@ -221,6 +221,21 @@ impl GrowthRepository {
         .await?)
     }
 
+    /// 算数的对话练习（D92）：学生说了至少 `min_sentences` 句、用上了练习词汇；同一份素材同一天只算一次。返回本地日期
+    pub async fn counted_dialogues(&self, min_sentences: i64) -> AppResult<Vec<String>> {
+        Ok(sqlx::query_scalar(
+            "SELECT d FROM (
+                 SELECT DATE(started_at, 'localtime') AS d, kind, ref_id
+                 FROM dialogue_sessions
+                 WHERE sentences >= ? AND json_array_length(uses) > 0
+                 GROUP BY d, kind, ref_id
+             ) ORDER BY d",
+        )
+        .bind(min_sentences)
+        .fetch_all(self.pool.as_ref())
+        .await?)
+    }
+
     // ==================== 徽章（D88） ====================
 
     /// 得到过的徽章：(编号, 得到的日期, 看过没有)

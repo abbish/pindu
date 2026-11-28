@@ -163,7 +163,7 @@ export interface LearningGrowth {
 }
 
 /** 徽章：habit 好习惯 / time 用功 / vocab 词汇量 / reading 阅读 / score 高分 / speak 发音 */
-export type BadgeId = 'habit' | 'time' | 'vocab' | 'reading' | 'score' | 'speak';
+export type BadgeId = 'habit' | 'time' | 'vocab' | 'reading' | 'score' | 'speak' | 'dialogue';
 
 /** 一枚会升级的徽章（D88）：各 5 级 */
 export interface Badge {

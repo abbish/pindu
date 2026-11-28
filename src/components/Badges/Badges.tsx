@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Award, BookA, BookOpen, CalendarCheck, ChevronRight, Clock, Mic, Star, Trophy, type LucideIcon } from 'lucide-react';
+import { Award, BookA, BookOpen, CalendarCheck, ChevronRight, Clock, MessagesSquare, Mic, Star, Trophy, type LucideIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -19,6 +19,7 @@ const STYLE: Record<BadgeId, { icon: LucideIcon; lit: string; bar: string }> = {
   reading: { icon: BookOpen, lit: 'bg-chart-1/15 text-chart-1 ring-chart-1/50', bar: 'bg-chart-1' },
   score: { icon: Trophy, lit: 'bg-chart-5/15 text-chart-5 ring-chart-5/50', bar: 'bg-chart-5' },
   speak: { icon: Mic, lit: 'bg-chart-4/15 text-chart-4 ring-chart-4/50', bar: 'bg-chart-4' },
+  dialogue: { icon: MessagesSquare, lit: 'bg-success/15 text-success ring-success/50', bar: 'bg-success' },
 };
 const styleOf = (b: Badge) => STYLE[b.id] ?? STYLE.vocab;
 
@@ -86,7 +87,7 @@ export const BadgeTile: React.FC<{ badge: Badge }> = ({ badge }) => (
   </Tooltip>
 );
 
-/** 首页的徽章一排：六枚，各自几级、离下一级多远 */
+/** 首页的徽章一排：七枚，各自几级、离下一级多远 */
 export const BadgeShelf: React.FC<{ overview: BadgeOverview | null; onNavigate?: NavigateFn }> = ({ overview, onNavigate }) => {
   if (!overview) return null;
   return (
@@ -104,7 +105,7 @@ export const BadgeShelf: React.FC<{ overview: BadgeOverview | null; onNavigate?:
           <ChevronRight />
         </Button>
       </div>
-      <div className="grid grid-cols-6 gap-3 max-md:grid-cols-3">
+      <div className="grid grid-cols-7 gap-3 max-md:grid-cols-4">
         {overview.badges.map((b) => (
           <BadgeTile key={b.id} badge={b} />
         ))}

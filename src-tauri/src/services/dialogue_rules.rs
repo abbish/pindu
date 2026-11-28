@@ -157,6 +157,28 @@ pub fn add_card(
             "better 要写更好的说法（不超过 {MAX_BETTER_CHARS} 个字）"
         ));
     }
+    // missing_word 卡片说的是「该用上哪个目标词」：词要写，而且要是这次的目标词（界面把卡片和词卡对上）
+    let word = match input.word.map(str::trim).filter(|w| !w.is_empty()) {
+        Some(w) => match target_of(session, w) {
+            Some(t) => Some(t.to_string()),
+            None if input.kind == "missing_word" => {
+                return Err(format!(
+                    "「{w}」不是这次的目标词。missing_word 卡片的 word 要写这次的目标词之一：{}",
+                    session
+                        .targets
+                        .iter()
+                        .map(|t| t.word.as_str())
+                        .collect::<Vec<_>>()
+                        .join("、")
+                ))
+            }
+            None => None,
+        },
+        None if input.kind == "missing_word" => {
+            return Err("missing_word 卡片要写 word：学生本可以用上的那个目标词".to_string())
+        }
+        None => None,
+    };
     if norm(better) == norm(&original) && input.kind != "missing_word" {
         return Err("better 和原话一样：没有要改的就不用留卡片".to_string());
     }
@@ -166,10 +188,7 @@ pub fn add_card(
         original: original.chars().take(MAX_BETTER_CHARS).collect(),
         better: better.to_string(),
         note: input.note.trim().chars().take(MAX_NOTE_CHARS).collect(),
-        word: input
-            .word
-            .and_then(|w| target_of(session, w))
-            .map(str::to_string),
+        word,
         at: at.to_string(),
     };
     session.cards.push(card.clone());
@@ -308,6 +327,69 @@ pub fn summarize(
         used,
         sentences: session.sentences,
     })
+}
+
+#[cfg(test)]
+mod missing_word_tests {
+    use super::*;
+    use crate::types::dialogue::{DialogueLine, DialogueTarget};
+
+    fn session() -> DialogueSession {
+        DialogueSession {
+            id: "x".into(),
+            kind: "passage".into(),
+            ref_id: 1,
+            title: "t".into(),
+            mode: "auto".into(),
+            targets: vec![DialogueTarget {
+                word: "reserve".into(),
+                meaning: String::new(),
+                forms: Vec::new(),
+                status: "new".into(),
+                example: String::new(),
+            }],
+            uses: Vec::new(),
+            sentences: 1,
+            lines: vec![DialogueLine {
+                index: 1,
+                text: "I want to book a table.".into(),
+                at: "a".into(),
+            }],
+            cards: Vec::new(),
+            new_words: Vec::new(),
+            summary: None,
+            active_ms: 0,
+            status: "active".into(),
+            started_at: "a".into(),
+            updated_at: "a".into(),
+            completed_at: None,
+        }
+    }
+
+    fn card<'a>(word: Option<&'a str>) -> CardInput<'a> {
+        CardInput {
+            kind: "missing_word",
+            index: Some(1),
+            original: "",
+            better: "I want to reserve a table.",
+            note: "",
+            word,
+        }
+    }
+
+    #[test]
+    fn missing_word_card_must_name_a_target_word() {
+        let mut s = session();
+        let err = add_card(&mut s, &card(None), "t").unwrap_err();
+        assert!(err.contains("要写 word"), "{err}");
+        let err = add_card(&mut s, &card(Some("book")), "t").unwrap_err();
+        assert!(
+            err.contains("不是这次的目标词") && err.contains("reserve"),
+            "{err}"
+        );
+        let ok = add_card(&mut s, &card(Some("Reserve")), "t").unwrap();
+        assert_eq!(ok.word.as_deref(), Some("reserve"));
+    }
 }
 
 #[cfg(test)]

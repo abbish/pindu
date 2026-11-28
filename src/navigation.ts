@@ -44,7 +44,8 @@ export interface RouteParams {
    * 对话练习（整窗，D92）：用短文 / 场景片段 / 词汇本里的词跟 AI 老师对话。kind + refId：素材；
    * dialogueId：打开这一次练习（接着练或回看），不填先选词再开始
    */
-  'dialogue-practice': { kind: DialogueKind; refId: number; dialogueId?: string };
+  /** `summary`：从今天的学习总结进来的，退出时回到那里 */
+  'dialogue-practice': { kind: DialogueKind; refId: number; dialogueId?: string; summary?: RouteParams['today-summary'] };
   /** 视频库：tab 片段（默认）/ 原始视频；videoId 只看这个视频切出的片段 */
   videos: { tab?: 'clips' | 'sources'; videoId?: number } | undefined;
   /** 剪辑编辑器：预览、调整切分规划（整窗页面） */

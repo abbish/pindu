@@ -115,8 +115,15 @@ async fn wait_turn(
     log: &mut Vec<String>,
 ) -> Duration {
     let started = Instant::now();
-    // 发送后进程置为运行中；等它真正结束
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    // 发送后等进程真正开始回答（最多 15 秒），再等它结束；不然刚发出去就会被当成「已经答完」
+    while started.elapsed() < Duration::from_secs(15) {
+        match hub.get(id).await {
+            Some(session) if !session.snapshot().running => {
+                tokio::time::sleep(Duration::from_millis(100)).await
+            }
+            _ => break,
+        }
+    }
     loop {
         let Some(session) = hub.get(id).await else {
             break;
@@ -473,9 +480,10 @@ async fn real_dialogue_eval() {
             turn_times.iter().sum::<f64>() / turn_times.len() as f64
         };
         log.push(format!(
-            "\n---\n学生说了 {} 句；用上的目标词：{}（共 {} 个）；每轮老师平均用时 {:.1}s；全程 {:.0}s；老师这边用量：{}",
+            "\n---\n学生说了 {} 句；用上的目标词：{}（{} / {} 个）；每轮老师平均用时 {:.1}s；全程 {:.0}s；老师这边用量：{}",
             record.sentences,
             used.join("、"),
+            used.len(),
             record.targets.len(),
             avg,
             started.elapsed().as_secs_f64(),

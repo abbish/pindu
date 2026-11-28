@@ -931,7 +931,7 @@ pub struct LearningGrowth {
     pub highlights: Vec<GrowthHighlight>,
 }
 
-/// 一枚会升级的徽章（D88）：六枚，各 5 级，门槛在 `services::badges::TRACKS`
+/// 一枚会升级的徽章（D88）：七枚，各 5 级，门槛在 `services::badges::TRACKS`
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Badge {

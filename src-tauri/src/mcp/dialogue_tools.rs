@@ -41,12 +41,21 @@ fn done(data: Value, step: String, session: &DialogueSession) -> Result<CallTool
     Ok(result)
 }
 
-/// 退回：模型看到原因（改了再交）；界面不当成出错
-fn rejected(error: AppError) -> Result<CallToolResult, ErrorData> {
+/// 没收下：校验退回的（`ValidationError`）模型看到原因改了再交，界面不当成出错；
+/// 其他错误（读写练习记录失败等）记日志，界面显示成出错
+fn rejected(logger: &Logger, tool: &str, error: AppError) -> Result<CallToolResult, ErrorData> {
     let message = error.user_message();
+    let check = matches!(error, AppError::ValidationError(_));
+    if !check {
+        logger.error(
+            "DIALOGUE",
+            &format!("练习工具 {tool} 出错"),
+            Some(&error.to_string()),
+        );
+    }
     let mut result = CallToolResult::structured_error(json!({
         "data": { "error": message },
-        "redlark": { "step": format!("没有记下：{}", message), "check": true },
+        "redlark": { "step": format!("没有记下：{}", message), "check": check },
     }));
     result.content = vec![ContentBlock::text(message)];
     Ok(result)
@@ -122,7 +131,7 @@ pub struct RememberArgs {
 pub struct FinishArgs {
     /// One sincere sentence about how the learner did (Chinese; English is fine for adults)
     pub comment: String,
-    /// Up to 5 target words the learner used well (which word words were used and how many is filled in from the record)
+    /// Up to 5 target words the learner used well (which target words were used and the sentence count are filled in from the record; a highlight must be a target word the learner actually used)
     #[serde(default)]
     pub highlights: Vec<HighlightArgs>,
     /// Up to 4 expressions to remember
@@ -166,7 +175,7 @@ impl DialogueTools {
         .await;
         match result {
             Ok((text, session)) => done(json!(text), "看了练习进度".to_string(), &session),
-            Err(e) => rejected(e),
+            Err(e) => rejected(&self.logger, "practice_status", e),
         }
     }
 
@@ -193,7 +202,7 @@ impl DialogueTools {
         .await;
         match result {
             Ok((text, session)) => done(json!(text), format!("评价了用词：{text}"), &session),
-            Err(e) => rejected(e),
+            Err(e) => rejected(&self.logger, "review_word_use", e),
         }
     }
 
@@ -228,7 +237,7 @@ impl DialogueTools {
                 format!("留了一张卡片：{}", card.better),
                 &session,
             ),
-            Err(e) => rejected(e),
+            Err(e) => rejected(&self.logger, "give_feedback", e),
         }
     }
 
@@ -253,7 +262,7 @@ impl DialogueTools {
                 format!("记下了一个词：{}", word.word),
                 &session,
             ),
-            Err(e) => rejected(e),
+            Err(e) => rejected(&self.logger, "note_new_word", e),
         }
     }
 
@@ -288,11 +297,32 @@ impl DialogueTools {
         .await;
         match result {
             Ok((summary, session)) => done(
-                json!({ "used": summary.used, "unused": summary.unused, "sentences": summary.sentences }),
+                {
+                    // 收下了哪些亮点；没收下的告诉模型原因（不是目标词，或记录里没有学生用过它）
+                    let ignored: Vec<Value> = args
+                        .highlights
+                        .iter()
+                        .filter(|h| {
+                            !summary
+                                .highlights
+                                .iter()
+                                .any(|k| k.word.to_lowercase() == h.word.trim().to_lowercase())
+                        })
+                        .map(|h| json!({ "word": h.word, "reason": "not a target word the learner used correctly in this practice (or a duplicate / over the limit)" }))
+                        .collect();
+                    json!({
+                        "used": summary.used,
+                        "unused": summary.unused,
+                        "sentences": summary.sentences,
+                        "highlights": summary.highlights.iter().map(|h| json!({ "word": h.word, "sentence": h.sentence })).collect::<Vec<_>>(),
+                        "ignoredHighlights": ignored,
+                        "remember": summary.remember.len(),
+                    })
+                },
                 "写好了这次练习的小结".to_string(),
                 &session,
             ),
-            Err(e) => rejected(e),
+            Err(e) => rejected(&self.logger, "finish_practice", e),
         }
     }
 }

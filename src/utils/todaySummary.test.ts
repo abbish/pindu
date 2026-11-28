@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { answerText, wordsSummary } from './todaySummary.ts';
+import { answerText, dialogueMaterials, wordsSummary } from './todaySummary.ts';
 import type { WordPracticeState } from '../types/study.ts';
 
 const w = (wordId: number, stepResults: boolean[], extra: Partial<WordPracticeState> = {}) =>
@@ -19,4 +19,23 @@ test('答案怎么显示', () => {
   assert.equal(answerText({ kind: 'true_false', options: [] }, 'false'), '错误');
   assert.equal(answerText({ kind: 'cloze', options: [] }, 'trash'), 'trash');
   assert.equal(answerText({ kind: 'choice', options: ['a'] }, ''), '没有作答');
+});
+
+test('dialogueMaterials：今天的短文在前、词汇本练习算词汇本、去重', () => {
+  const list = dialogueMaterials(
+    [
+      { passageId: 1, title: 'Zoo', wordBookId: null },
+      { passageId: 9, title: '动物', wordBookId: 3 },
+      { passageId: 1, title: 'Zoo', wordBookId: null },
+    ],
+    [
+      { id: 3, title: '动物' },
+      { id: 4, title: '颜色' },
+    ]
+  );
+  assert.deepEqual(list, [
+    { kind: 'passage', refId: 1, label: '《Zoo》' },
+    { kind: 'word_book', refId: 3, label: '词汇本《动物》' },
+    { kind: 'word_book', refId: 4, label: '词汇本《颜色》' },
+  ]);
 });

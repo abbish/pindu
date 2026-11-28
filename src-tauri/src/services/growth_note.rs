@@ -207,7 +207,7 @@ pub fn facts(
     let mut list: Vec<&Badge> = badges.badges.iter().collect();
     list.sort_by(|a, b| closeness(b).total_cmp(&closeness(a)));
     out.push(format!(
-        "徽章（六枚，各 {} 级：青铜、白银、黄金、铂金、钻石；离下一级近的在前）：\n{}",
+        "徽章（七枚，各 {} 级：青铜、白银、黄金、铂金、钻石；离下一级近的在前）：\n{}",
         LEVELS,
         list.iter()
             .map(|b| format!("- {}", badge_line(b)))

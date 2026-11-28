@@ -136,7 +136,28 @@ impl DialogueRepository {
         Ok(result.rows_affected() > 0)
     }
 
-    /// 同一素材最近的几次练习（新的在前，不含 `except`）
+    /// 这份素材练过几次（学生说过话的；`except` 是这一次）
+    pub async fn count_for(&self, kind: &str, ref_id: Id, except: &str) -> AppResult<i64> {
+        Ok(sqlx::query_scalar(
+            "SELECT COUNT(*) FROM dialogue_sessions WHERE kind = ? AND ref_id = ? AND id <> ? AND sentences > 0",
+        )
+        .bind(kind)
+        .bind(ref_id)
+        .bind(except)
+        .fetch_one(self.pool.as_ref())
+        .await?)
+    }
+
+    /// 删掉一次练习（开场没发出去时撤回刚插入的记录）
+    pub async fn delete(&self, id: &str) -> AppResult<()> {
+        sqlx::query("DELETE FROM dialogue_sessions WHERE id = ?")
+            .bind(id)
+            .execute(self.pool.as_ref())
+            .await?;
+        Ok(())
+    }
+
+    /// 这份素材最近几次练习（学生说过话的，新的在前；`except` 是这一次）
     pub async fn recent_for(
         &self,
         kind: &str,
@@ -146,7 +167,7 @@ impl DialogueRepository {
     ) -> AppResult<Vec<DialogueSession>> {
         let rows = sqlx::query(&format!(
             "SELECT {} FROM dialogue_sessions
-             WHERE kind = ? AND ref_id = ? AND id <> ?
+             WHERE kind = ? AND ref_id = ? AND id <> ? AND sentences > 0
              ORDER BY started_at DESC LIMIT ?",
             COLUMNS
         ))

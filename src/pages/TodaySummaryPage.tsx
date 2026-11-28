@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import { EmptyState } from '@/components/EmptyState/EmptyState';
-import { Brain, Check, CircleX, Clock, GraduationCap, ListTodo, Loader2, Mic, Target, TriangleAlert } from 'lucide-react';
+import { Brain, Check, ChevronDown, CircleX, Clock, GraduationCap, ListTodo, Loader2, MessagesSquare, Mic, Target, TriangleAlert } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { MetricCard } from '@/components/MetricCard/MetricCard';
 import { PageError } from '@/components/PageError';
 import { PracticeResultCard } from '@/components/PracticeResultCard';
@@ -16,11 +17,12 @@ import { goTodayStep, todayNextStep, todayStepLabel } from '@/hooks/usePlanPract
 import { passageService } from '@/services/passageService';
 import { practiceService } from '@/services/practiceService';
 import { studyService } from '@/services/studyService';
+import { wordBookService } from '@/services/wordbookService';
 import { planDayChatId } from '@/services/wordExplanationService';
 import { formatDate, formatDuration, localDateOf } from '@/utils/datetime';
 import { practiceKindLabel } from '@/utils/planMethod';
 import { attemptPercent, gradeOf } from '@/utils/practiceGrade';
-import { wordsSummary } from '@/utils/todaySummary';
+import { dialogueMaterials, wordsSummary, type DialogueMaterial } from '@/utils/todaySummary';
 import { cn } from '@/lib/utils';
 import { CheckpointLegend, WordList } from './PracticeResultPage';
 import { AttemptReview } from './today-summary/AttemptReview';
@@ -94,8 +96,18 @@ export const TodaySummaryPage: React.FC<TodaySummaryPageProps> = ({ planId, date
     ].sort();
     // 今天还没做的（从计划卡或日程里提前打开总结时）：标题不说「都完成了」，给个接着做的入口
     const next = day === today ? await todayNextStep(planId, plan.data.practice_content) : { step: null, remaining: 0 };
-    return { plan: plan.data, words, wordsTime, readsTime, sets, reads, nextDate: nextDates[0] ?? null, next };
+    // 对话练习（D92）：用今天学过的素材接着说；今天练了单词时带上计划里的词汇本（「素材里的词」这类内部词表不在正式列表里）
+    let books: { id: number; title: string }[] = [];
+    if (details.length > 0) {
+      const [ids, all] = await Promise.all([studyService.getStudyPlanWordBooks(planId), wordBookService.getAllWordBooks(false, 'normal')]);
+      if (ids.success && all.success) books = all.data.filter((b) => ids.data.includes(b.id)).map((b) => ({ id: b.id, title: b.title }));
+    }
+    const dialogues = dialogueMaterials(doneTasks, books);
+    return { plan: plan.data, words, wordsTime, readsTime, sets, reads, nextDate: nextDates[0] ?? null, next, dialogues };
   });
+
+  const openDialogue = (m: DialogueMaterial) =>
+    onNavigate?.('dialogue-practice', { kind: m.kind, refId: m.refId, summary: { planId: planId!, date, returnTo } });
 
   const back = () => {
     if (returnTo === 'home') onNavigate?.('home');
@@ -158,6 +170,30 @@ export const TodaySummaryPage: React.FC<TodaySummaryPageProps> = ({ planId, date
               <GraduationCap />
               AI 老师点评
             </Button>
+            {data.dialogues.length === 1 && (
+              <Button size="lg" variant="outline" onClick={() => openDialogue(data.dialogues[0])}>
+                <MessagesSquare />
+                对话练习
+              </Button>
+            )}
+            {data.dialogues.length > 1 && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button size="lg" variant="outline">
+                    <MessagesSquare />
+                    对话练习
+                    <ChevronDown />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  {data.dialogues.map((m) => (
+                    <DropdownMenuItem key={`${m.kind}-${m.refId}`} onSelect={() => openDialogue(m)}>
+                      {m.label}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
             {data.next.step && planId ? (
               <Button size="lg" onClick={() => data.next.step && goTodayStep(data.next.step, planId, onNavigate, returnTo ?? 'plan-detail')}>
                 继续：{todayStepLabel(data.next.step)}

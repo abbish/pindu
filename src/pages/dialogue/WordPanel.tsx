@@ -148,12 +148,18 @@ const SummaryCard: React.FC<{ record: DialogueSession; audio: Audio; onAgain: ()
             <Sparkles className="size-3.5" />
             好的表达
           </div>
-          {summary.highlights.map((h) => (
-            <div key={`${h.word}-${h.index}`} className="text-sm">
-              <div className="select-text">“{h.sentence}”</div>
-              {h.note && <div className="text-xs text-muted-foreground">{h.note}</div>}
-            </div>
-          ))}
+          {/* 同一句用对了几个词：只显示一次，说明合在一起 */}
+          {summary.highlights
+            .filter((h, i, all) => all.findIndex((x) => x.index === h.index) === i)
+            .map((h) => {
+              const notes = summary.highlights.filter((x) => x.index === h.index && x.note).map((x) => x.note);
+              return (
+                <div key={h.index} className="text-sm">
+                  <div className="select-text">“{h.sentence}”</div>
+                  {notes.length > 0 && <div className="text-xs text-muted-foreground">{notes.join(' ')}</div>}
+                </div>
+              );
+            })}
         </div>
       )}
       {summary.remember.length > 0 && (

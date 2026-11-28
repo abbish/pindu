@@ -39,7 +39,7 @@ export const suggestAnswersTool = defineTool({
   name: "suggest_answers",
   label: "给回答开头",
   description:
-    "When the learner may need help to answer (young learners often do; others when they seem stuck), call this once at the very end of your reply: 2-3 short English sentence starters or short answers the learner could say next, in the learner's voice, matching the question you just asked, ideally using a target word they have not used yet. At most 60 characters each. This ends your turn.",
+    "When the learner may need help to answer (young learners often do; others when they seem stuck), call this once at the very end of your reply: 2-3 short English sentence starters or short answers the learner could say next, in the learner's voice, matching the question you just asked. Do not put a target word they have not used yet into the starters: leave room for them to find it. At most 60 characters each. This ends your turn.",
   parameters: Type.Object({
     answers: Type.Array(Type.String({ maxLength: 80 }), { maxItems: 3 }),
   }),

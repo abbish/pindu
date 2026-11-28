@@ -4,6 +4,7 @@
  */
 import type { WordPracticeState } from '../types/study.ts';
 import type { PassageQuestion } from '../types/passage.ts';
+import type { DialogueKind } from '../types/dialogue.ts';
 
 export interface WordsSummary {
   total: number;
@@ -50,4 +51,31 @@ export function answerText(q: Pick<PassageQuestion, 'kind' | 'options'>, value: 
     if (i < q.options.length) return `${letter(i)}. ${q.options[i]}`;
   }
   return value;
+}
+
+/** 今天学过、可以接着做对话练习的素材 */
+export interface DialogueMaterial {
+  kind: DialogueKind;
+  refId: number;
+  /** 菜单里的名字：词汇本《x》/《短文名》 */
+  label: string;
+}
+
+/**
+ * 今天学过的素材（D92）：今天完成的短文 / 场景片段任务（词汇本的词汇练习算词汇本）+ 今天练了单词时计划里的词汇本；去重，短文在前。
+ */
+export function dialogueMaterials(
+  doneTasks: { passageId: number; title: string; wordBookId: number | null }[],
+  books: { id: number; title: string }[]
+): DialogueMaterial[] {
+  const out: DialogueMaterial[] = [];
+  const add = (m: DialogueMaterial) => {
+    if (!out.some((x) => x.kind === m.kind && x.refId === m.refId)) out.push(m);
+  };
+  for (const t of doneTasks) {
+    if (t.wordBookId) add({ kind: 'word_book', refId: t.wordBookId, label: `词汇本《${t.title}》` });
+    else add({ kind: 'passage', refId: t.passageId, label: `《${t.title}》` });
+  }
+  for (const b of books) add({ kind: 'word_book', refId: b.id, label: `词汇本《${b.title}》` });
+  return out;
 }

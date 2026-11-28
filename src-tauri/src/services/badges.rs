@@ -1,4 +1,4 @@
-//! 徽章（首页激励，D88）：六枚会升级的徽章，各 5 级（青铜 → 钻石）。
+//! 徽章（首页激励，D88）：七枚会升级的徽章，各 5 级（青铜 → 钻石）；「对话」是 D92 加的。
 //!
 //! 设计（门槛按「每周学 3–4 天、每天 20 分钟左右」估算）：
 //! - 1 级大约一两周拿到（要真的学几次，不是点一下就有），2 级约一个月，3 级约三个月，4 级约半年，5 级一年左右；
@@ -23,6 +23,8 @@ pub const LEVELS: usize = 5;
 pub const HIGH_SCORE: f64 = 90.0;
 /// 读得好的跟读：分数
 pub const GOOD_READING: i64 = 80;
+/// 算数的对话练习：学生至少说了几句
+pub const DIALOGUE_MIN_SENTENCES: i64 = 5;
 
 const HOUR: i64 = 60 * 60 * 1000;
 
@@ -34,8 +36,8 @@ pub struct TrackDef {
     pub targets: [i64; LEVELS],
 }
 
-/// 六枚徽章（显示顺序）。编号写进了数据库，发布后不要改
-pub const TRACKS: [TrackDef; 6] = [
+/// 七枚徽章（显示顺序）。编号写进了数据库，发布后不要改
+pub const TRACKS: [TrackDef; 7] = [
     TrackDef {
         id: "habit",
         name: "好习惯",
@@ -78,6 +80,13 @@ pub const TRACKS: [TrackDef; 6] = [
         unit: "句",
         targets: [20, 80, 200, 500, 1000],
     },
+    TrackDef {
+        id: "dialogue",
+        name: "对话",
+        description: "和 AI 老师对话练习，说了 5 句以上、用上了练习词汇，同一份素材一天只算一次",
+        unit: "次",
+        targets: [2, 8, 20, 40, 80],
+    },
 ];
 
 /// 某一级在数据库里的编号
@@ -88,7 +97,7 @@ pub fn level_id(track: &str, level: usize) -> String {
 /// 每枚徽章的进展：按日期排好的 (日期, 加多少)
 pub type Series = Vec<(NaiveDate, i64)>;
 
-/// 从汇总的原始数据算六枚徽章各自的进展（纯函数）；`good_readings` 是读得好的跟读的日期
+/// 从汇总的原始数据算各枚徽章的进展（纯函数）；`good_readings` 是读得好的跟读的日期
 pub fn series(input: &GrowthInput, good_readings: &[String]) -> HashMap<&'static str, Series> {
     let date = |s: &str| crate::time::parse_date(s);
     let ones = |mut dates: Vec<NaiveDate>| -> Series {
@@ -159,6 +168,10 @@ pub fn series(input: &GrowthInput, good_readings: &[String]) -> HashMap<&'static
         (
             "speak",
             ones(good_readings.iter().filter_map(|d| date(d)).collect()),
+        ),
+        (
+            "dialogue",
+            ones(input.dialogues.iter().filter_map(|d| date(d)).collect()),
         ),
     ])
 }
@@ -405,7 +418,7 @@ mod tests {
         let pool = crate::test_support::memory_pool().await;
         let service = BadgeService::new(pool.clone());
         let first = service.overview().await.unwrap();
-        assert_eq!(first.total, 30);
+        assert_eq!(first.total, 35);
         assert_eq!(first.earned, 0);
 
         let fx = crate::test_support::seed_schedule(&pool, 1).await;
@@ -432,5 +445,34 @@ mod tests {
         assert_eq!(service.mark_seen(&["speak".into()]).await.unwrap(), 1);
         let after = service.overview().await.unwrap();
         assert!(!badge(&after.badges, "speak").is_new);
+    }
+
+    #[tokio::test]
+    async fn dialogue_badge_counts_real_practice_once_per_material_and_day() {
+        let pool = crate::test_support::memory_pool().await;
+        let used = r#"[{"word":"zoo","form":"zoo","sentence":"I went to the zoo.","at":"x"}]"#;
+        // (id, 素材, 句数, 用上的词, 开始时刻)
+        let rows = [
+            ("a", 1, 6, used, "2026-11-27T02:00:00.000Z"),
+            ("b", 1, 8, used, "2026-11-27T03:00:00.000Z"), // 同一份素材同一天：不重复算
+            ("c", 2, 3, used, "2026-11-27T04:00:00.000Z"), // 只说了 3 句：不算
+            ("d", 3, 9, "[]", "2026-11-27T05:00:00.000Z"), // 没用上练习词汇：不算
+            ("e", 1, 5, used, "2026-11-28T02:00:00.000Z"), // 第二天又练：算
+        ];
+        for (id, ref_id, sentences, uses, at) in rows {
+            sqlx::query("INSERT INTO dialogue_sessions (id, kind, ref_id, title, uses, sentences, started_at, updated_at) VALUES (?, 'passage', ?, 't', ?, ?, ?, ?)")
+                .bind(id)
+                .bind(ref_id)
+                .bind(uses)
+                .bind(sentences)
+                .bind(at)
+                .bind(at)
+                .execute(pool.as_ref())
+                .await
+                .unwrap();
+        }
+        let now = BadgeService::new(pool.clone()).overview().await.unwrap();
+        let dialogue = badge(&now.badges, "dialogue");
+        assert_eq!((dialogue.current, dialogue.level), (2, 1));
     }
 }
