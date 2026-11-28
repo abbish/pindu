@@ -9,6 +9,7 @@ import type {
   ExamAttemptBrief,
   ExamDetail,
   ExamPaper,
+  ExamSource,
   ExamSummary,
   PlanExamTask,
   PrototypeInfo,
@@ -18,6 +19,7 @@ import type {
   StartExamAnalysisRequest,
   StartExamGenerationRequest,
   StartExamPlanningRequest,
+  StartExamTranscriptionRequest,
   UpdateExamDirectionRequest,
   UpdateExamInfoRequest,
   UpdateExamItemRequest,
@@ -95,6 +97,18 @@ class ExamService extends BaseService {
   /** 分析样卷：结构写进出卷方向；job.result 是 ExamSampleAnalysis */
   async startAnalysis(request: StartExamAnalysisRequest): Promise<ApiResult<string>> {
     return this.executeWithLoading(() => this.client.invoke<string>('start_exam_analysis', { request }));
+  }
+
+  // ---------- 照原卷录入（D91） ----------
+
+  /** 照原卷录入：没有 examId 时新建一份录入的试卷并录全部（试卷编号在任务的 link 里）；有 examId + groupIds 时重录这几组 */
+  async startTranscription(request: StartExamTranscriptionRequest): Promise<ApiResult<string>> {
+    return this.executeWithLoading(() => this.client.invoke<string>('start_exam_transcription', { request }));
+  }
+
+  /** 照原卷录入的原卷：每页图片的地址与录入说明（AI 出的卷没有页面） */
+  async getSource(examId: number): Promise<ApiResult<ExamSource>> {
+    return this.executeWithLoading(() => this.client.invoke<ExamSource>('get_exam_source', { examId }));
   }
 
   // ---------- 模拟考试 ----------

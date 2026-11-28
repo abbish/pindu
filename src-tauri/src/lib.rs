@@ -172,6 +172,16 @@ pub fn run() {
                 }
                 Err(e) => logger.warn("APP", "无法启动视频播放服务", Some(&e.to_string())),
             }
+            // 照原卷录入的原卷页面图（核对、插图）；启动失败只影响显示原卷
+            match tauri::async_runtime::block_on(media_server::MediaServer::start(
+                dirs.data.join("exams").join("sources"),
+                logger.clone(),
+            )) {
+                Ok(server) => {
+                    app.manage(media_server::ExamSourceServer(server));
+                }
+                Err(e) => logger.warn("APP", "无法启动原卷图片服务", Some(&e.to_string())),
+            }
 
             // 立即显示窗口：启动画面写在 index.html 里，第一帧就能画出来（不设原生背景色：
             // 应用主题可以和系统不同，原生侧拿不到，设了反而让 macOS 标题栏颜色不对）
@@ -448,6 +458,7 @@ pub fn run() {
                 get_passage_words,
                 delete_passage,
                 get_exam_prototypes,
+                get_exam_source,
                 get_exams,
                 get_exam,
                 create_exam,
@@ -475,6 +486,7 @@ pub fn run() {
                 start_exam_planning,
                 start_exam_generation,
                 start_exam_analysis,
+                start_exam_transcription,
                 save_exam_recording,
                 get_exam_recording,
                 start_question_set_generation,

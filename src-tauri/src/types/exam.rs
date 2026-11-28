@@ -770,6 +770,50 @@ pub struct AddExamQuestionSetRequest {
     pub section_id: Option<Id>,
 }
 
+/// 照原卷录入（D91）：没有 `exam_id` 时新建一份录入的试卷并录全部；有 `exam_id` + `group_ids` 时重录这几组
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartExamTranscriptionRequest {
+    /// 原卷文件（PDF、图片、Word 的完整路径）；重录时不用
+    #[serde(default)]
+    pub files: Vec<String>,
+    /// 试卷名称；为空用原卷上的
+    #[serde(default)]
+    pub title: Option<String>,
+    /// 给 AI 的说明（如「答案在最后一页」「只录 2–3 页」）
+    #[serde(default)]
+    pub note: Option<String>,
+    #[serde(default)]
+    pub exam_id: Option<Id>,
+    #[serde(default)]
+    pub group_ids: Vec<Id>,
+    /// 重录时的说明（如「第 5 题的选项抄错了」）
+    #[serde(default)]
+    pub group_note: Option<String>,
+}
+
+/// 原卷的一页（界面对照原卷、裁插图用）
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExamSourcePage {
+    pub n: u32,
+    /// 本机图片地址；服务没启动或文件没了为空
+    pub url: Option<String>,
+    /// 来自哪个上传的文件
+    pub origin: String,
+    /// PDF 的第几页
+    pub origin_page: Option<u32>,
+}
+
+/// 照原卷录入的原卷：每页的图与录入说明
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExamSource {
+    pub exam_id: Id,
+    pub pages: Vec<ExamSourcePage>,
+    pub note: Option<String>,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateExamItemRequest {

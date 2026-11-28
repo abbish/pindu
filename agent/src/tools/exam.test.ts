@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { itemsProblems, normalizeExamArgs, planProblems } from './exam.ts';
+import { groupCopyProblems, itemsProblems, layoutProblems, normalizeExamArgs, paramsShapeProblems, planProblems } from './exam.ts';
 
 type Plan = Parameters<typeof planProblems>[0];
 type Items = Parameters<typeof itemsProblems>[0];
@@ -119,4 +119,85 @@ test("参数整理：拆掉 {item: [...]} 包装、数字字符串转成数字�
   });
   // 文字里的数字不动；选择题答案下标数组照样转
   assert.deepEqual(normalizeExamArgs({ stem: "2", answer: { correct: ["1", 2] } }), { stem: "2", answer: { correct: [1, 2] } });
+});
+
+// ==================== 照原卷录入 ====================
+
+type Layout = Parameters<typeof layoutProblems>[0];
+type GroupCopy = Parameters<typeof groupCopyProblems>[0];
+
+const layout = (): Layout => ({
+  title: 'Unit 3 课堂练习',
+  answerPages: [],
+  skipped: [],
+  sections: [
+    {
+      skill: 'language',
+      title: 'Section I Vocabulary',
+      groups: [{ typeName: '单项选择', instructions: 'Choose the best answer.', params: { prototype: 'select' }, count: 4, points: null, pages: [1], material: 'none' }],
+    },
+    {
+      skill: 'listening',
+      title: 'Section II Listening',
+      groups: [{ typeName: '听对话', instructions: '', params: { prototype: 'select' }, count: 2, pages: [2], material: 'script', scriptPages: [] }],
+    },
+  ],
+});
+
+test('原卷版面：合格的通过；听力要标 script、页码不能空', () => {
+  assert.deepEqual(layoutProblems(layout()), []);
+  const bad = layout();
+  bad.sections[1].groups[0].material = 'none';
+  bad.sections[0].groups[0].pages = [];
+  const p = layoutProblems(bad);
+  assert.ok(p.some(x => x.includes('听力题组的 material 要是 script')), p.join('\n'));
+  assert.ok(p.some(x => x.includes('pages 至少写一页')), p.join('\n'));
+  const empty = { ...layout(), sections: [] };
+  assert.ok(layoutProblems(empty).some(x => x.includes('skipped')));
+});
+
+const copy = (): GroupCopy => ({
+  expected_count: 2,
+  params: { prototype: 'select', options: ['T', 'F'] },
+  items: [
+    { label: '3', content: { prototype: 'select', stem: 'Lian likes leather.' }, answer: { prototype: 'select', correct: [0] }, answerFrom: 'paper' },
+    { label: '4', content: { prototype: 'select', stem: 'Linen is warm.' }, answer: { prototype: 'select', correct: [1] }, answerFrom: 'ai', figure: { page: 2, rect: [0.1, 0.1, 0.5, 0.4] } },
+  ],
+});
+
+test('照抄一组：原题号要有且不重复，插图方框要合理', () => {
+  assert.deepEqual(groupCopyProblems(copy()), []);
+  const dup = copy();
+  dup.items[1].label = '3';
+  assert.ok(groupCopyProblems(dup).some(x => x.includes('重复')));
+  const noLabel = copy();
+  noLabel.items[0].label = ' ';
+  assert.ok(groupCopyProblems(noLabel).some(x => x.includes('label')));
+  const badBox = copy();
+  badBox.items[1].figure = { page: 2, rect: [0.6, 0.1, 0.5, 0.4] };
+  assert.ok(groupCopyProblems(badBox).some(x => x.includes('figure.rect')));
+  // 原型的规则照样查（如单选只能一个答案）
+  const two = copy();
+  two.items[0].answer.correct = [0, 1];
+  assert.ok(groupCopyProblems(two).some(x => x.includes('单选')));
+});
+
+// 回归（真实模型试跑）：写作题标成 select 却带着 rubric、选词填空标成 select 带着 bank，第二遍只好编选项
+test('原卷版面：参数要和原型对得上、标题看得出的技能不能标错、有文章编号就不能说没有文章', () => {
+  assert.deepEqual(paramsShapeProblems({ prototype: 'select', options: ['T', 'F'], bank: [] }, 'g'), []);
+  const mixed = paramsShapeProblems({ prototype: 'select', bank: ['made', 'sold'], maxWords: 1 }, 'g');
+  assert.equal(mixed.length, 1);
+  assert.ok(mixed[0].includes('bank / maxWords') && mixed[0].includes('fill'), mixed[0]);
+  const bad = layout();
+  bad.sections[0].title = 'Part D Writing 写作';
+  bad.sections[0].groups[0].params = { prototype: 'select', rubric: { criteria: [{ name: '内容', max: 2 }] } } as never;
+  bad.sections[0].groups[0].materialKey = 'p1';
+  const p = layoutProblems(bad);
+  assert.ok(p.some(x => x.includes('标题看得出这部分考 writing')), p.join('\n'));
+  assert.ok(p.some(x => x.includes('却写了 rubric')), p.join('\n'));
+  assert.ok(p.some(x => x.includes('material 却是 none')), p.join('\n'));
+  // 标题同时提到几种技能时不查
+  const both = layout();
+  both.sections[0].title = 'Reading and Writing';
+  assert.ok(!layoutProblems(both).some(x => x.includes('标题看得出')));
 });

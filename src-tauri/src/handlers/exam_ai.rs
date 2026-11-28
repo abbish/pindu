@@ -4,12 +4,15 @@ use super::{agent_paths, finish};
 use crate::error::{AppError, AppResult};
 use crate::jobs::{JobLink, JobModule, JobSpec, Jobs, Lane};
 use crate::logger::Logger;
+use crate::services::agent_settings::{AgentSettingsService, AgentTaskKind};
 use crate::services::exam::ExamService;
 use crate::services::exam_analysis::{check_files, file_label, ExamAnalysisService};
 use crate::services::exam_generation::ExamGenerationService;
+use crate::services::exam_source;
+use crate::services::exam_transcription::{self, ExamTranscriptionService, TranscribeInput};
 use crate::types::exam::{
-    SaveExamRecordingRequest, StartExamAnalysisRequest, StartExamGenerationRequest,
-    StartExamPlanningRequest,
+    ExamOrigin, SaveExamRecordingRequest, StartExamAnalysisRequest, StartExamGenerationRequest,
+    StartExamPlanningRequest, StartExamTranscriptionRequest,
 };
 use serde_json::json;
 use sqlx::SqlitePool;
@@ -29,7 +32,7 @@ fn check_not_busy(app: &AppHandle, exam_id: i64) -> AppResult<()> {
     let busy = app.state::<Jobs>().list().into_iter().any(|j| {
         matches!(
             j.kind.as_str(),
-            "exam_plan" | "exam_generate" | "exam_analyze"
+            "exam_plan" | "exam_generate" | "exam_analyze" | "exam_transcribe"
         ) && matches!(
             j.status,
             crate::jobs::JobStatus::Queued | crate::jobs::JobStatus::Running
@@ -72,6 +75,7 @@ pub async fn start_exam_planning(
         let paths = agent_paths(&app)?;
         let exams = ExamService::new(pool(&app), logger(&app));
         let exam = exams.get(request.exam_id).await?;
+        ExamService::ensure_generated(&exam)?;
         exams.ensure_can_replan(request.exam_id).await?;
         check_not_busy(&app, request.exam_id)?;
         let spec = JobSpec {
@@ -116,6 +120,7 @@ pub async fn start_exam_generation(
         let paths = agent_paths(&app)?;
         let exams = ExamService::new(pool(&app), logger(&app));
         let exam = exams.get(request.exam_id).await?;
+        ExamService::ensure_generated(&exam)?;
         exams.ensure_can_regenerate(&request.group_ids).await?;
         if exam.sections.is_empty() {
             return Err(AppError::ValidationError(
@@ -169,9 +174,10 @@ pub async fn start_exam_analysis(
     let result = async {
         let paths = agent_paths(&app)?;
         let files = check_files(&request.files)?;
-        ExamService::new(pool(&app), logger(&app))
+        let exam = ExamService::new(pool(&app), logger(&app))
             .get(request.exam_id)
             .await?;
+        ExamService::ensure_generated(&exam)?;
         check_not_busy(&app, request.exam_id)?;
         let spec = JobSpec {
             kind: "exam_analyze",
@@ -199,6 +205,151 @@ pub async fn start_exam_analysis(
     }
     .await;
     finish(&log, "start_exam_analysis", result)
+}
+
+/// 照原卷录入（后台任务 exam_transcribe，D91）：没有 examId 时新建一份录入的试卷，把原卷原样录进来；
+/// 有 examId + groupIds 时重录这几组。返回任务编号；新建的试卷编号在任务的 link 与 result 里
+#[tauri::command]
+pub async fn start_exam_transcription(
+    app: AppHandle,
+    request: StartExamTranscriptionRequest,
+) -> AppResult<String> {
+    let log = app.state::<Logger>();
+    log.api_request(
+        "start_exam_transcription",
+        Some(&format!(
+            "exam_id: {:?}, files: {}, groups: {:?}, note: {} chars",
+            request.exam_id,
+            request.files.len(),
+            request.group_ids,
+            request
+                .note
+                .as_deref()
+                .or(request.group_note.as_deref())
+                .map(str::len)
+                .unwrap_or(0)
+        )),
+    );
+    let result = async {
+        let paths = agent_paths(&app)?;
+        let data_dir = crate::app_paths::dirs(&app).data;
+        let model = AgentSettingsService::new(pool(&app), logger(&app))
+            .model_for(AgentTaskKind::Exam, None)
+            .await?;
+        let note_too_long = [&request.note, &request.group_note].iter().any(|n| {
+            n.as_deref()
+                .is_some_and(|n| n.trim().chars().count() > exam_transcription::NOTE_MAX)
+        });
+        if note_too_long {
+            return Err(AppError::ValidationError(format!(
+                "说明最多 {} 个字",
+                exam_transcription::NOTE_MAX
+            )));
+        }
+        let svc = ExamTranscriptionService::new(pool(&app), logger(&app));
+        let (exam_id, title, files) = match request.exam_id {
+            None => {
+                let files = exam_source::check_files(&request.files)?;
+                if exam_source::needs_vision(&files) {
+                    ensure_sees_images(&paths, &model).await?;
+                }
+                let exam = svc.create(request.title.as_deref()).await?;
+                (
+                    exam.summary.id,
+                    format!("录入试卷 · {}", file_label(&files)),
+                    files,
+                )
+            }
+            Some(exam_id) => {
+                let exams = ExamService::new(pool(&app), logger(&app));
+                let exam = exams.get(exam_id).await?;
+                if exam.summary.origin != ExamOrigin::Transcribed {
+                    return Err(AppError::ValidationError(
+                        "这份试卷不是照原卷录入的".to_string(),
+                    ));
+                }
+                if request.group_ids.is_empty() {
+                    return Err(AppError::ValidationError("请选择要重录的题组".to_string()));
+                }
+                exams.ensure_can_regenerate(&request.group_ids).await?;
+                check_not_busy(&app, exam_id)?;
+                if exam.source_pages.unwrap_or(0) > 0 {
+                    ensure_sees_images(&paths, &model).await?;
+                }
+                (
+                    exam_id,
+                    format!("重录 · {}", exam.summary.title),
+                    Vec::new(),
+                )
+            }
+        };
+        let spec = JobSpec {
+            kind: "exam_transcribe",
+            module: Some(JobModule::Exams),
+            title,
+            lane: Lane::Agent,
+            detached: true,
+            link: Some(exam_link(exam_id)),
+        };
+        let input = TranscribeInput {
+            title_given: request
+                .title
+                .as_deref()
+                .is_some_and(|t| !t.trim().is_empty()),
+            note: request
+                .note
+                .as_deref()
+                .map(str::trim)
+                .filter(|n| !n.is_empty())
+                .map(str::to_string),
+            files,
+        };
+        let id = app.state::<Jobs>().spawn(spec, move |ctx| async move {
+            let progress = |done: u64, total: u64, stage: String| {
+                ctx.progress(done, total);
+                ctx.stage(stage);
+            };
+            if request.exam_id.is_some() {
+                svc.retranscribe(
+                    exam_id,
+                    &request.group_ids,
+                    request.group_note.as_deref(),
+                    &paths,
+                    &data_dir,
+                    || ctx.is_cancelled(),
+                    progress,
+                )
+                .await
+            } else {
+                svc.transcribe(
+                    exam_id,
+                    &input,
+                    &paths,
+                    &data_dir,
+                    || ctx.is_cancelled(),
+                    progress,
+                )
+                .await
+            }
+        });
+        Ok(id)
+    }
+    .await;
+    finish(&log, "start_exam_transcription", result)
+}
+
+/// 照原卷录入要看原卷页面：模型不能看图时在开始前就拒绝
+async fn ensure_sees_images(
+    paths: &crate::agent::AgentPaths,
+    model: &crate::types::AIModelConfig,
+) -> AppResult<()> {
+    if !crate::services::material_read::model_sees_images(paths, model).await {
+        return Err(AppError::ValidationError(format!(
+            "现在用的模型「{}」不能看图片，照原卷录入要看原卷的页面。请在「设置 → AI 任务」给「试卷」换一个能看图片的模型（模型列表里带图片图标的）",
+            model.display_name
+        )));
+    }
+    Ok(())
 }
 
 /// 保存一道口头作答的录音（16kHz 单声道 16 位 PCM 的 base64），返回文件名

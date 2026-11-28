@@ -20,6 +20,7 @@ pub mod exam_attempt;
 pub mod exam_generation;
 pub mod exam_grading;
 pub mod exam_source;
+pub mod exam_transcription;
 pub mod growth;
 pub mod growth_note;
 pub mod lan_export;

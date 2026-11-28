@@ -66,6 +66,131 @@ pub fn exam_analyze_task(profile: &PromptProfile) -> AgentTask {
     }
 }
 
+pub fn exam_transcribe_layout_task(profile: &PromptProfile) -> AgentTask {
+    AgentTask {
+        name: "exam-transcribe-layout",
+        system_prompt: prompts::system_prompt(PromptTask::ExamTranscribeLayout, profile, &[]),
+        tools: &[
+            // 读原卷用的只读工具（只能看这份试卷的页面目录）
+            "list_material",
+            "view_image",
+            "read_text",
+            "submit_exam_layout",
+        ],
+        // 要看完全部页面、数清题数、判断作答原型
+        default_thinking: "medium",
+    }
+}
+
+pub fn exam_transcribe_group_task(profile: &PromptProfile) -> AgentTask {
+    AgentTask {
+        name: "exam-transcribe-group",
+        system_prompt: prompts::system_prompt(PromptTask::ExamTranscribeGroup, profile, &[]),
+        tools: &[
+            // 读原卷用的只读工具（只能看这份试卷的页面目录）
+            "list_material",
+            "view_image",
+            "read_text",
+            "submit_exam_group_copy",
+        ],
+        // 主要是照抄；没有答案页时要自己做题
+        default_thinking: "low",
+    }
+}
+
+/// 在原卷页面目录里跑一个只交一次 `submit_*` 的任务，返回提交的参数
+#[allow(clippy::too_many_arguments)]
+pub async fn run_submit_in(
+    paths: &AgentPaths,
+    task: &AgentTask,
+    model: &AIModelConfig,
+    workspace: &TaskWorkspace,
+    message: &str,
+    tool: &str,
+    logger: &Logger,
+    cancelled: impl Fn() -> bool,
+    empty: &str,
+) -> AppResult<Value> {
+    let run = run_task_in(
+        paths,
+        task,
+        model,
+        message,
+        logger,
+        Some(workspace),
+        cancelled,
+        |_| {},
+    )
+    .await?;
+    let submission = run
+        .outcome
+        .last_successful_call(tool)
+        .ok_or_else(|| AppError::ExternalServiceError(empty.to_string()))?;
+    Ok(submission.details.clone())
+}
+
+pub fn transcribe_layout_message(pages: &str, note: &str, prototypes: &str) -> String {
+    prompts::message(
+        MessageTemplate::ExamTranscribeLayout,
+        &[("pages", pages), ("note", note), ("prototypes", prototypes)],
+    )
+}
+
+/// 照抄一组题的消息
+pub struct GroupCopySpec<'a> {
+    pub pages: &'a str,
+    pub section: &'a str,
+    pub skill: &'a str,
+    pub type_name: &'a str,
+    pub prototype: &'a str,
+    pub count: u32,
+    pub labels: &'a str,
+    pub group_pages: &'a str,
+    pub answer_pages: &'a str,
+    pub instructions: &'a str,
+    pub params: &'a str,
+    pub material: &'a str,
+    pub note: &'a str,
+    pub feedback: &'a str,
+    pub prototypes: &'a str,
+}
+
+pub fn transcribe_group_message(spec: &GroupCopySpec) -> String {
+    let count = spec.count.to_string();
+    prompts::message(
+        MessageTemplate::ExamTranscribeGroup,
+        &[
+            ("pages", spec.pages),
+            ("section", spec.section),
+            ("skill", spec.skill),
+            ("type_name", spec.type_name),
+            ("prototype", spec.prototype),
+            ("count", &count),
+            ("labels", non_empty_or(spec.labels, "原卷没有标")),
+            ("group_pages", spec.group_pages),
+            ("answer_pages", non_empty_or(spec.answer_pages, "没有")),
+            (
+                "instructions",
+                non_empty_or(spec.instructions, "原卷没有印"),
+            ),
+            ("params", spec.params),
+            ("material", spec.material),
+            ("note", spec.note),
+            ("feedback", spec.feedback),
+            ("prototypes", spec.prototypes),
+        ],
+    )
+}
+
+/// 模板里变量为空的整行会删掉：要留着这一行时给一个说法
+fn non_empty_or<'a>(value: &'a str, fallback: &'a str) -> &'a str {
+    if value.trim().is_empty() {
+        fallback
+    } else {
+        value
+    }
+}
+
 /// 出卷方向写成给模型看的几行
 pub fn direction_text(direction: &ExamDirection) -> String {
     let mut lines = Vec::new();
@@ -284,6 +409,47 @@ mod tests {
         assert!(
             !text.contains("{{") && !text.contains("上次提交的问题"),
             "{text}"
+        );
+    }
+
+    #[test]
+    fn transcribe_messages_keep_pages_and_say_what_is_missing() {
+        let layout = transcribe_layout_message("- p001.png：第 1 页", "", "- `select`");
+        assert!(layout.contains("- p001.png：第 1 页") && layout.contains("- `select`"));
+        assert!(
+            !layout.contains("学习者的说明") && !layout.contains("{{"),
+            "{layout}"
+        );
+        let group = transcribe_group_message(&GroupCopySpec {
+            pages: "- p001.png：第 1 页",
+            section: "Section I",
+            skill: "语言知识",
+            type_name: "单项选择",
+            prototype: "select",
+            count: 4,
+            labels: "",
+            group_pages: "1",
+            answer_pages: "",
+            instructions: "",
+            params: "{\"prototype\":\"select\"}",
+            material: "这一组没有单独的文章，不用写 material。",
+            note: "答案在最后一页",
+            feedback: "",
+            prototypes: "- `select`",
+        });
+        // 空的几项写明「没有」，不让整行消失（模型会以为漏给了）
+        for want in [
+            "原题号：原卷没有标",
+            "答案页：没有",
+            "作答说明（原卷）：原卷没有印",
+            "题数：4",
+            "答案在最后一页",
+        ] {
+            assert!(group.contains(want), "缺「{want}」：\n{group}");
+        }
+        assert!(
+            !group.contains("上次提交的问题") && !group.contains("{{"),
+            "{group}"
         );
     }
 

@@ -5,7 +5,7 @@ import { defineTool } from "@earendil-works/pi-coding-agent";
 import { Type, type Static } from "typebox";
 import { PDFiumLibrary } from "@hyzyla/pdfium/inline";
 import { encode } from "fast-png";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, extname, join } from "node:path";
 
 const IMAGE_TYPES: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif" };
@@ -48,6 +48,30 @@ async function withPdf<T>(path: string, fn: (doc: Awaited<ReturnType<PDFiumLibra
   } finally {
     doc.destroy();
   }
+}
+
+/** 页面图的文件名：p001.png、p002.png……（照原卷录入的页码从 1 开始，跨文件连续） */
+export const pageImageName = (n: number) => `p${String(n).padStart(3, "0")}.png`;
+
+/**
+ * 把 PDF 的每一页存成图片（照原卷录入，D91）：从编号 `first` 开始依次存成 p<NNN>.png；
+ * 文字层有内容的页另存 p<NNN>.txt（模型核对拼写、Rust 比对原文用）。返回页数
+ */
+export async function renderPdfPages(pdf: string, outDir: string, first: number, scale = 2): Promise<number> {
+  mkdirSync(outDir, { recursive: true });
+  return withPdf(pdf, async (doc) => {
+    const count = doc.getPageCount();
+    for (let i = 0; i < count; i++) {
+      const page = doc.getPage(i);
+      const img = await page.render({ scale, render: "bitmap" });
+      const png = encode({ width: img.width, height: img.height, data: img.data, channels: 4 });
+      const name = pageImageName(first + i);
+      writeFileSync(join(outDir, name), png);
+      const pageText = page.getText().replace(/\r\n/g, "\n").trim();
+      if (pageText.length >= 20) writeFileSync(join(outDir, name.replace(/\.png$/, ".txt")), pageText);
+    }
+    return count;
+  });
 }
 
 export const listMaterialTool = defineTool({

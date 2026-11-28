@@ -479,4 +479,209 @@ export const submitExamSampleTool = defineTool({
   },
 });
 
-export const EXAM_TOOLS = [submitExamPlanTool, submitExamPassageTool, submitExamItemsTool, submitExamGradeTool, submitExamSampleTool];
+// ==================== 照原卷录入（D91） ====================
+// 第一遍 submit_exam_layout：整份原卷的版面（部分、题组、题数、在哪几页、答案页、没录的部分）；
+// 第二遍 submit_exam_group_copy：一组题照原卷抄下来（原题号、题干、选项、答案与来源、插图、文章或听力原文）。
+
+const Rect = Type.Array(Type.Number({ minimum: 0, maximum: 1 }), {
+  minItems: 4,
+  maxItems: 4,
+  description: "[x0, y0, x1, y1] as fractions of the page width / height (0 = left / top, 1 = right / bottom)",
+});
+const FigureSchema = Type.Object({
+  page: Type.Integer({ minimum: 1, description: "page number (p003.png is page 3)" }),
+  rect: Rect,
+});
+
+const LayoutGroup = Type.Object({
+  typeName: Type.String({ description: "short name of this question type as the paper calls it (e.g. 单项选择 / Choose the best answer)" }),
+  instructions: Type.String({ description: "the instructions printed for this group, copied exactly (Chinese and English as printed); empty if none" }),
+  params: Params,
+  count: Type.Integer({ description: "how many questions (blanks for fill-in) this group has on the paper" }),
+  points: Type.Optional(Type.Union([Type.Number(), Type.Null()], { description: "points per question if printed; null if the paper does not say" })),
+  pages: Type.Array(Type.Integer({ minimum: 1 }), { description: "pages where this group is printed" }),
+  labels: Type.Optional(Type.String({ description: "the question numbers as printed, e.g. 1-4 or 21-25" })),
+  material: Type.Union([Type.Literal("none"), Type.Literal("passage"), Type.Literal("script")], {
+    description: "passage: a reading text printed with this group; script: listening (the transcript to read aloud); none: no separate text",
+  }),
+  materialKey: Type.Optional(Type.String({ description: "the same key for groups that share one passage or listening script" })),
+  scriptPages: Type.Optional(Type.Array(Type.Integer({ minimum: 1 }), { description: "listening: pages where the transcript is printed; empty if the paper has none" })),
+  plays: Type.Optional(Type.Union([Type.Integer(), Type.Null()], { description: "listening: times the recording is played, if printed" })),
+});
+
+const LayoutSection = Type.Object({
+  skill: SkillLit,
+  title: Type.String({ description: "section heading copied as printed" }),
+  instructions: Type.Optional(Type.String({ description: "text printed under the heading that is not a question (reference word tables, grammar summaries, notes), copied as Markdown; tables stay tables" })),
+  timeLimitSec: Type.Optional(Type.Union([Type.Integer(), Type.Null()], { description: "only if a time is printed for this section" })),
+  groups: Type.Array(LayoutGroup),
+});
+
+const LayoutParams = Type.Object({
+  title: Type.String({ description: "the paper's title as printed (or a short description if it has none)" }),
+  sections: Type.Array(LayoutSection),
+  answerPages: Type.Array(Type.Integer({ minimum: 1 }), { description: "pages with the answer key; empty if the paper has none" }),
+  skipped: Type.Array(
+    Type.Object({ what: Type.String({ description: "which questions, e.g. 第 10 题 / Part E" }), why: Type.String({ description: "why it cannot be answered on a computer, e.g. 要涂色" }) }),
+    { description: "questions that cannot be done on a computer and were left out; empty if none" },
+  ),
+  note: Type.Optional(Type.String({ description: "for the learner, in Chinese, one or two sentences: anything unclear about the whole paper; empty if nothing" })),
+});
+type LayoutT = Static<typeof LayoutParams>;
+
+/** 每种原型能写的参数（照原卷录入时模型常把别的原型的参数混进来，比如 prototype 写 select、却带着 bank / rubric） */
+const PARAM_KEYS: Record<string, string[]> = {
+  select: ["options", "multi", "partial"],
+  match: ["bank", "reuse"],
+  fill: ["layout", "bank", "maxWords"],
+  order: ["partial"],
+  write: ["rubric", "minWords", "maxWords"],
+  speak: ["mode", "rubric", "prepSec", "speakSec"],
+};
+
+/** params 里有别的原型才有的参数（值为空的不算） */
+export function paramsShapeProblems(params: Record<string, unknown>, at: string): string[] {
+  const proto = String(params.prototype);
+  const allowed = PARAM_KEYS[proto];
+  if (!allowed) return [];
+  const extra = Object.keys(params).filter(k => k !== "prototype" && !allowed.includes(k) && params[k] != null && !(Array.isArray(params[k]) && (params[k] as unknown[]).length === 0));
+  if (extra.length === 0) return [];
+  const owners = [...new Set(extra.flatMap(k => Object.entries(PARAM_KEYS).filter(([, keys]) => keys.includes(k)).map(([p]) => p)))];
+  return [`${at}：params.prototype 是 ${proto}，却写了 ${extra.join(" / ")}（这是 ${owners.join(" / ")} 的参数）。先想清楚学生在电脑上怎么作答，再只写那种原型的参数（选词填空用 fill + bank，写作用 write + rubric）`];
+}
+
+/** 部分标题里看得出考什么时的技能（只认一种，标题同时提到几种技能时不查） */
+const SKILL_WORDS: [string, RegExp][] = [
+  ["language", /vocabulary|grammar|词汇|语法|单词|词语|language/i],
+  ["writing", /writing|写作|作文|书面表达/i],
+  ["listening", /listening|听力/i],
+  ["speaking", /speaking|口语|朗读/i],
+  ["reading", /reading|阅读/i],
+];
+
+export function layoutProblems(layout: LayoutT): string[] {
+  const p: string[] = [];
+  if (!layout.title.trim()) p.push("缺少 title");
+  if (layout.sections.length === 0) p.push("至少要有一个部分；原卷没有能在电脑上作答的题时，把它们都写进 skipped，并在 note 里说明");
+  const keys = new Map<string, string>();
+  layout.sections.forEach((s, i) => {
+    const sat = `第 ${i + 1} 部分「${s.title}」`;
+    if (!s.title.trim()) p.push(`第 ${i + 1} 部分缺少 title`);
+    if (s.groups.length === 0) p.push(`${sat}：至少要有一组题`);
+    const named = SKILL_WORDS.filter(([, re]) => re.test(s.title)).map(([skill]) => skill);
+    if (named.length === 1 && named[0] !== s.skill) p.push(`${sat}：标题看得出这部分考 ${named[0]}，skill 却写了 ${s.skill}`);
+    s.groups.forEach((g, j) => {
+      const at = `${sat}第 ${j + 1} 组「${g.typeName}」`;
+      p.push(...paramsShapeProblems(g.params as Record<string, unknown>, at));
+      if (g.material === "none" && g.materialKey?.trim()) p.push(`${at}：写了 materialKey，material 却是 none；题目前面印着文章的，material 要写 passage`);
+      if (!g.typeName.trim()) p.push(`${at}：缺少 typeName`);
+      if (g.count < 1 || g.count > 60) p.push(`${at}：count 要在 1–60 之间`);
+      if (g.points != null && !(g.points > 0)) p.push(`${at}：points 要大于 0（没印分值时写 null）`);
+      if (g.pages.length === 0) p.push(`${at}：pages 至少写一页`);
+      if ((s.skill === "speaking") !== (g.params.prototype === "speak")) p.push(`${at}：口头作答只能放在口语部分，口语部分也只能是口头作答`);
+      if (s.skill === "listening" && g.material !== "script") p.push(`${at}：听力题组的 material 要是 script`);
+      if (s.skill !== "listening" && g.material === "script") p.push(`${at}：script 只用于听力部分`);
+      if (g.plays != null && s.skill !== "listening") p.push(`${at}：plays 只用于听力部分`);
+      const key = g.materialKey?.trim();
+      if (key) {
+        const kind = keys.get(key);
+        if (kind && kind !== g.material) p.push(`${at}：共用 materialKey「${key}」的题组 material 要一样`);
+        keys.set(key, g.material);
+      }
+      p.push(...paramsProblems(g.params, g.count, at, true));
+    });
+  });
+  return p;
+}
+
+export const submitExamLayoutTool = defineTool({
+  name: "submit_exam_layout",
+  label: "提交原卷版面",
+  description: "Submit the layout of the whole original paper (sections, question groups, counts, pages, answer pages, left-out parts) in one call.",
+  parameters: LayoutParams,
+  prepareArguments: (args: unknown) => normalizeExamArgs(args) as never,
+  async execute(_toolCallId, params) {
+    const problems = layoutProblems(params);
+    if (problems.length > 0) fail(problems);
+    return { content: [{ type: "text", text: "Accepted." }], details: params, terminate: true };
+  },
+});
+
+const CopiedItem = Type.Object({
+  label: Type.String({ description: "the question number exactly as printed, e.g. 5 / (3) / Q12" }),
+  content: Item.properties.content,
+  answer: Item.properties.answer,
+  answerFrom: Type.Union([Type.Literal("paper"), Type.Literal("ai")], { description: "paper: taken from the answer key / printed answer; ai: the paper has no answer for it and you worked it out" }),
+  explanation: Type.Optional(Type.String({ description: "only if the paper prints an explanation; otherwise omit" })),
+  doubt: Type.Optional(Type.String({ description: "in Chinese, when part of this question is hard to read or you are unsure, e.g. 选项 C 看不清：nature / natural; omit when sure" })),
+  figure: Type.Optional(FigureSchema),
+});
+
+const GroupCopyParams = Type.Object({
+  expected_count: Type.Integer({ description: "the number of questions you copied (normally the count given in the message)" }),
+  countNote: Type.Optional(Type.String({ description: "only if the paper really has a different number of questions than the message says: explain in Chinese" })),
+  prototypeNote: Type.Optional(Type.String({ description: "only if you used a different prototype than the draft because the draft does not fit how the question is answered (e.g. a writing task drafted as select): explain in Chinese" })),
+  params: Params,
+  items: Type.Array(CopiedItem),
+  material: Type.Optional(
+    Type.Union([
+      Type.Object({
+        title: Type.String({ description: "the passage title as printed, or a short description" }),
+        sentences: Type.Array(
+          Type.Object({
+            en: Type.String({ description: "one sentence copied exactly as printed; join wrapped lines" }),
+            paragraph: Type.Optional(Type.Boolean({ description: "true for the first sentence of a new paragraph" })),
+          }),
+        ),
+      }),
+      Type.Null(),
+    ], { description: "the reading passage or listening transcript, when the message asks you to copy it; otherwise omit" }),
+  ),
+  figures: Type.Optional(Type.Array(FigureSchema, { description: "pictures that belong to the whole group (not to one question)" })),
+  rubricFrom: Type.Optional(Type.Union([Type.Literal("paper"), Type.Literal("ai")], { description: "write / speak: whether the scoring criteria are printed on the paper or written by you" })),
+});
+type GroupCopyT = Static<typeof GroupCopyParams>;
+
+const rectOk = (r: number[]) => r.length === 4 && r.every(x => x >= 0 && x <= 1) && r[0] < r[2] && r[1] < r[3];
+
+export function groupCopyProblems(sub: GroupCopyT): string[] {
+  const p = paramsShapeProblems(sub.params as Record<string, unknown>, "params");
+  p.push(...itemsProblems({ expected_count: sub.expected_count, params: sub.params, items: sub.items }));
+  const labels = sub.items.map(it => it.label.trim());
+  if (labels.some(l => !l)) p.push("每道题都要写 label（原卷上的题号）");
+  else if (!distinct(labels)) p.push("label（原卷题号）重复");
+  sub.items.forEach((it, i) => {
+    if (it.figure && !rectOk(it.figure.rect)) p.push(`第 ${i + 1} 题：figure.rect 要是 [x0, y0, x1, y1]，0–1 之间且 x0 < x1、y0 < y1`);
+  });
+  (sub.figures ?? []).forEach((f, i) => {
+    if (!rectOk(f.rect)) p.push(`figures 第 ${i + 1} 个：rect 要是 [x0, y0, x1, y1]，0–1 之间且 x0 < x1、y0 < y1`);
+  });
+  if (sub.material) {
+    if (!sub.material.title.trim()) p.push("material 缺少 title");
+    if (sub.material.sentences.length === 0 || sub.material.sentences.some(s => !s.en.trim())) p.push("material 的句子不能为空");
+  }
+  return p;
+}
+
+export const submitExamGroupCopyTool = defineTool({
+  name: "submit_exam_group_copy",
+  label: "提交照抄的一组题",
+  description: "Submit ALL questions of this group copied from the original paper in one call, with the complete params and, when asked, the passage or listening transcript.",
+  parameters: GroupCopyParams,
+  prepareArguments: (args: unknown) => normalizeExamArgs(args) as never,
+  async execute(_toolCallId, params) {
+    const problems = groupCopyProblems(params);
+    if (problems.length > 0) fail(problems);
+    return { content: [{ type: "text", text: "Accepted." }], details: params, terminate: true };
+  },
+});
+
+export const EXAM_TOOLS = [
+  submitExamPlanTool,
+  submitExamPassageTool,
+  submitExamItemsTool,
+  submitExamGradeTool,
+  submitExamSampleTool,
+  submitExamLayoutTool,
+  submitExamGroupCopyTool,
+];

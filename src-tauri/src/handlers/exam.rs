@@ -6,9 +6,9 @@ use crate::error::AppResult;
 use crate::logger::Logger;
 use crate::services::exam::{self, ExamService};
 use crate::types::exam::{
-    AddExamQuestionSetRequest, CreateExamRequest, ExamDetail, ExamSummary, PrototypeInfo,
-    SaveExamOutlineRequest, UpdateExamDirectionRequest, UpdateExamInfoRequest,
-    UpdateExamItemRequest,
+    AddExamQuestionSetRequest, CreateExamRequest, ExamDetail, ExamSource, ExamSourcePage,
+    ExamSummary, PrototypeInfo, SaveExamOutlineRequest, UpdateExamDirectionRequest,
+    UpdateExamInfoRequest, UpdateExamItemRequest,
 };
 use sqlx::SqlitePool;
 use std::sync::Arc;
@@ -27,6 +27,44 @@ pub async fn get_exam_prototypes(app: AppHandle) -> AppResult<Vec<PrototypeInfo>
     let logger = app.state::<Logger>();
     logger.api_request("get_exam_prototypes", None);
     finish(&logger, "get_exam_prototypes", Ok(exam::prototypes()))
+}
+
+/// 照原卷录入的原卷：每页图片的本机地址与录入说明（核对、插图用，D91）
+#[tauri::command]
+pub async fn get_exam_source(app: AppHandle, exam_id: i64) -> AppResult<ExamSource> {
+    let logger = app.state::<Logger>();
+    logger.api_request("get_exam_source", Some(&format!("exam_id: {exam_id}")));
+    let result = async {
+        let exam = service(&app).get(exam_id).await?;
+        let data_dir = crate::app_paths::dirs(&app).data;
+        let server = app
+            .try_state::<crate::media_server::ExamSourceServer>()
+            .map(|s| s.inner().0.clone());
+        let pages_dir = crate::services::exam_source::pages_dir(&data_dir, exam_id);
+        let pages = match crate::services::exam_source::manifest(&data_dir, exam_id) {
+            Ok(m) => m
+                .pages
+                .into_iter()
+                .map(|p| ExamSourcePage {
+                    url: server
+                        .as_ref()
+                        .and_then(|s| s.url(&pages_dir.join(&p.file))),
+                    n: p.n,
+                    origin: p.origin,
+                    origin_page: p.origin_page,
+                })
+                .collect(),
+            // AI 出的卷、或原卷文件已经没了：没有页面
+            Err(_) => Vec::new(),
+        };
+        Ok(ExamSource {
+            exam_id,
+            pages,
+            note: exam.source_note,
+        })
+    }
+    .await;
+    finish(&logger, "get_exam_source", result)
 }
 
 /// 试卷库：全部试卷（最近改过的在前）

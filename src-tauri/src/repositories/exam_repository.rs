@@ -6,7 +6,7 @@ use crate::repositories::tag_repository::TagRepository;
 use crate::types::common::Id;
 use crate::types::exam::{
     AnswerFrom, ExamDirection, ExamGroupDetail, ExamItem, ExamOrigin, ExamScale, ExamSectionDetail,
-    ExamSummary, GroupMaterial, ItemDraft, ItemSource, OutlineGroup, OutlineSection, Skill,
+    ExamSummary, Figure, GroupMaterial, ItemDraft, ItemSource, OutlineGroup, OutlineSection, Skill,
 };
 use crate::types::material::MaterialKind;
 use serde::de::DeserializeOwned;
@@ -695,6 +695,56 @@ impl ExamRepository {
             .execute(&mut *conn)
             .await?;
         }
+        Ok(())
+    }
+
+    /// 照原卷录入：这组在原卷的页码与插图（大纲修改不动它们）
+    pub async fn set_group_source_conn(
+        conn: &mut SqliteConnection,
+        group_id: Id,
+        pages: &[u32],
+        figures: &[Figure],
+    ) -> AppResult<()> {
+        sqlx::query("UPDATE exam_groups SET pages = ?, figures = ? WHERE id = ?")
+            .bind((!pages.is_empty()).then(|| json(&pages)).transpose()?)
+            .bind((!figures.is_empty()).then(|| json(&figures)).transpose()?)
+            .bind(group_id)
+            .execute(&mut *conn)
+            .await?;
+        Ok(())
+    }
+
+    /// 照原卷录入：原卷上这组的题数和第一遍数的不一样时，以照抄的为准
+    pub async fn set_group_count_conn(
+        conn: &mut SqliteConnection,
+        group_id: Id,
+        count: u32,
+    ) -> AppResult<()> {
+        sqlx::query("UPDATE exam_groups SET count = ? WHERE id = ?")
+            .bind(i64::from(count))
+            .bind(group_id)
+            .execute(&mut *conn)
+            .await?;
+        Ok(())
+    }
+
+    /// 照原卷录入：标成录入的试卷，记下录入说明与原卷页数
+    pub async fn set_transcribed_conn(
+        conn: &mut SqliteConnection,
+        exam_id: Id,
+        source_note: Option<&str>,
+        source_pages: u32,
+    ) -> AppResult<()> {
+        sqlx::query(
+            "UPDATE exams SET origin = 'transcribed', source_note = ?, source_pages = ?, updated_at = ?
+             WHERE id = ?",
+        )
+        .bind(source_note.map(str::trim).filter(|s| !s.is_empty()))
+        .bind(i64::from(source_pages))
+        .bind(crate::time::now_utc())
+        .bind(exam_id)
+        .execute(&mut *conn)
+        .await?;
         Ok(())
     }
 

@@ -575,6 +575,38 @@ export interface StartExamAnalysisRequest {
   files: string[];
 }
 
+/** 照原卷录入：没有 examId 时新建一份录入的试卷并录全部；有 examId + groupIds 时重录这几组 */
+export interface StartExamTranscriptionRequest {
+  /** 原卷文件路径（PDF、图片、Word）；重录时不用 */
+  files?: string[];
+  /** 试卷名称；为空用原卷上的 */
+  title?: string | null;
+  /** 给 AI 的说明（如「答案在最后一页」） */
+  note?: string | null;
+  examId?: Id | null;
+  groupIds?: Id[];
+  /** 重录时的说明（如「第 5 题的选项抄错了」） */
+  groupNote?: string | null;
+}
+
+/** 原卷的一页 */
+export interface ExamSourcePage {
+  n: number;
+  /** 本机图片地址；服务没启动或文件没了为空 */
+  url: string | null;
+  /** 来自哪个上传的文件 */
+  origin: string;
+  /** PDF 的第几页 */
+  originPage: number | null;
+}
+
+/** 照原卷录入的原卷：每页的图与录入说明 */
+export interface ExamSource {
+  examId: Id;
+  pages: ExamSourcePage[];
+  note: string | null;
+}
+
 /** 样卷的分析结果（job.result） */
 export interface ExamSampleAnalysis {
   structure: string;

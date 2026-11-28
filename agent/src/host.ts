@@ -8,6 +8,7 @@ import { getBuiltinModels, getBuiltinProviders } from "@earendil-works/pi-ai/pro
 import { type BuiltinCatalog, type RedLarkAgentConfig, toPiModelsJson } from "./config.ts";
 import { buildCatalog } from "./catalog.ts";
 import redlarkTools from "./tools/index.ts";
+import { renderPdfPages } from "./tools/material.ts";
 
 // 桌面应用内运行：默认离线（不查版本、不刷新远端模型目录）、不发遥测
 process.env.PI_OFFLINE ??= "1";
@@ -78,6 +79,21 @@ if (forkAt >= 0) {
   }
   await new Promise<void>(resolve => process.stdout.write(JSON.stringify({ id }), () => resolve()));
   process.exit(0);
+}
+
+// 原卷页面图（照原卷录入）：`--redlark-render-pages <PDF> <输出目录> <第一页的编号>`，
+// 每页存成 p<NNN>.png（有文字层的另存 p<NNN>.txt），输出 `{"pages": 页数}`
+const renderAt = process.argv.indexOf("--redlark-render-pages");
+if (renderAt >= 0) {
+  const [pdf, outDir, first] = process.argv.slice(renderAt + 1, renderAt + 4);
+  try {
+    const pages = await renderPdfPages(pdf, outDir, Number(first) || 1);
+    await new Promise<void>(resolve => process.stdout.write(JSON.stringify({ pages }), () => resolve()));
+    process.exit(0);
+  } catch (e) {
+    process.stderr.write(`${e instanceof Error ? e.message : String(e)}\n`);
+    process.exit(1);
+  }
 }
 
 const configPath = process.env.REDLARK_AGENT_CONFIG;

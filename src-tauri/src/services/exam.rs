@@ -249,6 +249,17 @@ impl ExamService {
         Ok(())
     }
 
+    /// AI 规划、出题、读样卷只用于 AI 出的卷：照原卷录入的试卷内容来自原卷，录得不对时重录那一组（D91）
+    pub fn ensure_generated(exam: &ExamDetail) -> AppResult<()> {
+        if exam.summary.origin == crate::types::exam::ExamOrigin::Transcribed {
+            return Err(AppError::ValidationError(
+                "这份试卷是照原卷录入的，不能让 AI 规划或出题。哪一组录得不对，可以重新录那一组"
+                    .to_string(),
+            ));
+        }
+        Ok(())
+    }
+
     /// 重出指定的题组前：考过的组不能重出
     pub async fn ensure_can_regenerate(&self, group_ids: &[Id]) -> AppResult<()> {
         let mut conn = self.pool.acquire().await?;

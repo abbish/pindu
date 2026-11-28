@@ -210,7 +210,7 @@ pub async fn model_sees_images(paths: &AgentPaths, model: &AIModelConfig) -> boo
 }
 
 /// 小写英文词序列（只留字母数字与撇号），用于原文核对
-fn tokens(text: &str) -> Vec<String> {
+pub(crate) fn tokens(text: &str) -> Vec<String> {
     text.to_lowercase()
         .replace(['’', '‘'], "'")
         .split(|c: char| !(c.is_ascii_alphanumeric() || c == '\''))
@@ -223,7 +223,7 @@ fn tokens(text: &str) -> Vec<String> {
 /// 句子的词是否按顺序出现在文字层里。排版讲义的文字层常把注释、译文、整个侧栏插进句子中间：
 /// 夹着的零星几个词（注释）不限，大段插入（侧栏、跨栏）最多两处、每处不超过 300 个词——
 /// 这样分栏的真句子认得出来，从全文零散凑出的编造句子认不出来
-fn appears_in(sentence: &[String], source: &[String]) -> bool {
+pub(crate) fn appears_in(sentence: &[String], source: &[String]) -> bool {
     const SMALL_GAP: usize = 6;
     const MAX_GAP: usize = 300;
     const MAX_BIG_GAPS: usize = 2;

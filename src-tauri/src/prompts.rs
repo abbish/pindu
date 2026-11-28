@@ -361,10 +361,12 @@ pub enum PromptTask {
     ExamItems,
     ExamGrade,
     ExamAnalyze,
+    ExamTranscribeLayout,
+    ExamTranscribeGroup,
 }
 
 impl PromptTask {
-    pub const ALL: [PromptTask; 30] = [
+    pub const ALL: [PromptTask; 32] = [
         PromptTask::Extract,
         PromptTask::Generate,
         PromptTask::Phonics,
@@ -395,6 +397,8 @@ impl PromptTask {
         PromptTask::ExamItems,
         PromptTask::ExamGrade,
         PromptTask::ExamAnalyze,
+        PromptTask::ExamTranscribeLayout,
+        PromptTask::ExamTranscribeGroup,
     ];
 
     pub fn key(self) -> &'static str {
@@ -429,6 +433,8 @@ impl PromptTask {
             PromptTask::ExamItems => "exam_items",
             PromptTask::ExamGrade => "exam_grade",
             PromptTask::ExamAnalyze => "exam_analyze",
+            PromptTask::ExamTranscribeLayout => "exam_transcribe_layout",
+            PromptTask::ExamTranscribeGroup => "exam_transcribe_group",
         }
     }
 
@@ -464,6 +470,8 @@ impl PromptTask {
             PromptTask::ExamItems => "试卷：出题",
             PromptTask::ExamGrade => "试卷：写作与口语评分",
             PromptTask::ExamAnalyze => "试卷：分析样卷",
+            PromptTask::ExamTranscribeLayout => "试卷：照原卷录入（看版面）",
+            PromptTask::ExamTranscribeGroup => "试卷：照原卷录入（照抄一组）",
         }
     }
 
@@ -501,6 +509,12 @@ impl PromptTask {
             PromptTask::ExamItems => include_str!("prompts/agent/exam_items.md"),
             PromptTask::ExamGrade => include_str!("prompts/agent/exam_grade.md"),
             PromptTask::ExamAnalyze => include_str!("prompts/agent/exam_analyze.md"),
+            PromptTask::ExamTranscribeLayout => {
+                include_str!("prompts/agent/exam_transcribe_layout.md")
+            }
+            PromptTask::ExamTranscribeGroup => {
+                include_str!("prompts/agent/exam_transcribe_group.md")
+            }
         }
     }
 }
@@ -688,6 +702,8 @@ pub enum MessageTemplate {
     ExamPassage,
     ExamItems,
     ExamGrade,
+    ExamTranscribeLayout,
+    ExamTranscribeGroup,
 }
 
 pub fn message(template: MessageTemplate, vars: &[(&str, &str)]) -> String {
@@ -729,6 +745,12 @@ pub fn message(template: MessageTemplate, vars: &[(&str, &str)]) -> String {
         MessageTemplate::ExamPassage => include_str!("prompts/messages/exam_passage.md"),
         MessageTemplate::ExamItems => include_str!("prompts/messages/exam_items.md"),
         MessageTemplate::ExamGrade => include_str!("prompts/messages/exam_grade.md"),
+        MessageTemplate::ExamTranscribeLayout => {
+            include_str!("prompts/messages/exam_transcribe_layout.md")
+        }
+        MessageTemplate::ExamTranscribeGroup => {
+            include_str!("prompts/messages/exam_transcribe_group.md")
+        }
     };
     render(text, vars)
 }
@@ -906,6 +928,11 @@ mod tests {
             (PromptTask::ExamItems, "exam_items.md"),
             (PromptTask::ExamGrade, "exam_grade.md"),
             (PromptTask::ExamAnalyze, "exam_analyze.md"),
+            (
+                PromptTask::ExamTranscribeLayout,
+                "exam_transcribe_layout.md",
+            ),
+            (PromptTask::ExamTranscribeGroup, "exam_transcribe_group.md"),
         ];
         let stopwords = crate::agent::tasks::FOCUS_STOPWORDS;
         for preset in ["primary", "secondary", "adult"] {

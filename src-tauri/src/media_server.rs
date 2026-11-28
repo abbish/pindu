@@ -76,6 +76,11 @@ impl MediaServer {
     }
 }
 
+/// 照原卷录入的原卷页面图（`exams/sources/`）的本机服务：同一套实现、另一个根目录与令牌，
+/// 和视频分开，两边互相访问不到（D91）
+#[derive(Clone)]
+pub struct ExamSourceServer(pub MediaServer);
+
 fn encode(segment: &str) -> String {
     segment
         .bytes()
