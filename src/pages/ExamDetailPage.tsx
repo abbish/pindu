@@ -47,6 +47,7 @@ const JOB_TITLE: Record<string, string> = {
   exam_plan: '正在规划试卷',
   exam_generate: '正在出题',
   exam_analyze: '正在分析样卷',
+  exam_transcribe: '正在录入原卷',
 };
 
 const examIdOf = (job: Job) => (job.link?.params as { examId?: number } | null | undefined)?.examId;
@@ -108,7 +109,7 @@ export const ExamDetailPage: React.FC<ExamDetailPageProps> = ({ examId, tab: ini
     if (!EXAM_JOB_KINDS.includes(job.kind) || examIdOf(job) !== examId) return;
     void load();
     if (job.status === 'failed') {
-      const what = job.kind === 'exam_plan' ? '无法规划试卷' : job.kind === 'exam_generate' ? '无法出题' : '无法分析样卷';
+      const what = { exam_plan: '无法规划试卷', exam_generate: '无法出题', exam_analyze: '无法分析样卷', exam_transcribe: '无法录入原卷' }[job.kind] ?? '没有完成';
       toast.showError(what, jobErrorText(job));
       return;
     }
@@ -122,6 +123,10 @@ export const ExamDetailPage: React.FC<ExamDetailPageProps> = ({ examId, tab: ini
       else toast.showSuccess('已出好题');
     } else if (job.kind === 'exam_analyze') {
       toast.showSuccess('已分析样卷', '结构写进了出卷方向');
+    } else if (job.kind === 'exam_transcribe') {
+      const r = job.result as { failed?: number } | null;
+      if (r?.failed) toast.showError(`有 ${r.failed} 组没录好`, '在「试卷结构」里看原因，可以重录这一组');
+      else toast.showSuccess('已录好');
     }
   });
 
@@ -135,6 +140,14 @@ export const ExamDetailPage: React.FC<ExamDetailPageProps> = ({ examId, tab: ini
     const result = await examService.startGeneration({ examId, groupIds });
     setStarting(false);
     if (!result.success) toast.showError('无法开始出题', result.error);
+  };
+
+  /** 照原卷录入的试卷：重录这几组 */
+  const startRetranscribe = async (groupIds: number[]) => {
+    setStarting(true);
+    const result = await examService.startTranscription({ examId, groupIds });
+    setStarting(false);
+    if (!result.success) toast.showError('无法重录', result.error);
   };
 
   const startAnalysis = async (files: string[]): Promise<string | null> => {
@@ -175,6 +188,7 @@ export const ExamDetailPage: React.FC<ExamDetailPageProps> = ({ examId, tab: ini
   }
 
   const ready = exam.status === 'ready';
+  const transcribed = exam.origin === 'transcribed';
   const hasStructure = exam.sections.length > 0;
   const meta = [exam.examStyle, exam.skills.length > 0 ? exam.skills.map((s) => SKILL_LABEL[s]).join('、') : null, examFacts(exam)].filter(Boolean).join(' · ');
   const itemCount = exam.itemCount;
@@ -199,7 +213,8 @@ export const ExamDetailPage: React.FC<ExamDetailPageProps> = ({ examId, tab: ini
                 {hasOpenAttempt ? '接着考' : '开始考试'}
               </Button>
             ) : (
-              hasStructure && (
+              hasStructure &&
+              !transcribed && (
                 <Button onClick={() => void startGeneration()} disabled={busy || starting}>
                   {starting ? <Loader2 className="animate-spin" /> : <Sparkles />}
                   出题
@@ -253,9 +268,11 @@ export const ExamDetailPage: React.FC<ExamDetailPageProps> = ({ examId, tab: ini
           <TabsTrigger value="structure" className="gap-1.5 px-3">
             试卷结构{hasStructure && <span className="text-xs text-muted-foreground tabular-nums">{exam.groupCount}</span>}
           </TabsTrigger>
-          <TabsTrigger value="direction" className="px-3">
-            出卷方向
-          </TabsTrigger>
+          {!transcribed && (
+            <TabsTrigger value="direction" className="px-3">
+              出卷方向
+            </TabsTrigger>
+          )}
           <TabsTrigger value="records" className="px-3">
             成绩记录
           </TabsTrigger>
@@ -267,7 +284,7 @@ export const ExamDetailPage: React.FC<ExamDetailPageProps> = ({ examId, tab: ini
             titles={titles}
             busy={busy}
             onChanged={setExam}
-            onGenerate={(groupIds) => void startGeneration(groupIds)}
+            onGenerate={(groupIds) => void (transcribed ? startRetranscribe(groupIds) : startGeneration(groupIds))}
             onPlan={async () => {
               const err = await startPlanning();
               if (err) toast.showError('无法开始规划', err);
@@ -277,9 +294,11 @@ export const ExamDetailPage: React.FC<ExamDetailPageProps> = ({ examId, tab: ini
           />
         </TabsContent>
         {/* 一直挂着：切到别的页签再回来，没保存的方向与修改意见还在 */}
-        <TabsContent value="direction" forceMount className="data-[state=inactive]:hidden">
+        {!transcribed && (
+          <TabsContent value="direction" forceMount className="data-[state=inactive]:hidden">
           <ExamDirectionTab exam={exam} titles={titles} busy={busy} onChanged={setExam} onStartPlanning={startPlanning} onStartAnalysis={startAnalysis} />
-        </TabsContent>
+          </TabsContent>
+        )}
         <TabsContent value="records">
           <ExamRecordsTab examId={exam.id} reloadKey={recordsKey} onNavigate={onNavigate} />
         </TabsContent>

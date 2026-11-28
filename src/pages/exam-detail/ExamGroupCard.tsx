@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
 import { PROTOTYPE_LABEL, type ExamGroupDetail, type ExamItem, type GroupParams } from '@/types/exam';
-import { GROUP_STATUS, answerText, groupScoreText, itemPromptText, optionLetter, selectOptions } from '@/utils/examDisplay';
+import { GROUP_STATUS, TRANSCRIBED_GROUP_STATUS, answerText, itemNumberText, groupScoreText, itemPromptText, optionLetter, selectOptions } from '@/utils/examDisplay';
 import type { MaterialTitles } from './useMaterialTitles';
 
 export interface ExamGroupCardProps {
@@ -15,15 +15,19 @@ export interface ExamGroupCardProps {
   busy: boolean;
   onOpenPassage: (passageId: number, isClip: boolean) => void;
   onOpenBook: (bookId: number) => void;
-  /** 出 / 重出这一组 */
+  /** 照原卷录入的试卷：「出题」换成「重录」 */
+  transcribed?: boolean;
+  /** 出 / 重出（录入的试卷：重录）这一组 */
   onGenerate: () => void;
   onDelete: () => void;
 }
 
 /** 题组用的材料：短文可点进去；待写的新文章；词汇本 */
-const MaterialLine: React.FC<Pick<ExamGroupCardProps, 'group' | 'titles' | 'onOpenPassage' | 'onOpenBook'>> = ({ group, titles, onOpenPassage, onOpenBook }) => {
+const MaterialLine: React.FC<Pick<ExamGroupCardProps, 'group' | 'titles' | 'transcribed' | 'onOpenPassage' | 'onOpenBook'>> = ({ group, titles, transcribed, onOpenPassage, onOpenBook }) => {
   const m = group.material;
   if (m.source === 'none') return null;
+  // 录入的试卷里听力还没录到原文
+  if (m.source === 'new_passage' && transcribed) return <span>材料：缺听力原文</span>;
   if (m.source === 'new_passage') {
     return (
       <span className="truncate" title={m.brief}>
@@ -66,7 +70,7 @@ const ItemView: React.FC<{ index: number; item: ExamItem; params: GroupParams }>
   return (
     <li className="space-y-1.5 select-text">
       <div className="text-sm whitespace-pre-wrap">
-        <span className="mr-1 text-muted-foreground tabular-nums">{item.source.label?.trim() || `${index + 1}.`}</span>
+        <span className="mr-1 text-muted-foreground tabular-nums">{itemNumberText(item.source.label, index)}</span>
         {itemPromptText(item)}
       </div>
       {options.length > 0 && (
@@ -128,9 +132,10 @@ const SharedContent: React.FC<{ params: GroupParams }> = ({ params }) => {
  * 试卷结构里的一组题：题型名称、原型、分值、材料、出题状态；展开看题目与答案（只读）。
  * 出题失败时原因与「重出这一组」直接显示；其余操作在 ⋯ 里。
  */
-export const ExamGroupCard: React.FC<ExamGroupCardProps> = ({ group, titles, busy, onOpenPassage, onOpenBook, onGenerate, onDelete }) => {
+export const ExamGroupCard: React.FC<ExamGroupCardProps> = ({ group, titles, busy, transcribed, onOpenPassage, onOpenBook, onGenerate, onDelete }) => {
+  const redo = transcribed ? '重录这一组' : '重出这一组';
   const [open, setOpen] = useState(false);
-  const status = GROUP_STATUS[group.status];
+  const status = (transcribed ? TRANSCRIBED_GROUP_STATUS : GROUP_STATUS)[group.status];
   const failed = group.status === 'failed';
   const hasItems = group.items.length > 0;
 
@@ -150,7 +155,7 @@ export const ExamGroupCard: React.FC<ExamGroupCardProps> = ({ group, titles, bus
             {group.plays !== null && <span className="text-xs text-muted-foreground">最多播放 {group.plays} 遍</span>}
           </div>
           <div className="flex min-w-0 text-xs text-muted-foreground">
-            <MaterialLine group={group} titles={titles} onOpenPassage={onOpenPassage} onOpenBook={onOpenBook} />
+            <MaterialLine group={group} titles={titles} transcribed={transcribed} onOpenPassage={onOpenPassage} onOpenBook={onOpenBook} />
           </div>
           {failed && group.error && <p className="text-xs text-destructive">{group.error}</p>}
         </div>
@@ -160,7 +165,7 @@ export const ExamGroupCard: React.FC<ExamGroupCardProps> = ({ group, titles, bus
         {failed && (
           <Button size="sm" variant="outline" onClick={onGenerate} disabled={busy}>
             <RotateCw />
-            重出这一组
+            {redo}
           </Button>
         )}
         <DropdownMenu>
@@ -174,7 +179,7 @@ export const ExamGroupCard: React.FC<ExamGroupCardProps> = ({ group, titles, bus
               <>
                 <DropdownMenuItem onSelect={onGenerate} disabled={busy}>
                   {group.status === 'ready' ? <RotateCw /> : <Sparkles />}
-                  {group.status === 'ready' ? '重出这一组' : '出这一组'}
+                  {group.status === 'ready' ? redo : transcribed ? '录这一组' : '出这一组'}
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
               </>

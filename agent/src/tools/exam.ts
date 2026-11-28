@@ -240,6 +240,63 @@ export function normalizeExamArgs(value: unknown, key?: string): unknown {
   return key && NUMBER_KEYS.has(key) ? toNumber(value) : value;
 }
 
+type Obj = Record<string, unknown>;
+const isObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
+/** 有值的键（null、空数组不算） */
+const presentKeys = (o: Obj) => Object.keys(o).filter(k => o[k] != null && !(Array.isArray(o[k]) && (o[k] as unknown[]).length === 0));
+
+/** 题组参数里只属于某一种原型的字段 → 那种原型；看不出来返回 undefined */
+export function inferParamsPrototype(params: Obj): string | undefined {
+  const keys = presentKeys(params);
+  const has = (k: string) => keys.includes(k);
+  if (has("mode") || has("speakSec") || has("prepSec")) return "speak";
+  if (has("rubric")) return "write";
+  if (has("layout")) return "fill";
+  if (has("bank")) return (params.bank as unknown[]).every(isObj) ? "match" : "fill";
+  if (has("reuse")) return "match";
+  if (has("maxWords")) return "fill";
+  if (has("options") || has("multi")) return "select";
+  return undefined;
+}
+
+/** 一道题的内容字段能不能算这种原型 */
+const CONTENT_FITS: Record<string, (c: Obj) => boolean> = {
+  select: c => c.stem != null,
+  match: c => c.prompt != null && c.reference == null && c.text == null,
+  fill: c => c.blank != null,
+  order: c => Array.isArray(c.segments),
+  write: c => c.prompt != null && c.stem == null,
+  speak: c => c.prompt != null && c.stem == null,
+};
+
+/**
+ * 原型名写错了的整理（照原卷录入的两个工具用）：有的模型写对了某种原型的字段，`prototype` 却总写成联合类型里的第一种（select），
+ * 校验退回十几次也改不过来。字段明确属于另一种原型时按字段改：题组参数先改，小题的 content / answer 跟着题组改（内容字段要对得上）。
+ * 看不出来的不动，照样交给校验
+ */
+export function fixPrototypeNames(args: unknown): unknown {
+  if (!isObj(args)) return args;
+  const fixGroup = (g: Obj) => {
+    const params = g.params;
+    if (!isObj(params)) return;
+    const inferred = inferParamsPrototype(params);
+    if (inferred && inferred !== params.prototype) params.prototype = inferred;
+    const proto = String(params.prototype);
+    if (!Array.isArray(g.items)) return;
+    for (const it of g.items) {
+      if (!isObj(it) || !isObj(it.content)) continue;
+      const fits = CONTENT_FITS[proto];
+      if (it.content.prototype !== proto && fits?.(it.content)) {
+        it.content.prototype = proto;
+        if (isObj(it.answer)) it.answer.prototype = proto;
+      }
+    }
+  };
+  fixGroup(args);
+  if (Array.isArray(args.sections)) for (const s of args.sections) if (isObj(s) && Array.isArray(s.groups)) for (const g of s.groups) if (isObj(g)) fixGroup(g);
+  return args;
+}
+
 export const submitExamPlanTool = defineTool({
   name: "submit_exam_plan",
   label: "提交试卷规划",
@@ -579,6 +636,7 @@ export function layoutProblems(layout: LayoutT): string[] {
       if (g.points != null && !(g.points > 0)) p.push(`${at}：points 要大于 0（没印分值时写 null）`);
       if (g.pages.length === 0) p.push(`${at}：pages 至少写一页`);
       if ((s.skill === "speaking") !== (g.params.prototype === "speak")) p.push(`${at}：口头作答只能放在口语部分，口语部分也只能是口头作答`);
+      if (s.skill === "writing" && (g.params.prototype === "select" || g.params.prototype === "match")) p.push(`${at}：写作部分的题要学生自己写，按 write 作答（params 写 rubric）`);
       if (s.skill === "listening" && g.material !== "script") p.push(`${at}：听力题组的 material 要是 script`);
       if (s.skill !== "listening" && g.material === "script") p.push(`${at}：script 只用于听力部分`);
       if (g.plays != null && s.skill !== "listening") p.push(`${at}：plays 只用于听力部分`);
@@ -599,7 +657,7 @@ export const submitExamLayoutTool = defineTool({
   label: "提交原卷版面",
   description: "Submit the layout of the whole original paper (sections, question groups, counts, pages, answer pages, left-out parts) in one call.",
   parameters: LayoutParams,
-  prepareArguments: (args: unknown) => normalizeExamArgs(args) as never,
+  prepareArguments: (args: unknown) => fixPrototypeNames(normalizeExamArgs(args)) as never,
   async execute(_toolCallId, params) {
     const problems = layoutProblems(params);
     if (problems.length > 0) fail(problems);
@@ -646,6 +704,11 @@ const rectOk = (r: number[]) => r.length === 4 && r.every(x => x >= 0 && x <= 1)
 
 export function groupCopyProblems(sub: GroupCopyT): string[] {
   const p = paramsShapeProblems(sub.params as Record<string, unknown>, "params");
+  // 回归（真实模型试跑）：草稿把写作题标成了 select，模型写了写作的参数却不敢改原型，连续退回 12 次
+  const keys = Object.keys(sub.params).filter(k => (sub.params as Record<string, unknown>)[k] != null);
+  if (p.length > 0 && sub.params.prototype !== "write" && keys.includes("rubric") && !keys.includes("mode")) {
+    p.push("这组看起来是写作题：把 params.prototype 改成 write，每题写 prompt（照抄题目），answer 写 { prototype: write }，并在 prototypeNote 里说明草稿的原型不对。不要编选项");
+  }
   p.push(...itemsProblems({ expected_count: sub.expected_count, params: sub.params, items: sub.items }));
   const labels = sub.items.map(it => it.label.trim());
   if (labels.some(l => !l)) p.push("每道题都要写 label（原卷上的题号）");
@@ -668,7 +731,7 @@ export const submitExamGroupCopyTool = defineTool({
   label: "提交照抄的一组题",
   description: "Submit ALL questions of this group copied from the original paper in one call, with the complete params and, when asked, the passage or listening transcript.",
   parameters: GroupCopyParams,
-  prepareArguments: (args: unknown) => normalizeExamArgs(args) as never,
+  prepareArguments: (args: unknown) => fixPrototypeNames(normalizeExamArgs(args)) as never,
   async execute(_toolCallId, params) {
     const problems = groupCopyProblems(params);
     if (problems.length > 0) fail(problems);

@@ -14,6 +14,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Textarea } from '@/components/ui/textarea';
 import { InlineError } from '@/components/InlineError';
 import { PageHeader } from '@/components/PageHeader/PageHeader';
+import { usePageTitle } from '@/components/AppShell/pageTitle';
 import { JobPanel, jobErrorText } from '@/components/Jobs';
 import { useJob } from '@/hooks/useJobs';
 import { useToast } from '@/components/Toast/ToastContainer';
@@ -24,12 +25,16 @@ import { videoService } from '@/services/videoService';
 import { wordBookService } from '@/services/wordbookService';
 import { examFacts } from '@/utils/exam';
 import { PROTOTYPE_LABEL, SKILL_LABEL, type DirectionMaterial, type ExamDetail, type ExamSummary, type Skill } from '@/types/exam';
-import type { NavigateFn } from '@/navigation';
+import type { CreateExamMode, NavigateFn } from '@/navigation';
+import { TranscribeExamForm } from './create-exam/TranscribeExamForm';
 
 export interface CreateExamPageProps {
   copyFromExamId?: number;
+  /** 直接进某一种方式（不显示选择） */
+  mode?: CreateExamMode;
   onNavigate: NavigateFn;
 }
+
 
 const SKILLS: Skill[] = ['reading', 'listening', 'writing', 'speaking', 'language'];
 
@@ -170,12 +175,39 @@ const PlanReview: React.FC<{ exam: ExamDetail }> = ({ exam }) => (
 );
 
 /**
- * 新建试卷（页面，D83：审阅、调整 AI 规划本身就是主要工作）：
- * ① 出卷方向（参照的考试、技能、难度、主题、要求、素材、样卷；或照已有试卷的结构）
- * ② AI 规划：先读样卷（有的话），再写出它对这场考试的理解与结构；可以写修改意见重新规划
- * ③ 出题（后台任务），到试卷详情里看进度。离开页面后试卷作为草稿留在试卷库里，任务照常进行。
+ * 新建试卷（页面，D83：审阅、调整 AI 规划本身就是主要工作）。试卷库「新建试卷」菜单里两种：
+ * - AI 出卷：① 出卷方向（参照的考试、技能、难度、主题、要求、素材、样卷；或照已有试卷的结构）
+ *   ② AI 规划：先读样卷（有的话），再写出它对这场考试的理解与结构；可以写修改意见重新规划
+ *   ③ 出题（后台任务），到试卷详情里看进度。离开页面后试卷作为草稿留在试卷库里，任务照常进行。
+ * - 照原卷录入（D91）：见 `create-exam/TranscribeExamForm`。
  */
-export const CreateExamPage: React.FC<CreateExamPageProps> = ({ copyFromExamId, onNavigate }) => {
+export const CreateExamPage: React.FC<CreateExamPageProps> = ({ copyFromExamId, mode, onNavigate }) => {
+  const transcribe = mode === 'transcribe' && !copyFromExamId;
+  usePageTitle(transcribe ? '照原卷录入' : null);
+  const header = (
+    <PageHeader
+      title={transcribe ? '照原卷录入' : '新建试卷'}
+      actions={
+        <Button variant="ghost" onClick={() => onNavigate('exams')}>
+          <ArrowLeft />
+          试卷库
+        </Button>
+      }
+    />
+  );
+  if (transcribe) {
+    return (
+      <div className="mx-auto flex w-full max-w-[1000px] flex-col gap-6 px-8 py-7">
+        {header}
+        <TranscribeExamForm onNavigate={onNavigate} />
+      </div>
+    );
+  }
+  return <GenerateExam copyFromExamId={copyFromExamId} header={header} onNavigate={onNavigate} />;
+};
+
+/** AI 出一份新卷：出卷方向 → AI 规划 → 出题 */
+const GenerateExam: React.FC<{ copyFromExamId?: number; header: React.ReactNode; onNavigate: NavigateFn }> = ({ copyFromExamId, header, onNavigate }) => {
   const toast = useToast();
   const [title, setTitle] = useState('');
   const [style, setStyle] = useState('');
@@ -321,16 +353,7 @@ export const CreateExamPage: React.FC<CreateExamPageProps> = ({ copyFromExamId, 
 
   return (
     <div className="mx-auto flex w-full max-w-[1000px] flex-col gap-6 px-8 py-7">
-      <PageHeader
-        title="新建试卷"
-        description="考试长什么样由 AI 按它对这场考试的了解来定；先看它的理解，不对就写一句纠正再规划"
-        actions={
-          <Button variant="ghost" onClick={() => onNavigate('exams')}>
-            <ArrowLeft />
-            试卷库
-          </Button>
-        }
-      />
+      {header}
 
       {!exam && (
         <Card className="gap-5 px-6 py-5">
@@ -402,7 +425,6 @@ export const CreateExamPage: React.FC<CreateExamPageProps> = ({ copyFromExamId, 
                 </Badge>
               ))}
             </div>
-            <p className="text-xs text-muted-foreground">PDF、扫描图片或 Word 都可以，几张照片可以一起选。AI 只读它的结构（部分、题型、题量、计分），照着出新题，不导入原题。</p>
           </div>
 
           {exams.length > 0 && (

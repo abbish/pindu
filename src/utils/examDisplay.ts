@@ -20,6 +20,20 @@ export const GROUP_STATUS: Record<ExamGroupStatus, { label: string; className: s
   failed: { label: '出题失败', className: 'bg-destructive/10 text-destructive' },
 };
 
+/** 试卷详情里一道题前的题号：原题号（纯数字的补「.」，「(3)」「Q5」原样），没有原题号按组内顺序 */
+export function itemNumberText(label: string | null | undefined, index: number): string {
+  const l = label?.trim();
+  if (!l) return `${index + 1}.`;
+  return /^\d+$/.test(l) ? `${l}.` : l;
+}
+
+/** 照原卷录入的试卷里题组的状态（说「录」不说「出题」） */
+export const TRANSCRIBED_GROUP_STATUS: Record<ExamGroupStatus, { label: string; className: string }> = {
+  pending: { label: '待录入', className: GROUP_STATUS.pending.className },
+  ready: { label: '录好了', className: GROUP_STATUS.ready.className },
+  failed: { label: '没录好', className: GROUP_STATUS.failed.className },
+};
+
 /** 计划里一场模拟考试的状态 */
 export const PLAN_EXAM_STATUS: Record<PlanExamStatus, { label: string; className: string }> = {
   completed: { label: '已考', className: 'bg-success-soft text-success' },

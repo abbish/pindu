@@ -47,6 +47,8 @@ export interface ExamStructureTabProps {
  * → 加入已有的题组。
  */
 export const ExamStructureTab: React.FC<ExamStructureTabProps> = ({ exam, titles, busy, onChanged, onGenerate, onPlan, onOpenPassage, onOpenBook }) => {
+  /** 照原卷录入的试卷：内容来自原卷，不加别的题组、不规划；出题换成重录 */
+  const transcribed = exam.origin === 'transcribed';
   const toast = useToast();
   const [understandingOpen, setUnderstandingOpen] = useState(exam.sections.length === 0);
   const [adding, setAdding] = useState(false);
@@ -96,13 +98,17 @@ export const ExamStructureTab: React.FC<ExamStructureTabProps> = ({ exam, titles
         <h2 className="text-base font-semibold">
           {exam.sections.length > 0 ? `${exam.sections.length} 个部分 · ${exam.groupCount} 组题` : '试卷结构'}
         </h2>
-        <Button variant="outline" size="sm" onClick={() => setAdding(true)} disabled={busy}>
-          <Plus />
-          加入已有的题组
-        </Button>
+        {!transcribed && (
+          <Button variant="outline" size="sm" onClick={() => setAdding(true)} disabled={busy}>
+            <Plus />
+            加入已有的题组
+          </Button>
+        )}
       </div>
 
-      {exam.sections.length === 0 ? (
+      {exam.sections.length === 0 && transcribed ? (
+        <EmptyState icon={<LayoutList />} title="还没有录入内容" />
+      ) : exam.sections.length === 0 ? (
         <EmptyState icon={<LayoutList />} title="还没有试卷结构" description="按出卷方向规划，或加入已有的题组">
           <Button onClick={onPlan} disabled={busy}>
             <Sparkles />
@@ -133,6 +139,7 @@ export const ExamStructureTab: React.FC<ExamStructureTabProps> = ({ exam, titles
                     group={group}
                     titles={titles}
                     busy={busy}
+                    transcribed={transcribed}
                     onOpenPassage={onOpenPassage}
                     onOpenBook={onOpenBook}
                     onGenerate={() => group.id && onGenerate([group.id])}

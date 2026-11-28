@@ -149,7 +149,14 @@ function App() {
       case 'exams':
         return <ExamLibraryPage onNavigate={navigate} />;
       case 'create-exam':
-        return <CreateExamPage key={route.params?.copyFromExamId ?? 'new'} copyFromExamId={route.params?.copyFromExamId} onNavigate={navigate} />;
+        return (
+          <CreateExamPage
+            key={`${route.params?.copyFromExamId ?? 'new'}:${route.params?.mode ?? ''}`}
+            copyFromExamId={route.params?.copyFromExamId}
+            mode={route.params?.mode}
+            onNavigate={navigate}
+          />
+        );
       case 'exam-detail':
         return route.params
           ? <ExamDetailPage key={route.params.examId} examId={route.params.examId} tab={route.params.tab} onNavigate={navigate} />

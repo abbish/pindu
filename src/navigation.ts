@@ -46,8 +46,11 @@ export interface RouteParams {
   'video-editor': { videoId: number; clipId?: number };
   /** 试卷库（模拟考试） */
   exams: undefined;
-  /** 新建试卷：出卷方向 → AI 规划（或照已有试卷的结构） → 出题 */
-  'create-exam': { copyFromExamId?: number } | undefined;
+  /**
+   * 新建试卷：先选方式——AI 出一份新卷（出卷方向 → AI 规划 → 出题，或照已有试卷的结构）/ 照原卷录入（上传原卷 → 录入 → 核对）。
+   * mode：直接进某一种（不显示选择）
+   */
+  'create-exam': { copyFromExamId?: number; mode?: CreateExamMode } | undefined;
   /** 试卷详情：tab 打开时的页签 */
   'exam-detail': { examId: number; tab?: ExamDetailTab };
   /**
@@ -81,6 +84,9 @@ export type PassageDetailTab = 'video' | 'text' | 'words' | 'sets' | 'listening'
 
 /** 试卷详情的页签 */
 export type ExamDetailTab = 'structure' | 'direction' | 'records';
+
+/** 新建试卷的方式：AI 出一份新卷 / 照原卷录入 */
+export type CreateExamMode = 'generate' | 'transcribe';
 
 /** 后台任务页的页签 */
 export type JobsTab = 'active' | 'done' | 'failed';

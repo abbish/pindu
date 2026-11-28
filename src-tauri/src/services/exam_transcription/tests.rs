@@ -484,6 +484,24 @@ async fn shared_passage_is_saved_once_and_listening_without_script_is_flagged() 
 }
 
 #[tokio::test]
+async fn a_failed_transcription_leaves_no_empty_exam() {
+    let pool = memory_pool().await;
+    let svc = ExamTranscriptionService::new(pool.clone(), test_logger());
+    let data = std::env::temp_dir().join(format!("pindu-discard-{}", uuid::Uuid::new_v4()));
+    // 一组都没录进来：删掉
+    let empty = svc.create(None).await.unwrap();
+    std::fs::create_dir_all(exam_source::pages_dir(&data, empty.summary.id)).unwrap();
+    svc.discard_if_empty(empty.summary.id, &data).await;
+    assert!(svc.exams().get(empty.summary.id).await.is_err());
+    assert!(!exam_source::source_dir(&data, empty.summary.id).exists());
+    // 已经有结构：留着（可以重录没录好的组）
+    let kept = saved_exam(&pool).await;
+    svc.discard_if_empty(kept.summary.id, &data).await;
+    assert!(svc.exams().get(kept.summary.id).await.is_ok());
+    std::fs::remove_dir_all(&data).ok();
+}
+
+#[tokio::test]
 async fn transcribed_exams_cannot_be_planned_or_generated() {
     let pool = memory_pool().await;
     let exam = saved_exam(&pool).await;

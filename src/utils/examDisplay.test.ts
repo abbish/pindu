@@ -8,6 +8,7 @@ import {
   groupScoreText,
   isDateNotBefore,
   isOpenPlanStatus,
+  itemNumberText,
   itemPromptText,
   optionLetter,
   sectionScoresText,
@@ -121,4 +122,11 @@ test('没结束的计划与日期校验', () => {
   assert.equal(isDateNotBefore('2026-11-27', '2026-11-27'), true);
   assert.equal(isDateNotBefore('2026-11-26', '2026-11-27'), false);
   assert.equal(isDateNotBefore('', '2026-11-27'), false);
+});
+
+test('试卷详情里的题号', () => {
+  assert.equal(itemNumberText(null, 0), '1.');
+  assert.equal(itemNumberText(' 3 ', 5), '3.');
+  assert.equal(itemNumberText('(3)', 0), '(3)');
+  assert.equal(itemNumberText('Q12', 0), 'Q12');
 });

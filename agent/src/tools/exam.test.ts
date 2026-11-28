@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { groupCopyProblems, itemsProblems, layoutProblems, normalizeExamArgs, paramsShapeProblems, planProblems } from './exam.ts';
+import { fixPrototypeNames, groupCopyProblems, inferParamsPrototype, itemsProblems, layoutProblems, normalizeExamArgs, paramsShapeProblems, planProblems } from './exam.ts';
 
 type Plan = Parameters<typeof planProblems>[0];
 type Items = Parameters<typeof itemsProblems>[0];
@@ -200,4 +200,41 @@ test('原卷版面：参数要和原型对得上、标题看得出的技能不�
   const both = layout();
   both.sections[0].title = 'Reading and Writing';
   assert.ok(!layoutProblems(both).some(x => x.includes('标题看得出')));
+});
+
+// 回归（界面走查时真实录入）：写作题草稿是 select，第二遍写了写作参数却不改原型，连续退回 12 次
+test('照抄一组：选择原型带着写作参数时，提示改成 write；写作部分不能标成选择', () => {
+  const stuck = copy();
+  (stuck.params as Record<string, unknown>).rubric = { criteria: [{ name: '内容', max: 2 }] };
+  const p = groupCopyProblems(stuck);
+  assert.ok(p.some(x => x.includes('改成 write') && x.includes('prototypeNote')), p.join('\n'));
+  const bad = layout();
+  bad.sections[0].skill = 'writing';
+  bad.sections[0].title = 'Part D';
+  assert.ok(layoutProblems(bad).some(x => x.includes('写作部分的题要学生自己写')));
+});
+
+// 回归（界面走查时真实录入）：写作题的字段都写对了，prototype 却总写成联合类型里的第一种 select，连续退回 12 次
+test('原型名写错时按字段改过来；看不出来的不动', () => {
+  const sub = {
+    expected_count: 1,
+    params: { prototype: 'select', rubric: { criteria: [{ name: '内容', max: 2 }] }, minWords: 40, maxWords: 60 },
+    items: [{ label: '10', content: { prototype: 'select', prompt: 'Write 40-60 words.' }, answer: { prototype: 'select' }, answerFrom: 'paper' }],
+  };
+  const fixed = fixPrototypeNames(structuredClone(sub)) as typeof sub;
+  assert.equal(fixed.params.prototype, 'write');
+  assert.equal(fixed.items[0].content.prototype, 'write');
+  assert.equal(fixed.items[0].answer.prototype, 'write');
+  assert.deepEqual(groupCopyProblems(fixed as never), []);
+  // 各原型的字段
+  assert.equal(inferParamsPrototype({ prototype: 'select', mode: 'respond', speakSec: 60 }), 'speak');
+  assert.equal(inferParamsPrototype({ prototype: 'select', bank: ['made', 'sold'] }), 'fill');
+  assert.equal(inferParamsPrototype({ prototype: 'fill', bank: [{ key: 'A', text: 'x' }] }), 'match');
+  assert.equal(inferParamsPrototype({ prototype: 'select', options: [] }), undefined);
+  // 字段对得上的不动；小题内容对不上新原型时不改（交给校验退回）
+  const select = { params: { prototype: 'select', options: ['T', 'F'] }, items: [{ content: { prototype: 'select', stem: 'A' }, answer: { prototype: 'select', correct: [0] } }] };
+  assert.deepEqual(fixPrototypeNames(structuredClone(select)), select);
+  // 版面里的每一组也整理
+  const layout = { sections: [{ groups: [{ params: { prototype: 'select', rubric: { criteria: [] } } }] }] };
+  assert.equal((fixPrototypeNames(layout) as typeof layout).sections[0].groups[0].params.prototype, 'write');
 });

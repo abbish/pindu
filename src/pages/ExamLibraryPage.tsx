@@ -1,8 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ClipboardCheck, Copy, FileText, Play, Plus, SearchX, Trash2 } from 'lucide-react';
+import { ChevronDown, ClipboardCheck, Copy, FileText, ListChecks, Play, Plus, ScanText, SearchX, Sparkles, Trash2 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { MetricCard } from '@/components/MetricCard/MetricCard';
 import { Skeleton } from '@/components/ui/skeleton';
 import { EmptyState } from '@/components/EmptyState/EmptyState';
 import { PageError } from '@/components/PageError';
@@ -38,7 +41,13 @@ const EXAM_SORTS: SortOption<ExamSummary>[] = [
 const STATUS_FILTERS = [
   ['all', '全部状态'],
   ['ready', '可以考'],
-  ['draft', '还没出完题'],
+  ['draft', '未完成'],
+] as const;
+
+const ORIGIN_FILTERS = [
+  ['all', '全部来源'],
+  ['generated', 'AI 出卷'],
+  ['transcribed', '原卷录入'],
 ] as const;
 
 /** 试卷卡片：整张可点进入详情；⋯ 菜单与右键菜单是同一组操作 */
@@ -58,7 +67,7 @@ const ExamCard: React.FC<{ exam: ExamSummary; onNavigate: NavigateFn; onDelete: 
           <div className="min-w-0 flex-1">
             <div className="truncate text-[15px] font-semibold">{e.title}</div>
             <div className="mt-0.5 text-xs text-muted-foreground">
-              {e.examStyle ? `参照 ${e.examStyle}` : '自定义结构'} · {formatRelative(e.updatedAt)}
+              {e.origin === 'transcribed' ? '照原卷录入' : e.examStyle ? `参照 ${e.examStyle}` : '自定义结构'} · {formatRelative(e.updatedAt)}
             </div>
           </div>
           <div className="-mt-1 -mr-2 flex shrink-0 items-center">
@@ -85,8 +94,8 @@ const ExamCard: React.FC<{ exam: ExamSummary; onNavigate: NavigateFn; onDelete: 
 };
 
 /**
- * 素材库 · 试卷库：模拟考试的试卷。卡片网格 + 搜索 / 标签 / 状态筛选 + 排序；
- * 试卷的结构与题目由 AI 按出卷方向规划、出题，也可以照已有试卷的结构或放进已有题组。
+ * 素材库 · 试卷库：顶部统计（试卷 / 题目 / 可以考）+ 搜索 / 标签 / 状态 / 来源筛选 + 排序 + 试卷卡片网格（与短文库等素材库首页同一模式）。
+ * 新建：AI 出卷，或照原卷录入（D91）。
  */
 export const ExamLibraryPage: React.FC<ExamLibraryPageProps> = ({ tagId, onNavigate }) => {
   const embedded = tagId !== undefined;
@@ -95,6 +104,7 @@ export const ExamLibraryPage: React.FC<ExamLibraryPageProps> = ({ tagId, onNavig
   const [query, setQuery] = useState('');
   const [tag, setTag] = useState(embedded ? String(tagId) : 'all');
   const [status, setStatus] = useState<(typeof STATUS_FILTERS)[number][0]>('all');
+  const [origin, setOrigin] = useState<(typeof ORIGIN_FILTERS)[number][0]>('all');
   const [sortBy, setSortBy] = useSortPref('exams', EXAM_SORTS);
   const [toDelete, setToDelete] = useState<ExamSummary[] | null>(null);
   const jobs = useJobs();
@@ -121,12 +131,21 @@ export const ExamLibraryPage: React.FC<ExamLibraryPageProps> = ({ tagId, onNavig
       (e) =>
         (tag === 'all' || e.tags.some((t) => String(t.id) === tag)) &&
         (status === 'all' || e.status === status) &&
+        (origin === 'all' || e.origin === origin) &&
         (!q || e.title.toLowerCase().includes(q) || (e.examStyle ?? '').toLowerCase().includes(q) || e.tags.some((t) => t.name.toLowerCase().includes(q)))
     );
     return sortItems(shown, EXAM_SORTS, sortBy);
-  }, [exams, query, tag, status, sortBy]);
-  const pager = usePagination(visible, { id: embedded ? `exams-tag-${tagId}` : 'exams', resetKey: `${query}|${tag}|${status}|${sortBy}` });
-  const create = () => onNavigate('create-exam');
+  }, [exams, query, tag, status, origin, sortBy]);
+  const pager = usePagination(visible, { id: embedded ? `exams-tag-${tagId}` : 'exams', resetKey: `${query}|${tag}|${status}|${origin}|${sortBy}` });
+
+  // 只统计试卷本身；考试成绩在试卷详情的「成绩记录」
+  const metrics = [
+    { label: '试卷', value: exams?.length ?? 0, unit: '份', icon: ClipboardCheck },
+    { label: '题目', value: (exams ?? []).reduce((sum, e) => sum + e.itemCount, 0), unit: '道', icon: ListChecks },
+    { label: '可以考', value: (exams ?? []).filter((e) => e.status === 'ready').length, unit: '份', icon: Play },
+  ];
+  const create = () => onNavigate('create-exam', { mode: 'generate' });
+  const transcribe = () => onNavigate('create-exam', { mode: 'transcribe' });
 
   const body = () => {
     if (error) return <PageError title="无法加载试卷库" message={error} onRetry={load} />;
@@ -140,14 +159,18 @@ export const ExamLibraryPage: React.FC<ExamLibraryPageProps> = ({ tagId, onNavig
       );
     if (exams.length === 0)
       return (
-        <EmptyState
-          icon={<ClipboardCheck />}
-          title="还没有试卷"
-          description="说说想参照哪种考试、考哪几项，AI 会按它对这场考试的了解规划结构并出题；也可以上传一份样卷让它照着出。"
-          action="新建试卷"
-          actionIcon={<Plus />}
-          onAction={create}
-        />
+        <EmptyState icon={<ClipboardCheck />} title="还没有试卷">
+          <div className="flex gap-2">
+            <Button onClick={create}>
+              <Sparkles />
+              AI 出卷
+            </Button>
+            <Button variant="outline" onClick={transcribe}>
+              <ScanText />
+              照原卷录入
+            </Button>
+          </div>
+        </EmptyState>
       );
     if (visible.length === 0) return <EmptyState icon={<SearchX />} title={query.trim() ? `没有匹配「${query.trim()}」的试卷` : '没有这类试卷'} />;
     return (
@@ -176,35 +199,73 @@ export const ExamLibraryPage: React.FC<ExamLibraryPageProps> = ({ tagId, onNavig
       {!embedded && (
         <PageHeader
           title="试卷库"
-          description="模拟考试：参照常见考试或你的要求出卷，分部分限时，交卷后看成绩与讲解"
           actions={
-            <Button onClick={create}>
-              <Plus />
-              新建试卷
-            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button>
+                  <Plus />
+                  新建试卷
+                  <ChevronDown className="opacity-70" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-52">
+                <DropdownMenuItem onSelect={create}>
+                  <Sparkles />
+                  AI 出卷…
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={transcribe}>
+                  <ScanText />
+                  照原卷录入…
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           }
         />
       )}
+      <section aria-label="试卷统计" className={cn('grid grid-cols-3 gap-3', embedded && 'hidden')}>
+        {metrics.map((m) => (
+          <MetricCard key={m.label} {...m} loading={exams === null && !error} />
+        ))}
+      </section>
+
       <MaterialToolbar
         search={query}
         onSearch={setQuery}
-        searchPlaceholder="搜索试卷名或参照的考试"
+        searchPlaceholder="搜索试卷"
         tag={embedded ? null : { kind: 'exam', value: tag, onChange: setTag, onTagsChanged: load }}
-        activeCount={(query ? 1 : 0) + (!embedded && tag !== 'all' ? 1 : 0) + (status !== 'all' ? 1 : 0)}
+        activeCount={(query ? 1 : 0) + (!embedded && tag !== 'all' ? 1 : 0) + (status !== 'all' ? 1 : 0) + (origin !== 'all' ? 1 : 0)}
         onReset={() => {
           setQuery('');
           if (!embedded) setTag('all');
           setStatus('all');
+          setOrigin('all');
         }}
         countText={exams ? `共 ${visible?.length ?? 0} 份` : undefined}
       >
-        <div className="flex items-center gap-1">
-          {STATUS_FILTERS.map(([v, label]) => (
-            <Button key={v} size="sm" variant={status === v ? 'secondary' : 'ghost'} onClick={() => setStatus(v)}>
-              {label}
-            </Button>
-          ))}
-        </div>
+        <Select value={status} onValueChange={(v) => setStatus(v as typeof status)}>
+          <SelectTrigger className="w-32" aria-label="状态">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {STATUS_FILTERS.map(([v, label]) => (
+              <SelectItem key={v} value={v}>
+                {label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Select value={origin} onValueChange={(v) => setOrigin(v as typeof origin)}>
+          <SelectTrigger className="w-32" aria-label="来源">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {ORIGIN_FILTERS.map(([v, label]) => (
+              <SelectItem key={v} value={v}>
+                {label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
         <SortSelect value={sortBy} options={EXAM_SORTS} onChange={setSortBy} />
       </MaterialToolbar>
       {body()}

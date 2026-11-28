@@ -321,15 +321,20 @@ pub async fn start_exam_transcription(
                 )
                 .await
             } else {
-                svc.transcribe(
-                    exam_id,
-                    &input,
-                    &paths,
-                    &data_dir,
-                    || ctx.is_cancelled(),
-                    progress,
-                )
-                .await
+                let result = svc
+                    .transcribe(
+                        exam_id,
+                        &input,
+                        &paths,
+                        &data_dir,
+                        || ctx.is_cancelled(),
+                        progress,
+                    )
+                    .await;
+                if result.is_err() {
+                    svc.discard_if_empty(exam_id, &data_dir).await;
+                }
+                result
             }
         });
         Ok(id)

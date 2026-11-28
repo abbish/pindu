@@ -650,6 +650,30 @@ impl ExamTranscriptionService {
         self.exams().get(id).await
     }
 
+    /// 新建的录入没成（失败或停止）且一组都没录进来时，删掉这份空试卷与原卷文件，不在试卷库里留一份空的
+    pub async fn discard_if_empty(&self, exam_id: Id, data_dir: &Path) {
+        let Ok(exam) = self.exams().get(exam_id).await else {
+            return;
+        };
+        if !exam.sections.is_empty() {
+            return;
+        }
+        if let Err(e) = self.exams().delete(exam_id).await {
+            self.logger
+                .warn("EXAM", "没录成的空试卷没删掉", Some(&e.to_string()));
+            return;
+        }
+        let dir = exam_source::source_dir(data_dir, exam_id);
+        if let Err(e) = std::fs::remove_dir_all(&dir) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                self.logger
+                    .warn("EXAM", "没录成的原卷文件没删掉", Some(&e.to_string()));
+            }
+        }
+        self.logger
+            .info("EXAM", &format!("录入没成，删掉了空试卷 {exam_id}"));
+    }
+
     fn workspace(&self, data_dir: &Path, exam_id: Id, images: bool) -> TaskWorkspace {
         TaskWorkspace {
             dir: exam_source::pages_dir(data_dir, exam_id),
