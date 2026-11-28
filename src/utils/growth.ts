@@ -25,6 +25,33 @@ export function weekBars(weeks: GrowthWeek[], metric: GrowthMetric, minWeeks = 6
   );
 }
 
+const MINUTE = 60_000;
+/** 纵轴每格可选的步长：时长（分钟）、词数 */
+const TIME_STEPS = [10, 15, 20, 30, 60, 90, 120, 180, 300, 600, 900, 1200, 1800, 3000, 6000];
+const COUNT_STEPS = [10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 2500, 5000, 10000, 20000];
+
+/**
+ * 纵轴刻度：0 与三格，取能放下最大值的最小「好看」步长。
+ * 有下限（时长 30 分钟、词数 30 个），学得少时柱子不会一下顶满。
+ */
+export function axisTicks(metric: GrowthMetric, max: number): number[] {
+  const unit = metric === 'time' ? MINUTE : 1;
+  const steps = metric === 'time' ? TIME_STEPS : COUNT_STEPS;
+  const need = Math.max(0, max) / unit / 3;
+  let step = steps.find((s) => s >= need);
+  if (step === undefined) {
+    const top = steps[steps.length - 1];
+    step = Math.ceil(need / top) * top;
+  }
+  return [0, 1, 2, 3].map((i) => i * step * unit);
+}
+
+/** 纵轴刻度文字：短写（「30 分钟」「1.5 小时」「200」） */
+export function axisLabel(metric: GrowthMetric, value: number): string {
+  if (value === 0) return '0';
+  return metricValue(metric, value);
+}
+
 /** 柱子上的数：词数加千分位，时长换成「3.5 小时」「40 分钟」 */
 export function metricValue(metric: GrowthMetric, value: number): string {
   if (metric !== 'time') return value.toLocaleString('zh-CN');

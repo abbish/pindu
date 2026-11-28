@@ -8,6 +8,8 @@ import { cn } from '@/lib/utils';
 import { useToday } from '@/hooks/useToday';
 import { MODE_TAB_TITLE } from '@/utils/passage';
 import {
+  axisLabel,
+  axisTicks,
   GROWTH_METRIC_LABEL,
   hoursText,
   metricValue,
@@ -25,18 +27,25 @@ const fmt = (n: number) => n.toLocaleString('zh-CN');
 /** 每周目标：学满 10 分钟的天数（与后端 growth::GOAL_DAYS_PER_WEEK 一致） */
 const WEEK_GOAL_DAYS = 3;
 
-/** 周柱状图：柱高是到这周为止的累计，顶上亮色一段是这周新增 */
+/**
+ * 周柱状图：柱高是到这周为止的累计，顶上深色一段是那周新增。
+ * 纵轴有下限与刻度（学得少时不会一根顶满），本周柱子上标出累计值；还没学的周只留底线上的一小段。
+ */
 const WeekChart: React.FC<{ growth: LearningGrowth }> = ({ growth }) => {
   const [metric, setMetric] = useState<GrowthMetric>('time');
   const bars = weekBars(growth.weeks, metric);
-  const max = Math.max(1, ...bars.map((b) => b.total));
+  const ticks = axisTicks(metric, Math.max(0, ...bars.map((b) => b.total)));
+  const top = ticks[ticks.length - 1];
   const thisWeek = bars[bars.length - 1];
+  const pct = (v: number) => `${(v / top) * 100}%`;
   return (
-    <div className="flex min-w-0 flex-col gap-3">
+    <div className="flex min-w-0 flex-col gap-4">
       <div className="flex items-center justify-between gap-2">
-        <div className="text-sm text-muted-foreground">
-          每周累计 · 这周
-          <span className="font-medium text-foreground"> +{metricValue(metric, thisWeek?.added ?? 0)}</span>
+        <div className="text-sm">
+          <span className="font-medium">每周累计</span>
+          <span className="ml-2 text-muted-foreground">
+            这周 <span className="font-medium text-primary tabular-nums">+{metricValue(metric, thisWeek?.added ?? 0)}</span>
+          </span>
         </div>
         <ToggleGroup
           type="single"
@@ -52,32 +61,77 @@ const WeekChart: React.FC<{ growth: LearningGrowth }> = ({ growth }) => {
           ))}
         </ToggleGroup>
       </div>
-      <div className="flex h-44 items-end gap-1.5" role="img" aria-label={`最近 ${bars.length} 周${GROWTH_METRIC_LABEL[metric]}的累计：${bars.map((b) => metricValue(metric, b.total)).join('、')}`}>
-        {bars.map((b, i) => {
-          const last = i === bars.length - 1;
-          return (
-            <Tooltip key={b.start}>
-              <TooltipTrigger asChild>
-                <div className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1">
-                  <div className="flex w-full max-w-9 flex-col justify-end overflow-hidden rounded-t-md" style={{ height: `${(b.total / max) * 100}%`, minHeight: b.total > 0 ? 4 : 0 }}>
-                    {b.added > 0 && <div className={cn('w-full', last ? 'bg-chart-3' : 'bg-primary')} style={{ height: `${(b.added / Math.max(1, b.total)) * 100}%`, minHeight: 3 }} />}
-                    <div className="w-full flex-1 bg-primary/30" />
-                  </div>
-                </div>
-              </TooltipTrigger>
-              <TooltipContent>
-                {weekLabel(b.start)} 那周：+{metricValue(metric, b.added)}，累计 {metricValue(metric, b.total)}
-              </TooltipContent>
-            </Tooltip>
-          );
-        })}
-      </div>
-      <div className="flex gap-1.5 text-[11px] text-muted-foreground">
-        {bars.map((b, i) => (
-          <div key={b.start} className={cn('min-w-0 flex-1 text-center tabular-nums', i === bars.length - 1 && 'font-medium text-foreground')}>
-            {i === bars.length - 1 ? '本周' : i % 2 === 1 ? '' : weekLabel(b.start)}
+      <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2">
+        {/* 纵轴刻度 */}
+        <div className="relative h-40 text-[11px] text-muted-foreground tabular-nums">
+          {ticks.map((t) => (
+            <span key={t} className="invisible block h-0 leading-none whitespace-nowrap">
+              {axisLabel(metric, t)}
+            </span>
+          ))}
+          {ticks.map((t) => (
+            <span key={t} className="absolute right-0 translate-y-1/2 leading-none whitespace-nowrap" style={{ bottom: pct(t) }}>
+              {axisLabel(metric, t)}
+            </span>
+          ))}
+        </div>
+        {/* 绘图区：网格线 + 柱子 */}
+        <div className="relative h-40">
+          {ticks.map((t) => (
+            <div key={t} className={cn('absolute inset-x-0 border-t', t === 0 ? 'border-foreground/20' : 'border-dashed border-foreground/10')} style={{ bottom: pct(t) }} />
+          ))}
+          <div
+            className="relative flex h-full items-end gap-2"
+            role="img"
+            aria-label={`最近 ${bars.length} 周${GROWTH_METRIC_LABEL[metric]}的累计：${bars.map((b) => metricValue(metric, b.total)).join('、')}`}
+          >
+            {bars.map((b, i) => {
+              const last = i === bars.length - 1;
+              const before = b.total - b.added;
+              return (
+                <Tooltip key={b.start}>
+                  <TooltipTrigger asChild>
+                    <div className="group flex h-full min-w-0 flex-1 cursor-default flex-col items-center justify-end">
+                      {b.total > 0 ? (
+                        <div className="relative flex w-full max-w-7 flex-col justify-end gap-0.5" style={{ height: pct(b.total), minHeight: 6 }}>
+                          {last && (
+                            <span className="absolute bottom-full left-1/2 mb-1 -translate-x-1/2 text-xs font-medium whitespace-nowrap tabular-nums">
+                              {metricValue(metric, b.total)}
+                            </span>
+                          )}
+                          {b.added > 0 && (
+                            <div
+                              className={cn('w-full rounded-t-sm transition-opacity group-hover:opacity-80', last ? 'bg-chart-1' : 'bg-chart-1/70', before <= 0 && 'flex-1')}
+                              style={before > 0 ? { height: `${(b.added / b.total) * 100}%`, minHeight: 3 } : undefined}
+                            />
+                          )}
+                          {before > 0 && <div className={cn('w-full flex-1 bg-chart-1/30 transition-opacity group-hover:opacity-80', b.added <= 0 && 'rounded-t-sm')} />}
+                        </div>
+                      ) : (
+                        <div className="h-0.5 w-full max-w-7 rounded-full bg-foreground/15" />
+                      )}
+                    </div>
+                  </TooltipTrigger>
+                  <TooltipContent>
+                    {last ? '本周' : `${weekLabel(b.start)} 那周`}：+{metricValue(metric, b.added)}，累计 {metricValue(metric, b.total)}
+                  </TooltipContent>
+                </Tooltip>
+              );
+            })}
           </div>
-        ))}
+        </div>
+        {/* 横轴：每周一的日期 */}
+        <div />
+        <div className="mt-1.5 flex gap-2 text-[11px] text-muted-foreground">
+          {bars.map((b, i) => {
+            const fromEnd = bars.length - 1 - i;
+            return (
+              <div key={b.start} className={cn('min-w-0 flex-1 text-center whitespace-nowrap tabular-nums', fromEnd === 0 && 'font-medium text-foreground')}>
+                {fromEnd === 0 ? '本周' : bars.length > 8 && fromEnd % 2 === 1 ? '' : weekLabel(b.start)}
+              </div>
+            );
+          })}
+        </div>
       </div>
     </div>
   );
@@ -87,7 +141,7 @@ const WeekChart: React.FC<{ growth: LearningGrowth }> = ({ growth }) => {
 const GrowthHero: React.FC<{ growth: LearningGrowth }> = ({ growth }) => {
   const next = nextMilestone(growth);
   return (
-    <Card className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)] gap-8 border-primary/20 bg-primary/10 px-7 py-6 max-md:grid-cols-1">
+    <Card className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)] gap-8 border-primary/15 bg-linear-to-br from-accent via-card to-card px-7 py-6 max-md:grid-cols-1">
       <div className="flex min-w-0 flex-col">
         <div className="text-sm font-medium text-primary">我认识</div>
         <div className="mt-1 flex items-baseline gap-2">
@@ -113,8 +167,8 @@ const GrowthHero: React.FC<{ growth: LearningGrowth }> = ({ growth }) => {
               </span>
               <span className="text-muted-foreground">还差 {fmt(next.left)} 个</span>
             </div>
-            <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-background/70">
-              <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${next.progress * 100}%` }} />
+            <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-primary/10">
+              <div className="h-full rounded-full bg-chart-1 transition-all" style={{ width: `${next.progress * 100}%` }} />
             </div>
           </div>
         )}
@@ -272,7 +326,7 @@ export const GrowthOverview: React.FC<GrowthOverviewProps> = ({ growth, loading,
   return (
     <div className="flex flex-col gap-3">
       {fresh ? (
-        <Card className="flex-row items-center gap-4 border-primary/20 bg-primary/10 px-7 py-6">
+        <Card className="flex-row items-center gap-4 border-primary/15 bg-linear-to-br from-accent via-card to-card px-7 py-6">
           <Sparkles className="size-8 shrink-0 text-primary" />
           <div>
             <div className="text-lg font-semibold">从第一个词开始</div>

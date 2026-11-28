@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { GROWTH_METRIC_LABEL, hoursText, metricValue, nextMilestone, weekBars, weekDays, weekLabel } from './growth.ts';
+import { axisLabel, axisTicks, GROWTH_METRIC_LABEL, hoursText, metricValue, nextMilestone, weekBars, weekDays, weekLabel } from './growth.ts';
 
 test('里程碑：下一个、还差几个、从上一个算起的进度', () => {
   const milestones = [
@@ -44,4 +44,20 @@ test('本周七天', () => {
   // 2026-11-27 是周五
   assert.deepEqual(weekDays('2026-11-27'), ['2026-11-23', '2026-11-24', '2026-11-25', '2026-11-26', '2026-11-27', '2026-11-28', '2026-11-29']);
   assert.equal(weekDays('2026-11-23')[0], '2026-11-23');
+});
+
+test('纵轴刻度：有下限，放得下最大值，步长取好看的数', () => {
+  const min = 60_000;
+  // 只学了 2 分钟：轴到 30 分钟，柱子不顶满
+  assert.deepEqual(axisTicks('time', 2 * min), [0, 10 * min, 20 * min, 30 * min]);
+  assert.deepEqual(axisTicks('time', 0), [0, 10 * min, 20 * min, 30 * min]);
+  // 100 分钟 → 每格 60 分钟
+  assert.deepEqual(axisTicks('time', 100 * min), [0, 60 * min, 120 * min, 180 * min]);
+  assert.deepEqual(axisTicks('known', 3), [0, 10, 20, 30]);
+  assert.deepEqual(axisTicks('known', 160), [0, 100, 200, 300]);
+  // 超过最大步长时按它的倍数
+  assert.deepEqual(axisTicks('known', 100_000), [0, 40000, 80000, 120000]);
+  assert.equal(axisLabel('time', 0), '0');
+  assert.equal(axisLabel('time', 30 * min), '30 分钟');
+  assert.equal(axisLabel('time', 90 * min), '1.5 小时');
 });
