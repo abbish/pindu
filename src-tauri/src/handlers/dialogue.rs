@@ -165,7 +165,32 @@ pub async fn stop_dialogue(app: AppHandle, dialogue_id: String) -> AppResult<Vec
     finish(&logger, "stop_dialogue", result)
 }
 
-/// 回答 AI 老师的提问（ask_user）
+/// 学生结束通话：停下 AI 老师，练习标为已结束（没有小结），返回练习记录
+#[tauri::command]
+pub async fn end_dialogue(app: AppHandle, dialogue_id: String) -> AppResult<DialogueSession> {
+    let logger = app.state::<Logger>();
+    logger.api_request("end_dialogue", Some(&dialogue_id));
+    let result = service(&app).end(&hub(&app), &dialogue_id).await;
+    finish(&logger, "end_dialogue", result)
+}
+
+/// 一份素材的对话练习记录（学生说过话的，新的在前）
+#[tauri::command]
+pub async fn get_dialogues(
+    app: AppHandle,
+    kind: String,
+    ref_id: i64,
+) -> AppResult<Vec<DialogueSession>> {
+    let logger = app.state::<Logger>();
+    logger.api_request(
+        "get_dialogues",
+        Some(&format!("kind: {kind}, ref_id: {ref_id}")),
+    );
+    let result = service(&app).history(&kind, ref_id).await;
+    finish(&logger, "get_dialogues", result)
+}
+
+/// 回答 AI 老师的提问（请学生读一句）
 #[tauri::command]
 pub async fn answer_dialogue_question(app: AppHandle, answer: DialogueUiAnswer) -> AppResult<()> {
     let logger = app.state::<Logger>();

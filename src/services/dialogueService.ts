@@ -26,7 +26,7 @@ export class DialogueService extends BaseService {
     return this.executeWithLoading(() => this.client.invoke<DialogueOpened>('open_dialogue', { dialogueId }));
   }
 
-  /** 学生说一句（或点「给我提示」「结束」），返回更新后的练习记录 */
+  /** 学生说一句（或点「提示」、结束后「总结一下」），返回更新后的练习记录 */
   async send(request: DialogueSendRequest): Promise<ApiResult<DialogueSession>> {
     return this.executeWithLoading(() => this.client.invoke<DialogueSession>('send_dialogue_message', { request }));
   }
@@ -41,7 +41,17 @@ export class DialogueService extends BaseService {
     return this.executeWithLoading(() => this.client.invoke<string[]>('stop_dialogue', { dialogueId }));
   }
 
-  /** 回答 AI 老师的提问 */
+  /** 结束通话：停下 AI 老师，练习标为已结束（没有小结），返回练习记录 */
+  async end(dialogueId: string): Promise<ApiResult<DialogueSession>> {
+    return this.executeWithLoading(() => this.client.invoke<DialogueSession>('end_dialogue', { dialogueId }));
+  }
+
+  /** 一份素材的对话练习记录（新的在前） */
+  async history(kind: DialogueKind, refId: number): Promise<ApiResult<DialogueSession[]>> {
+    return this.executeWithLoading(() => this.client.invoke<DialogueSession[]>('get_dialogues', { kind, refId }));
+  }
+
+  /** 回答 AI 老师的提问（请学生读一句） */
   async answer(answer: DialogueUiAnswer): Promise<ApiResult<void>> {
     return this.executeWithLoading(() => this.client.invoke<void>('answer_dialogue_question', { answer }));
   }

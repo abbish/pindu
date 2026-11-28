@@ -1,5 +1,5 @@
 /**
- * 对话练习页的数据：一次练习的记录 + 对话内容（按 pi 事件重建，与 AI 老师对话同一套转换）。
+ * 对话练习（通话）的数据：一次练习的记录 + 对话内容（按 pi 事件重建，与 AI 老师对话同一套转换）。
  * AI 老师的话经 `dialogue-event` 推送（按 dialogueId 区分）；练习工具的结果带着更新后的记录（词卡、卡片、小结跟着变）。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -65,17 +65,16 @@ export function useDialogue() {
     return events;
   };
 
-  /** 开始一次新练习；成功返回 true */
+  /** 开始一次新练习（接通）；失败时返回原因，由页面显示 */
   const start = useCallback(
-    async (request: StartDialogueRequest): Promise<boolean> => {
+    async (request: StartDialogueRequest): Promise<{ ok: true } | { ok: false; error: string }> => {
       setOpening(true);
       buffer.current = { holding: true, events: new Map() };
       const result = await dialogueService.start(request);
       setOpening(false);
       if (!result.success) {
         buffer.current = { holding: false, events: new Map() };
-        toast.showError('没能开始对话练习', result.error);
-        return false;
+        return { ok: false, error: result.error };
       }
       activeRef.current = result.data.id;
       seqFloor.current = 0;
@@ -83,9 +82,9 @@ export function useDialogue() {
       // 开场已经在路上：先显示「老师在想」，期间收到的事件补上
       const later = release(result.data.id);
       setTranscript(later.reduce<TranscriptState>((s, e) => applyEvent(s, e.event), { ...emptyTranscript(), running: true }));
-      return true;
+      return { ok: true };
     },
-    [toast]
+    []
   );
 
   /** 打开一次已有的练习（接着练或回看） */
@@ -100,7 +99,7 @@ export function useDialogue() {
       if (!result.success) {
         buffer.current = { holding: false, events: new Map() };
         activeRef.current = null;
-        toast.showError('没能打开这次练习', result.error);
+        toast.showError('无法打开这次练习', result.error);
         return false;
       }
       const asks = result.data.pendingAsks.map((raw) => toAsk(raw)).filter((a): a is TutorAsk => a !== null);
@@ -122,7 +121,7 @@ export function useDialogue() {
       const result = await dialogueService.send({ dialogueId: id, message });
       if (!result.success) {
         setTranscript((s) => ({ ...s, running: false, pendingUser: null }));
-        toast.showError('没能发出去', result.error);
+        toast.showError('无法发出这句话', result.error);
         return false;
       }
       setRecord((r) => (r && r.updatedAt > result.data.updatedAt ? r : result.data));
@@ -131,17 +130,19 @@ export function useDialogue() {
     [toast]
   );
 
-  /** 「给我提示」「结束」：发给老师一句固定的请求 */
+  /** 「提示」、结束后「总结一下」：发给老师一句固定的请求；发出去返回 true */
   const act = useCallback(
-    async (action: 'hint' | 'finish') => {
+    async (action: 'hint' | 'finish'): Promise<boolean> => {
       const id = activeRef.current;
-      if (!id) return;
+      if (!id) return false;
       setTranscript((s) => (s.running ? s : { ...s, running: true }));
       const result = await dialogueService.send({ dialogueId: id, action });
       if (!result.success) {
         setTranscript((s) => ({ ...s, running: false }));
-        toast.showError(action === 'finish' ? '没能请老师收尾' : '没能请老师给提示', result.error);
+        toast.showError(action === 'finish' ? '无法请 AI 老师总结' : '无法请 AI 老师提示', result.error);
+        return false;
       }
+      return true;
     },
     [toast]
   );
@@ -150,7 +151,7 @@ export function useDialogue() {
     const id = activeRef.current;
     if (!id) return;
     const result = await dialogueService.stop(id);
-    if (!result.success) toast.showError('没能停止', result.error);
+    if (!result.success) toast.showError('无法停下 AI 老师', result.error);
   }, [toast]);
 
   const answer = useCallback(
@@ -160,7 +161,7 @@ export function useDialogue() {
       if (!id || !ask) return;
       setTranscript((s) => dropAsk(s, ask.id));
       const result = await dialogueService.answer({ dialogueId: id, requestId: ask.id, ...reply });
-      if (!result.success) toast.showError('没能回复', result.error);
+      if (!result.success) toast.showError('无法交回跟读结果', result.error);
     },
     [transcript.asks, toast]
   );
@@ -179,5 +180,5 @@ export function useDialogue() {
   const current = useMemo(() => latestRecord(transcript, record), [transcript, record]);
   const turns = useMemo(() => dialogueTurns(transcript), [transcript]);
 
-  return { record: current, transcript, turns, opening, start, open, send, act, stop, answer, expireAsk, reset };
+  return { record: current, transcript, turns, opening, start, open, send, act, stop, answer, expireAsk, reset, setRecord };
 }

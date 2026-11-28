@@ -10,7 +10,7 @@
 use crate::agent::config::AgentTask;
 use crate::agent::{tasks, AgentPaths};
 use crate::services::dialogue::{DialogueEnv, DialogueHub, DialogueService};
-use crate::types::dialogue::{DialogueSendRequest, StartDialogueRequest};
+use crate::types::dialogue::{DialogueSendRequest, DialogueTarget, StartDialogueRequest};
 use serde_json::Value;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -108,6 +108,44 @@ fn assistant_parts(message: &Value) -> (String, Vec<String>, Vec<String>) {
 }
 
 /// 等这一轮回答结束；遇到提问（ask_user）时选第一个选项
+/// 通话质量（老师的一段话）：英文词数、有没有「中：」字幕行、有没有 Markdown 记号
+fn voice_metrics(text: &str) -> (usize, bool, bool) {
+    let mut words = 0;
+    let mut zh = false;
+    let mut markdown = false;
+    for line in text.lines() {
+        let t = line.trim();
+        if t.starts_with("中：") || t.starts_with("中:") {
+            zh = true;
+            continue;
+        }
+        words += t
+            .split_whitespace()
+            .filter(|w| w.chars().any(|c| c.is_ascii_alphabetic()))
+            .count();
+        if t.contains('*') || t.starts_with("- ") || t.starts_with('#') {
+            markdown = true;
+        }
+    }
+    (words, zh, markdown)
+}
+
+/// 老师这段英文里说出了哪些学生还没用上的目标词（替学生说出来）
+fn teacher_gives_away(text: &str, targets: &[DialogueTarget], used: &[String]) -> Vec<String> {
+    let english: String = text
+        .lines()
+        .filter(|l| !l.trim().starts_with('中'))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let words = crate::services::dialogue::words_of(&english);
+    targets
+        .iter()
+        .filter(|t| !used.contains(&t.word))
+        .filter(|t| crate::services::dialogue::find_use(&words, t).is_some())
+        .map(|t| t.word.clone())
+        .collect()
+}
+
 async fn wait_turn(
     service: &DialogueService,
     hub: &DialogueHub,
@@ -310,6 +348,8 @@ async fn real_dialogue_eval() {
         let mut seen = 0usize;
         let mut transcript = String::new();
         let mut turn_times = Vec::new();
+        let mut voice: Vec<(usize, bool, bool)> = Vec::new();
+        let mut gave_away = 0usize;
         for turn in 0..=max_turns {
             let session = hub.get(&record.id).await.expect("练习进程");
             let messages = session.request("get_messages", Value::Null).await.unwrap()["messages"]
@@ -338,6 +378,17 @@ async fn real_dialogue_eval() {
             seen = messages.len();
             let teacher = teacher.trim().to_string();
             log.push(format!("**老师**：{}", teacher));
+            voice.push(voice_metrics(&teacher));
+            let current = service.open(&env, &record.id).await.unwrap().session;
+            let used_words: Vec<String> = current.uses.iter().map(|u| u.word.clone()).collect();
+            let given = teacher_gives_away(&teacher, &current.targets, &used_words);
+            if !given.is_empty() {
+                gave_away += 1;
+                log.push(format!(
+                    "> （老师先说出了还没用上的目标词：{}）",
+                    given.join("、")
+                ));
+            }
             if !answers.is_empty() {
                 log.push(format!("> 回答开头：{}", answers.join(" ｜ ")));
             }
@@ -355,7 +406,7 @@ async fn real_dialogue_eval() {
                     if answers.is_empty() {
                         String::new()
                     } else {
-                        format!("（界面上有可以点的回答开头：{}）\n", answers.join(" ｜ "))
+                        format!("（字幕下面显示了回答开头：{}）\n", answers.join(" ｜ "))
                     },
                     (case.rule)(turn + 1)
                         .map(|r| format!("【这一句的硬性要求】{r}\n"))
@@ -479,6 +530,16 @@ async fn real_dialogue_eval() {
         } else {
             turn_times.iter().sum::<f64>() / turn_times.len() as f64
         };
+        let replies = voice.len().max(1);
+        log.push(format!(
+            "\n通话：老师每段平均 {:.1} 个英文词（最长 {}）；带中文字幕行 {}/{} 段；有 Markdown {} 段；先说出还没用上的目标词 {} 段",
+            voice.iter().map(|v| v.0).sum::<usize>() as f64 / replies as f64,
+            voice.iter().map(|v| v.0).max().unwrap_or(0),
+            voice.iter().filter(|v| v.1).count(),
+            voice.len(),
+            voice.iter().filter(|v| v.2).count(),
+            gave_away
+        ));
         log.push(format!(
             "\n---\n学生说了 {} 句；用上的目标词：{}（{} / {} 个）；每轮老师平均用时 {:.1}s；全程 {:.0}s；老师这边用量：{}",
             record.sentences,

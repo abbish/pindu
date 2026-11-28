@@ -110,7 +110,7 @@ export interface DialogueSession {
   newWords: DialogueNewWord[];
   summary: DialogueSummary | null;
   activeMs: number;
-  /** active 进行中 / completed 已收尾 */
+  /** active 进行中 / completed 已结束（结束通话或 AI 老师收尾；有没有小结看 summary） */
   status: 'active' | 'completed';
   startedAt: string;
   updatedAt: string;
@@ -142,7 +142,7 @@ export interface StartDialogueRequest {
 export interface DialogueSendRequest {
   dialogueId: string;
   message?: string;
-  /** hint「给我提示」/ finish「结束」 */
+  /** hint「提示」/ finish 结束通话后「总结一下」 */
   action?: 'hint' | 'finish';
 }
 

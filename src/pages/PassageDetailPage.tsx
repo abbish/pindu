@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { DetailHeader } from '@/components/DetailHeader';
 import { useActiveTime } from '@/hooks/useActiveTime';
-import { BookOpen, BookOpenCheck, ListChecks, Loader2, MessagesSquare, MoreHorizontal, Pencil, Play, Sparkles, Trash2, WandSparkles, X } from 'lucide-react';
+import { BookOpen, BookOpenCheck, ListChecks, Loader2, History, MessagesSquare, MoreHorizontal, Pencil, Play, Sparkles, Trash2, WandSparkles, X } from 'lucide-react';
+import { DialogueHistoryDialog } from './dialogue/DialogueHistoryDialog';
 import { goTodayStep, todayNextStep } from '@/hooks/usePlanPractice';
 import {
   AlertDialog,
@@ -125,6 +126,7 @@ export const PassageDetailPage: React.FC<PassageDetailPageProps> = ({ passageId,
   const [confirmDelete, setConfirmDelete] = useState(false);
   /** 「编辑…」：标题、难度、场景描述、标签 */
   const [editing, setEditing] = useState(false);
+  const [dialogueHistory, setDialogueHistory] = useState(false);
   const [repicking, setRepicking] = useState(false);
   /** 待确认移除的词 */
   const [removing, setRemoving] = useState<string | null>(null);
@@ -297,6 +299,13 @@ export const PassageDetailPage: React.FC<PassageDetailPageProps> = ({ passageId,
   return (
     <div className={container}>
       {/* 头部：标题 / 水平 / 词数 / 时间 + 主操作（生成题组）+ ⋯ */}
+      <DialogueHistoryDialog
+        open={dialogueHistory}
+        onOpenChange={setDialogueHistory}
+        kind="passage"
+        refId={passage.id}
+        onOpenRecord={(dialogueId) => onNavigate?.('dialogue-practice', { kind: 'passage', refId: passage.id, dialogueId })}
+      />
       <DetailHeader
         title={passage.title}
         badges={<Badge variant="secondary">{LEVEL_LABEL[passage.level] ?? passage.level}</Badge>}
@@ -336,6 +345,10 @@ export const PassageDetailPage: React.FC<PassageDetailPageProps> = ({ passageId,
               <DropdownMenuItem onSelect={() => setEditing(true)}>
                 <Pencil />
                 编辑…
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setDialogueHistory(true)}>
+                <History />
+                对话练习记录…
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => setRepicking(true)}>
                 <WandSparkles />

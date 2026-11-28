@@ -32,14 +32,14 @@ export function registerDialogue(pi: ExtensionAPI) {
 }
 
 /**
- * 学习者需要帮助时（孩子常需要，其他人卡住时），回答末尾给 2–3 个英文回答开头，界面显示成可以点的按钮（点了放进输入框，学生接着说完）。
+ * 学习者需要帮助时（孩子常需要，其他人卡住时），回答末尾给 2–3 个英文回答开头，通话界面显示在字幕下面（学生照着说下去）。
  * 调用后这一轮直接结束（terminate），把话轮交给学习者。与 AI 老师对话的 suggest_replies 同一种交付方式（details.redlark.suggestions）。
  */
 export const suggestAnswersTool = defineTool({
   name: "suggest_answers",
   label: "给回答开头",
   description:
-    "When the learner may need help to answer (young learners often do; others when they seem stuck), call this once at the very end of your reply: 2-3 short English sentence starters or short answers the learner could say next, in the learner's voice, matching the question you just asked. Do not put a target word they have not used yet into the starters: leave room for them to find it. At most 60 characters each. This ends your turn.",
+    "When the learner may need help to answer (young learners often do; others when they seem stuck), call this once at the very end of your reply: 2-3 short English sentence starters or short answers the learner could say next (shown under the subtitles of the call), in the learner's voice, matching the question you just asked. Do not put a target word they have not used yet into the starters: leave room for them to find it. At most 60 characters each. This ends your turn.",
   parameters: Type.Object({
     answers: Type.Array(Type.String({ maxLength: 80 }), { maxItems: 3 }),
   }),
@@ -66,21 +66,21 @@ export function normalizeAnswers(args: unknown): string[] {
   return normalizeReplies(args);
 }
 
-/** 跟读提问的标题开头：界面据此显示成跟读卡片（与 src/utils/dialogueTranscript.ts 的 READ_MARKER 一致） */
+/** 跟读提问的标题开头：通话界面据此把学生接下来的话当成跟读（与 src/utils/dialogueTranscript.ts 的 READ_MARKER 一致） */
 export const READ_MARKER = "〔跟读〕";
 
 /**
- * 请学习者把一句英语读出来：界面显示跟读卡片，学生录音后本机评分，分数与读得不准的词作为回答交回来；学生也可以跳过。
+ * 请学习者把一句英语读出来：通话界面在字幕上标出要读的句子，学生接下来说的话按这句本机评分，分数与读得不准的词作为回答交回来；学生也可能没读。
  * 经 pi 的扩展 UI（input）交给界面，和 ask_user 一样等学习者。
  */
 export const askToReadTool = defineTool({
   name: "ask_to_read",
   label: "请学生读一句",
   description:
-    "Ask the learner to read one English sentence aloud (usually a better expression you just taught, or a key sentence from the material). The app records and scores the pronunciation on the device and returns the score (0-100) and the words that were not clear; the learner may skip. Use it now and then, not every turn. After the result, give one short, encouraging comment (point out at most one word to practise), then continue the conversation.",
+    "Ask the learner to read one English sentence aloud (usually a better expression you just taught, or a key sentence from the material). Say it in your reply first (e.g. \"Say it after me: ...\"), then call this. The learner's next utterance is scored on the device: you get the score (0-100) and the words that were not clear; the learner may skip. Use it now and then, not every turn. After the result, give one short, encouraging comment (point out at most one word to practise), then continue the conversation.",
   parameters: Type.Object({
     sentence: Type.String({ minLength: 1, maxLength: 200, description: "the English sentence to read, exactly as it should be said" }),
-    why: Type.Optional(Type.String({ maxLength: 60, description: "one short line in Chinese shown above the sentence, e.g. 「把这句地道的说法读一遍」" })),
+    why: Type.Optional(Type.String({ maxLength: 60, description: "one short line in Chinese shown with the sentence, e.g. 「跟老师读一遍」" })),
   }),
   async execute(_id, { sentence, why }, signal, _onUpdate, ctx) {
     if (!ctx.hasUI) throw new Error("no learner is available to read");

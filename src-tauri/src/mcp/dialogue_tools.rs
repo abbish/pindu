@@ -180,7 +180,7 @@ impl DialogueTools {
     }
 
     #[tool(
-        description = "Record your judgement of how the learner used a target word in one of their sentences (only words the practice status says they used). Call it when a target word is used, at least the first time each word is used and whenever the use is wrong or awkward.",
+        description = "Record your judgement of how the learner used a target word in one of their sentences (only words the practice status says they used). Call it when a target word is used, at least the first time each word is used and whenever the use is wrong or awkward. This is only a record: tell the learner out loud how they did.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     async fn review_word_use(
@@ -207,7 +207,7 @@ impl DialogueTools {
     }
 
     #[tool(
-        description = "Leave a correction card the learner can review after the conversation (shown beside the chat). Use it sparingly, only for the most useful points (a conversation usually has no more than 5-6): a fine answer that did not use a target word (missing_word), a wrong word or grammar point, a more natural expression, or something said in Chinese. Still correct the learner naturally in your reply; the card is the written record.",
+        description = "Record a correction the learner can review in the summary after the call (they only hear you during the call). Use it sparingly, only for the most useful points (a conversation usually has no more than 5-6): a fine answer that did not use a target word (missing_word), a wrong word or grammar point, a more natural expression, or something said in Chinese. Still correct the learner out loud in your reply; this is the written record.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     async fn give_feedback(
@@ -267,7 +267,7 @@ impl DialogueTools {
     }
 
     #[tool(
-        description = "Wrap up the practice when its purpose is reached (or the learner is tired / stuck / the scene has ended): submit the summary shown to the learner as a card. Which target words were used and the sentence count are filled in by the app. After calling it, say only a short, warm goodbye in your reply (do not write the summary again). If the learner keeps talking afterwards, continue; you can call it again at the next wrap-up.",
+        description = "Wrap up the practice when its purpose is reached (or the learner is tired / stuck / the scene has ended): submit the summary shown to the learner after the call. Which target words were used and the sentence count are filled in by the app. When you decide to wrap up, say a short, warm goodbye first (the call ends after it), then call this; when the learner has hung up and asks for the summary, just call this without saying anything else.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     async fn finish_practice(

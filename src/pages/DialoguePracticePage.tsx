@@ -1,68 +1,129 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Flag, Lightbulb, Loader2, Square, Volume2, VolumeX } from 'lucide-react';
+import { ArrowUp, Captions, CaptionsOff, Download, Keyboard, Lightbulb, Loader2, Mic, MicOff } from 'lucide-react';
 import { PracticeFrame } from '@/components/PracticeFrame';
 import { PageError } from '@/components/PageError';
-import { MicButton } from '@/components/MicButton';
+import { InlineError } from '@/components/InlineError';
+import { jobPercent } from '@/components/Jobs';
+import { openMicrophoneSettings } from '@/components/MicProblem';
+import { useToast } from '@/components';
 import { Button } from '@/components/ui/button';
-import { Textarea } from '@/components/ui/textarea';
+import { Input } from '@/components/ui/input';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useAudioPlayer } from '@/hooks/useAudioPlayer';
 import { useImeGuard } from '@/hooks/useImeGuard';
+import { usePronunciation } from '@/hooks/usePronunciation';
+import type { Take } from '@/hooks/useRecorder';
 import { dialogueService } from '@/services/dialogueService';
+import { dictationService } from '@/services/dictationService';
 import type { NavigateFn, RouteParams } from '@/navigation';
-import type { DialogueMode, DialoguePreparation } from '@/types/dialogue';
-import { readSentence, speakableText, usedInDraft } from '@/utils/dialogueTranscript';
+import type { DialogueSession } from '@/types/dialogue';
+import { readReply, readSentence } from '@/utils/dialogueTranscript';
+import { callLines, clock, durationText, isEcho, splitReply, spokenSentences, turnText } from '@/utils/callSpeech';
+import { recordingToPcmBase64 } from '@/utils/audioPcm';
+import { formatBytes } from '@/utils/fileSize';
 import { notifyGrowthChanged } from '@/utils/badges';
-import { AgentTurnView, NoticeRow, UserBubble } from './tutor/TurnViews';
-import { useStickToBottom } from './tutor/useStickToBottom';
 import { useDialogue } from './dialogue/useDialogue';
 import { useActiveTime } from './dialogue/useActiveTime';
-import { StartCard } from './dialogue/StartCard';
-import { CardNote, WordPanel } from './dialogue/WordPanel';
-import { ReadAloudCard } from './dialogue/ReadAloudCard';
+import { useSpeechQueue } from './dialogue/useSpeechQueue';
+import { useCallMic } from './dialogue/useCallMic';
+import { useDictationModel } from './dialogue/useDictationModel';
+import { CallStage, type CallStatus } from './dialogue/CallStage';
+import { SummaryView } from './dialogue/SummaryView';
 
-/** 自动朗读老师的话（偏好存在本机） */
-const AUTO_READ_KEY = 'dialogue.autoRead';
+/** 字幕开关（偏好存在本机） */
+const SUBTITLE_KEY = 'dialogue.subtitles';
 
 type Props = RouteParams['dialogue-practice'] & { onNavigate: NavigateFn };
 
+/** call 通话中 / ended 刚挂断（问要不要小结）/ summary 小结（含回看以前的练习） */
+type Phase = 'call' | 'ended' | 'summary';
+
 /**
- * 对话练习（D92）：用素材里的词跟 AI 老师对话。AI 老师主导对话、什么时候收尾由它判断；
- * 学生打字或说话，用上的目标词在右边点亮，老师的纠正以卡片显示在学生那句下面，收尾后右边出小结。
+ * 对话练习（D92）：像跟 AI 老师打语音电话。进来就接通（练习词汇按学习情况自动挑，玩法由老师定）；
+ * 学生直接说，停顿后自动发出（本机语音识别），老师的话一句句朗读、字幕显示在下面，学生可以打断老师。
+ * 结束后问要不要让老师总结；不总结也照常记下时长与练习（徽章按记录算，不看小结）。
+ * 带 `dialogueId` 时回看那一次（小结，没有时可以补一份）。
  */
-export const DialoguePracticePage: React.FC<Props> = ({ kind, refId, dialogueId, summary, onNavigate }) => {
+export const DialoguePracticePage: React.FC<Props> = ({ kind, refId, dialogueId, summary: returnSummary, onNavigate }) => {
+  const toast = useToast();
   const audio = useAudioPlayer();
   const chat = useDialogue();
-  const stick = useStickToBottom();
-  const [prep, setPrep] = useState<DialoguePreparation | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [draft, setDraft] = useState('');
-  const [autoRead, setAutoRead] = useState(() => localStorage.getItem(AUTO_READ_KEY) === '1');
-  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const speech = useSpeechQueue(audio);
+  const model = useDictationModel();
+  const pron = usePronunciation();
   const ime = useImeGuard();
 
-  const load = useCallback(async () => {
-    setError(null);
-    const result = await dialogueService.prepare(kind, refId);
-    if (!result.success) return setError(result.error);
-    setPrep(result.data);
-  }, [kind, refId]);
-
-  useEffect(() => {
-    void load();
-    if (dialogueId) void chat.open(dialogueId);
-  }, [load, dialogueId]);
+  const [phase, setPhase] = useState<Phase>(dialogueId ? 'summary' : 'call');
+  const [startError, setStartError] = useState<string | null>(null);
+  const [muted, setMuted] = useState(false);
+  const [subtitles, setSubtitles] = useState(() => localStorage.getItem(SUBTITLE_KEY) !== '0');
+  const [typing, setTyping] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [note, setNote] = useState<string | null>(null);
+  const [callStart, setCallStart] = useState<number | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  const [callMs, setCallMs] = useState<number | undefined>(undefined);
+  const [summarizing, setSummarizing] = useState(false);
+  const [summaryError, setSummaryError] = useState<string | null>(null);
+  const [ending, setEnding] = useState(false);
+  /** 回看以前的一次（带 dialogueId 进来）；「再练一次」后变成新的通话 */
+  const [reviewing, setReviewing] = useState(Boolean(dialogueId));
+  /** 这一轮老师的话读到了第几句 */
+  const spoken = useRef<{ key: string | null; count: number }>({ key: null, count: 0 });
+  /** 请老师总结后，老师已经开始回答（之后回答结束还没有小结就是没做成） */
+  const summaryAsked = useRef(false);
 
   const record = chat.record;
   const running = chat.transcript.running;
   const turns = chat.turns;
-  // 有效时长：在练的时候计时，计入学习时长
-  const touch = useActiveTime(record?.id ?? null, running);
-  // 老师请学生读一句（ask_to_read）：不用普通的提问卡片，单独显示跟读卡片
-  const firstAsk = chat.transcript.asks[0] ?? null;
-  const reading = firstAsk ? readSentence(firstAsk.title) : null;
-  const drafting = useMemo(() => (record ? usedInDraft(draft, record.targets) : []), [draft, record]);
+  const ask = chat.transcript.asks[0] ?? null;
+  const reading = ask ? readSentence(ask.title) : null;
+  const lines = useMemo(() => callLines(turns), [turns]);
+  const lastTurn = turns[turns.length - 1];
+  const suggestions = lastTurn?.role === 'agent' && !lastTurn.running ? lastTurn.suggestions : [];
 
-  // 练习收尾时：徽章、学习时长可能变了（「对话」徽章升级时弹出庆祝）
+  // 进来就接通（StrictMode 下 effect 会跑两次：只开始一次）
+  const started = useRef(false);
+  const begin = useCallback(async () => {
+    setStartError(null);
+    setPhase('call');
+    setCallMs(undefined);
+    spoken.current = { key: null, count: 0 };
+    const result = await chat.start({ kind, refId });
+    if (!result.ok) {
+      setStartError(result.error);
+      return;
+    }
+    setCallStart(Date.now());
+  }, [chat.start, kind, refId]);
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    if (dialogueId) void chat.open(dialogueId);
+    else void begin();
+  }, []);
+
+  // 通话计时
+  useEffect(() => {
+    if (phase !== 'call' || !callStart) return;
+    const t = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, [phase, callStart]);
+
+  // 提示一闪而过
+  useEffect(() => {
+    if (!note) return;
+    const t = setTimeout(() => setNote(null), 4000);
+    return () => clearTimeout(t);
+  }, [note]);
+  useEffect(() => {
+    if (speech.error) {
+      toast.showError('无法朗读老师的话', speech.error);
+      speech.clearError();
+    }
+  }, [speech.error]);
+
+  // 练习结束时：徽章、学习时长可能变了（「对话」徽章升级时弹出庆祝）
   const status = record?.status;
   const wasActive = useRef(false);
   useEffect(() => {
@@ -73,221 +134,389 @@ export const DialoguePracticePage: React.FC<Props> = ({ kind, refId, dialogueId,
     }
   }, [status]);
 
-  // 老师说完一轮：自动朗读（只读英文）
-  const lastRead = useRef<string | null>(null);
+  // 老师的话：写完一句读一句
   useEffect(() => {
+    if (phase !== 'call' || reviewing || ending) return;
     const last = turns[turns.length - 1];
-    if (!autoRead || running || last?.role !== 'agent' || last.running || lastRead.current === last.key) return;
-    lastRead.current = last.key;
-    const text = speakableText(
-      last.items
-        .filter((i) => i.kind === 'text')
-        .map((i) => (i.kind === 'text' ? i.text : ''))
-        .join('\n')
-    );
-    if (text) void audio.playSentence(text).catch(() => {});
-  }, [turns, running, autoRead, audio]);
-  // 打开一次已有的练习时，已经说过的那些不读
-  useEffect(() => {
-    if (!chat.opening) {
-      const last = turns[turns.length - 1];
-      if (last?.role === 'agent' && !last.running && lastRead.current === null) lastRead.current = last.key;
+    if (!last || last.role !== 'agent') return;
+    if (spoken.current.key !== last.key) {
+      spoken.current = { key: last.key, count: 0 };
+      speech.newTurn();
     }
-  }, [chat.opening]);
+    const sentences = spokenSentences(splitReply(turnText(last)).en, !last.running);
+    if (sentences.length > spoken.current.count) {
+      speech.push(sentences.slice(spoken.current.count));
+      spoken.current.count = sentences.length;
+    }
+  }, [turns, phase, ending]);
+
+  const inCall = phase === 'call' && Boolean(record) && !reviewing && !ending;
+  // 有效时长：通话中老师在说 / 在想、学生在说时计时，计入学习时长
+  const touch = useActiveTime(inCall ? (record?.id ?? null) : null, running || speech.speaking);
+
+  /** 学生说的一句（说的或打的字）：停下老师，发出去 */
+  const say = useCallback(
+    async (text: string): Promise<boolean> => {
+      speech.stop();
+      if (chat.transcript.running) await chat.stop();
+      return chat.send(text);
+    },
+    [speech.stop, chat.transcript.running, chat.stop, chat.send]
+  );
+
+  /** 学生说完一段 */
+  const onTake = useCallback(
+    async (take: Take, overlap: boolean) => {
+      touch();
+      // 老师请他跟读：这段按要读的句子评分，结果交回给老师
+      if (ask && reading !== null) {
+        speech.stop();
+        let reply: string;
+        if (pron.enabled && pron.ready) {
+          const r = await pron.assess(take.url, reading);
+          reply = r ? readReply(r.score, r.words) : '学生读了，但这次没能评分（可能没听清）';
+        } else {
+          reply = '学生读了，这台电脑没有开发音评估，没有评分';
+        }
+        await chat.answer({ value: reply });
+        return;
+      }
+      let text: string;
+      try {
+        const r = await dictationService.transcribe(await recordingToPcmBase64(take.url), 'en');
+        if (!r.success) {
+          if (r.code === 'NOT_FOUND') model.lost();
+          setNote(r.error);
+          speech.resume();
+          return;
+        }
+        text = r.data.trim();
+      } catch {
+        setNote('录音读不出来，再说一遍');
+        speech.resume();
+        return;
+      }
+      // 没听清，或录到的是老师自己的声音（回声）：老师接着说
+      if (!text || (overlap && isEcho(text, speech.spokenText()))) {
+        if (!text) setNote('没听清，再说一遍');
+        speech.resume();
+        return;
+      }
+      await say(text);
+    },
+    [touch, ask, reading, pron.enabled, pron.ready, pron.assess, chat.answer, model.lost, speech.stop, speech.resume, speech.spokenText, say]
+  );
+
+  const mic = useCallMic({
+    listen: inCall && model.ready === true && record?.status !== 'completed' && (speech.speaking || !running || ask !== null),
+    mute: muted,
+    speaking: speech.speaking,
+    onHeard: () => {
+      touch();
+      speech.pause();
+    },
+    onTake,
+  });
+
+  // 老师自己收尾（交了小结、道了别）：读完最后一句就挂断，直接看小结
+  useEffect(() => {
+    if (phase === 'call' && record?.summary && record.status === 'completed' && !running && !speech.speaking && !reviewing) {
+      setCallMs(callStart ? Date.now() - callStart : undefined);
+      setPhase('summary');
+    }
+  }, [phase, record?.summary, record?.status, running, speech.speaking]);
+
+  // 请老师总结：等小结交来；这一轮结束了还没有就是没做成
+  useEffect(() => {
+    if (!summarizing) return;
+    if (record?.summary) setSummarizing(false);
+    else if (!running && summaryAsked.current) {
+      setSummarizing(false);
+      setSummaryError('AI 老师这次没有交小结，可以再试一次');
+    }
+  }, [summarizing, record?.summary, running]);
+  useEffect(() => {
+    if (summarizing && running) summaryAsked.current = true;
+  }, [summarizing, running]);
+
+  const summarize = async () => {
+    setSummaryError(null);
+    summaryAsked.current = false;
+    setSummarizing(true);
+    setPhase('summary');
+    if (!(await chat.act('finish'))) setSummarizing(false);
+  };
 
   const exit = () => {
-    audio.stop();
-    if (summary) onNavigate('today-summary', summary);
+    speech.stop();
+    if (returnSummary) onNavigate('today-summary', returnSummary);
     else if (kind === 'word_book') onNavigate('wordbook-detail', { id: refId });
-    else onNavigate('passage-detail', { passageId: refId, clip: prep?.kindLabel === '场景片段' || undefined });
+    else onNavigate('passage-detail', { passageId: refId });
   };
 
-  const start = async (words: string[], mode: DialogueMode) => {
-    lastRead.current = null;
-    if (await chat.start({ kind, refId, words, mode })) stick.scrollToBottom();
+  /** 结束通话：停下老师，记为已结束；说过话的问要不要小结 */
+  const endCall = async () => {
+    if (!record) return exit();
+    setEnding(true);
+    speech.stop();
+    const result = await dialogueService.end(record.id);
+    // 挂断期间老师的话可能刚到：不再读
+    speech.stop();
+    setEnding(false);
+    if (!result.success) return toast.showError('无法结束通话', result.error);
+    chat.setRecord(result.data);
+    setCallMs(callStart ? Date.now() - callStart : undefined);
+    if (result.data.sentences === 0) return exit();
+    setPhase('ended');
   };
 
-  const send = async () => {
-    const text = draft;
-    if (!text.trim() || running) return;
-    audio.stop();
+  const leave = () => {
+    // 通话中点 ×：和「结束」一样
+    if (inCall && record?.status !== 'completed') void endCall();
+    else exit();
+  };
+
+  const sendTyped = async () => {
+    const text = draft.trim();
+    if (!text) return;
+    touch();
     setDraft('');
-    stick.scrollToBottom(true);
-    if (!(await chat.send(text))) setDraft(text);
+    if (!(await say(text))) setDraft(text);
   };
 
-  const again = () => {
-    void load();
-    chat.reset();
-    setDraft('');
-  };
-
-  const toggleAutoRead = () => {
-    setAutoRead((on) => {
-      localStorage.setItem(AUTO_READ_KEY, on ? '0' : '1');
-      if (on) audio.stop();
+  const toggleSubtitles = () => {
+    setSubtitles((on) => {
+      localStorage.setItem(SUBTITLE_KEY, on ? '0' : '1');
       return !on;
     });
   };
 
+  const title = record?.title;
   const center = (
-    <div className="min-w-0 truncate text-sm font-medium">
-      对话练习{prep ? ` · 《${prep.title}》` : record ? ` · 《${record.title}》` : ''}
+    <div className="flex min-w-0 items-center gap-3 text-sm">
+      <span className="truncate font-medium">{title ? `《${title}》` : '对话练习'}</span>
+      {phase === 'call' && callStart && <span className="tabular-nums text-muted-foreground">{clock(now - callStart)}</span>}
     </div>
   );
-  const right = record ? (
-    <>
-      <Button variant="ghost" size="icon" onClick={toggleAutoRead} aria-label={autoRead ? '不再自动朗读老师的话' : '自动朗读老师的话'} title={autoRead ? '自动朗读：开' : '自动朗读：关'}>
-        {autoRead ? <Volume2 /> : <VolumeX />}
-      </Button>
-      {record.status !== 'completed' && (
-        <Button variant="outline" size="sm" disabled={running} onClick={() => void chat.act('finish')}>
-          <Flag />
-          结束练习
-        </Button>
-      )}
-    </>
-  ) : undefined;
 
-  // 还没开始：开始卡片
-  if (!record) {
+  if (startError) {
     return (
       <PracticeFrame onExit={exit} center={center}>
-        <div className="px-6 pb-10">
-          {error ? (
-            <div className="mx-auto mt-10 max-w-2xl">
-              <PageError title="无法开始对话练习" message={error} onRetry={() => void load()} back={{ label: '返回', onClick: exit }} />
-            </div>
-          ) : !prep || chat.opening || dialogueId ? (
-            <div className="flex h-64 items-center justify-center text-muted-foreground">
-              <Loader2 className="size-5 animate-spin" />
-            </div>
-          ) : (
-            <StartCard prep={prep} starting={chat.opening} onStart={(w, m) => void start(w, m)} onResume={(id) => void chat.open(id)} />
-          )}
+        <div className="mx-auto mt-10 max-w-2xl px-6">
+          <PageError title="无法开始对话练习" message={startError} onRetry={() => void begin()} back={{ label: '返回', onClick: exit }} />
         </div>
       </PracticeFrame>
     );
   }
 
-  // 学生的第几句 → 那句下面的卡片
-  let studentIndex = 0;
-  return (
-    <PracticeFrame onExit={exit} center={center} right={right}>
-      <div className="flex h-full min-h-0" onPointerDownCapture={touch} onKeyDownCapture={touch}>
-        <section className="relative flex min-w-0 flex-1 flex-col">
-          <div ref={stick.scrollRef} onScroll={stick.onScroll} className="min-h-0 flex-1 overflow-y-auto">
-            <div ref={stick.contentRef} className="mx-auto flex max-w-3xl flex-col gap-5 px-6 py-6">
-              {turns.map((turn, i) => {
-                if (turn.role === 'user') {
-                  if (!turn.pending) studentIndex += 1;
-                  const cards = turn.pending ? [] : record.cards.filter((c) => c.index === studentIndex);
-                  return (
-                    <div key={turn.key} className="flex flex-col gap-2">
-                      <UserBubble turn={turn} />
-                      {cards.map((c) => (
-                        <CardNote key={`${c.index}-${c.at}`} card={c} audio={audio} />
-                      ))}
-                    </div>
-                  );
-                }
-                if (turn.role === 'notice') return <NoticeRow key={turn.key} text={turn.text} />;
-                const last = i === turns.length - 1;
-                return (
-                  <AgentTurnView
-                    key={turn.key}
-                    turn={turn}
-                    ask={last && !reading ? firstAsk : null}
-                    askCount={chat.transcript.asks.length}
-                    onExpireAsk={chat.expireAsk}
-                    notice={chat.transcript.notice}
-                    onAnswer={(reply) => void chat.answer(reply)}
-                    // 回答开头：放进输入框，学生接着说完
-                    onSuggest={
-                      last
-                        ? (text) => {
-                            setDraft(text.replace(/[…\s]+$/, ' '));
-                            inputRef.current?.focus();
-                          }
-                        : undefined
-                    }
-                    onNavigate={onNavigate}
-                  />
-                );
-              })}
-              {firstAsk && reading !== null && (
-                <ReadAloudCard key={firstAsk.id} sentence={reading} hint={firstAsk.placeholder} audio={audio} onAnswer={(reply) => void chat.answer(reply)} />
-              )}
-              {turns.length === 0 && running && (
-                <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                  <Loader2 className="size-4 animate-spin" />
-                  正在开始…
-                </div>
-              )}
-            </div>
+  if (phase === 'summary') {
+    return (
+      <PracticeFrame onExit={exit} center={center}>
+        {record ? (
+          <SummaryView
+            record={record}
+            audio={audio}
+            durationMs={callMs}
+            summarizing={summarizing}
+            summaryError={summaryError}
+            onSummarize={() => void summarize()}
+            onAgain={() => {
+              chat.reset();
+              setReviewing(false);
+              setSummaryError(null);
+              void begin();
+            }}
+            onExit={exit}
+          />
+        ) : (
+          <div className="flex h-64 items-center justify-center text-muted-foreground">
+            <Loader2 className="size-5 animate-spin" />
           </div>
-          {!stick.atBottom && (
-            <Button
-              variant="outline"
-              size="icon"
-              className="absolute bottom-36 left-1/2 size-8 -translate-x-1/2 rounded-full bg-background shadow-md"
-              aria-label="回到最新"
-              onClick={() => stick.scrollToBottom(true)}
+        )}
+      </PracticeFrame>
+    );
+  }
+
+  const callStatus: CallStatus = !record
+    ? 'connecting'
+    : speech.sounding
+      ? 'speaking'
+      : muted
+        ? 'muted'
+        : running || speech.speaking || mic.busy
+          ? 'thinking'
+          : mic.listening
+            ? 'listening'
+            : 'idle';
+
+  // 语音输入用不了（没下载模型 / 这台电脑不支持 / 麦克风打不开）：引导或改用打字
+  const needModel = model.supported && model.ready === false;
+  const micBlocked = !model.supported || needModel || Boolean(mic.error);
+  const showKeyboard = typing || micBlocked;
+
+  return (
+    <PracticeFrame onExit={leave} exitLabel="结束" center={center}>
+      <div className="flex h-full flex-col">
+        <div className="min-h-0 flex-1">
+          <CallStage
+            status={callStatus}
+            level={mic.level}
+            lines={lines}
+            uses={record?.uses ?? []}
+            subtitles={subtitles}
+            reading={reading}
+            suggestions={suggestions}
+            note={note}
+          />
+        </div>
+
+        {needModel && (
+          <div className="mx-auto mb-3 flex w-full max-w-xl flex-col gap-2 rounded-xl border bg-muted/30 p-4 text-sm">
+            <div>说话前需要先下载语音输入模型（{formatBytes(model.modelBytes)}），在本机识别你说的英语。下载好以前可以先打字。</div>
+            <div className="flex justify-end">
+              <Button size="sm" disabled={Boolean(model.downloading)} onClick={() => void model.download()}>
+                {model.downloading ? <Loader2 className="animate-spin" /> : <Download />}
+                {model.downloading ? `正在下载 ${Math.floor(jobPercent(model.downloading))}%` : '下载'}
+              </Button>
+            </div>
+            {model.error && <InlineError title="无法下载">{model.error}</InlineError>}
+          </div>
+        )}
+        {mic.error && (
+          <div className="mx-auto mb-3 w-full max-w-xl">
+            <InlineError
+              title="麦克风打不开"
+              actions={
+                <div className="flex gap-2">
+                  {mic.problem === 'denied' && (
+                    <Button size="sm" variant="outline" onClick={openMicrophoneSettings}>
+                      打开系统设置
+                    </Button>
+                  )}
+                  <Button size="sm" variant="outline" onClick={mic.retry}>
+                    重试
+                  </Button>
+                </div>
+              }
             >
-              <ArrowDown />
+              {mic.error}
+            </InlineError>
+          </div>
+        )}
+
+        {showKeyboard && (
+          <div className="mx-auto mb-3 flex w-full max-w-xl items-center gap-2">
+            <Input
+              autoFocus
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !ime.isImeEnter(e)) {
+                  e.preventDefault();
+                  void sendTyped();
+                }
+              }}
+              {...ime.compositionHandlers}
+              placeholder="用英语打字回答"
+              disabled={!record}
+            />
+            <Button size="icon" aria-label="发送" disabled={!draft.trim() || !record} onClick={() => void sendTyped()}>
+              <ArrowUp />
+            </Button>
+          </div>
+        )}
+
+        <div className="flex shrink-0 items-center justify-center gap-4 pb-8 pt-2">
+          <Button
+            variant={muted ? 'secondary' : 'outline'}
+            size="icon"
+            className="size-12 rounded-full"
+            disabled={micBlocked}
+            aria-label={muted ? '取消静音' : '静音'}
+            title={muted ? '取消静音' : '静音'}
+            onClick={() => setMuted((m) => !m)}
+          >
+            {muted ? <MicOff /> : <Mic />}
+          </Button>
+          <Button
+            variant="outline"
+            size="icon"
+            className="size-12 rounded-full"
+            disabled={!record || running}
+            aria-label="提示"
+            title="提示"
+            onClick={() => {
+              touch();
+              speech.stop();
+              void chat.act('hint');
+            }}
+          >
+            <Lightbulb />
+          </Button>
+          <Button
+            variant="outline"
+            size="icon"
+            className="size-12 rounded-full"
+            aria-label={subtitles ? '关闭字幕' : '打开字幕'}
+            title={subtitles ? '关闭字幕' : '打开字幕'}
+            onClick={toggleSubtitles}
+          >
+            {subtitles ? <Captions /> : <CaptionsOff />}
+          </Button>
+          {!micBlocked && (
+            <Button
+              variant={typing ? 'secondary' : 'outline'}
+              size="icon"
+              className="size-12 rounded-full"
+              aria-label="打字"
+              title="打字"
+              onClick={() => setTyping((t) => !t)}
+            >
+              <Keyboard />
             </Button>
           )}
-
-          <div className="border-t bg-background px-6 py-3">
-            <div className="mx-auto flex max-w-3xl flex-col gap-2">
-              <div className="flex items-end gap-2 rounded-xl border bg-background p-2 focus-within:ring-2 focus-within:ring-ring/40">
-                <Textarea
-                  ref={inputRef}
-                  value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey && !ime.isImeEnter(e)) {
-                      e.preventDefault();
-                      void send();
-                    }
-                  }}
-                  {...ime.compositionHandlers}
-                  rows={2}
-                  placeholder={record.status === 'completed' ? '用英语继续对话' : '用英语回答'}
-                  className="max-h-40 min-h-12 flex-1 resize-none border-0 shadow-none focus-visible:ring-0"
-                />
-                <MicButton
-                  language="en"
-                  label="用英语说"
-                  disabled={running}
-                  onRecordingChange={(on) => {
-                    touch();
-                    if (on) audio.stop();
-                  }}
-                  onText={(text) => setDraft((d) => (d.trim() ? `${d.trim()} ${text}` : text))}
-                />
-                {running ? (
-                  <Button size="icon" variant="outline" aria-label="停止" title="停止" onClick={() => void chat.stop()}>
-                    <Square />
-                  </Button>
-                ) : (
-                  <Button size="icon" aria-label="发送" title="发送" disabled={!draft.trim()} onClick={() => void send()}>
-                    <ArrowUp />
-                  </Button>
-                )}
-              </div>
-              <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                <Button variant="ghost" size="sm" className="h-7 px-2" disabled={running} onClick={() => void chat.act('hint')}>
-                  <Lightbulb />
-                  提示
-                </Button>
-                {drafting.length > 0 && <span>本句用到：{drafting.join('、')}</span>}
-              </div>
-            </div>
-          </div>
-        </section>
-        <WordPanel record={record} drafting={drafting} audio={audio} onAgain={again} />
+          <Button variant="destructive" className="h-12 rounded-full px-8" disabled={ending} onClick={() => void endCall()}>
+            {ending && <Loader2 className="animate-spin" />}
+            结束
+          </Button>
+        </div>
       </div>
+
+      <EndDialog
+        open={phase === 'ended'}
+        record={record}
+        durationMs={callMs}
+        onSkip={exit}
+        onSummarize={() => void summarize()}
+      />
     </PracticeFrame>
   );
 };
+
+/** 挂断后：这次通话多长，要不要让老师总结 */
+const EndDialog: React.FC<{
+  open: boolean;
+  record: DialogueSession | null;
+  durationMs?: number;
+  onSkip: () => void;
+  onSummarize: () => void;
+}> = ({ open, record, durationMs, onSkip, onSummarize }) => (
+  <Dialog open={open} onOpenChange={(o) => !o && onSkip()}>
+    <DialogContent className="sm:max-w-md" showCloseButton={false}>
+      <DialogHeader>
+        <DialogTitle>通话已结束</DialogTitle>
+        <DialogDescription>
+          {durationMs ? `通话 ${durationText(durationMs)}` : ''}
+          {record ? `${durationMs ? '，' : ''}你说了 ${record.sentences} 句。` : ''}
+        </DialogDescription>
+      </DialogHeader>
+      <p className="text-sm">要让 AI 老师总结一下这次对话吗？</p>
+      <DialogFooter>
+        <Button variant="outline" onClick={onSkip}>
+          不用了
+        </Button>
+        <Button onClick={onSummarize}>总结一下</Button>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>
+);

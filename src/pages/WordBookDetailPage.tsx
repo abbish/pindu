@@ -4,7 +4,8 @@ import { WordMaterialsSheet } from '@/components/WordMaterialsSheet/WordMaterial
 import { tagService } from '@/services/tagService';
 import type { WordMaterialCount } from '@/types/material';
 import type { WordQuery } from '@/types/wordbook';
-import { ChevronDown, FileUp, Headphones, Loader2, MessagesSquare, MoreHorizontal, PanelLeft, Pencil, PencilLine, Plus, Sparkles, Table2, Trash2, SearchX } from 'lucide-react';
+import { ChevronDown, FileUp, Headphones, Loader2, History, MessagesSquare, MoreHorizontal, PanelLeft, Pencil, PencilLine, Plus, Sparkles, Table2, Trash2, SearchX } from 'lucide-react';
+import { DialogueHistoryDialog } from './dialogue/DialogueHistoryDialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -113,6 +114,7 @@ export const WordBookDetailPage: React.FC<WordBookDetailPageProps> = ({ id, tab:
 
   // 弹窗
   const [showEditModal, setShowEditModal] = useState(false);
+  const [dialogueHistory, setDialogueHistory] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   /** 添加单词弹窗：null 为关闭，否则为打开时的来源 */
   // 刚新建的词汇本：直接打开「添加单词 · AI 生成」
@@ -417,6 +419,13 @@ export const WordBookDetailPage: React.FC<WordBookDetailPageProps> = ({ id, tab:
   return (
     <div className={container}>
       {/* 头部：图标 + 名称 / 状态 / 标签 / 时间 + 操作 */}
+      <DialogueHistoryDialog
+        open={dialogueHistory}
+        onOpenChange={setDialogueHistory}
+        kind="word_book"
+        refId={wordBook.id}
+        onOpenRecord={(dialogueId) => onNavigate?.('dialogue-practice', { kind: 'word_book', refId: wordBook.id, dialogueId })}
+      />
       <DetailHeader
         icon={<WordBookIcon icon={wordBook.icon} color={wordBook.icon_color} className="size-12 rounded-xl [&_svg]:size-6" />}
         title={wordBook.title}
@@ -449,6 +458,10 @@ export const WordBookDetailPage: React.FC<WordBookDetailPageProps> = ({ id, tab:
               <DropdownMenuItem onSelect={() => setShowEditModal(true)}>
                 <Pencil />
                 编辑…
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setDialogueHistory(true)}>
+                <History />
+                对话练习记录…
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => sendToDevice({ items: [{ kind: 'word_book', id: wordBook.id }], title: wordBook.title })}>
                 <SendIcon />

@@ -52,7 +52,7 @@ pub const ACTION_MARKER: &str = "〔学生点了";
 pub fn action_text(action: &str) -> Option<String> {
     let (button, ask) = match action {
         "hint" => ("给我提示", "他现在不知道怎么说：给一点帮助（降低难度、给二选一或回答开头、或者先示范一句），然后等他说。"),
-        "finish" => ("结束", "学生想结束这次练习：现在就收尾——调用 finish_practice 交小结，然后用英语简短道别。"),
+        "finish" => ("总结一下", "学生已经结束了这次通话，想看这次练习的小结：现在调用 finish_practice 交小结。通话已经挂断，交完小结不用再说话。"),
         _ => return None,
     };
     Some(format!("{ACTION_MARKER}「{button}」〕{ask}"))
@@ -67,6 +67,8 @@ pub const MAX_MESSAGE_CHARS: usize = 1000;
 const MAX_LISTED_UNUSED: usize = 20;
 /// 开场消息里带释义、写法与例句的目标词个数（按学习情况优先）；其余只列词、释义与情况
 const MAX_DETAILED_TARGETS: usize = 30;
+/// 对话记录最多列多少次
+const MAX_HISTORY: i64 = 50;
 /// 素材原文最多带多少句
 const MAX_LINES: usize = 60;
 /// 片段讲解最多带多少字
@@ -1019,6 +1021,47 @@ impl DialogueService {
         Ok(result)
     }
 
+    /// 学生结束通话：停下 AI 正在说的话，练习标为已结束（没有小结；之后学生要小结时再请 AI 交）。返回练习记录
+    pub async fn end(&self, hub: &DialogueHub, id: &str) -> AppResult<DialogueSession> {
+        check_id(id)?;
+        if let Some(session) = hub.get(id).await {
+            if let Err(e) = session.abort().await {
+                self.logger.warn(
+                    "DIALOGUE",
+                    "结束通话时没能停下 AI 老师",
+                    Some(&e.to_string()),
+                );
+            }
+        }
+        let now = crate::time::now_utc();
+        let ((), record) = self
+            .change(id, |s| {
+                if s.status != "completed" {
+                    s.status = "completed".to_string();
+                    s.completed_at = Some(now.clone());
+                }
+                Ok(())
+            })
+            .await?;
+        self.logger.info(
+            "DIALOGUE",
+            &format!(
+                "结束对话练习：{}，学生说了 {} 句，有效时长 {} 秒",
+                id,
+                record.sentences,
+                record.active_ms / 1000
+            ),
+        );
+        Ok(record)
+    }
+
+    /// 一份素材的对话练习记录（学生说过话的，新的在前）
+    pub async fn history(&self, kind: &str, ref_id: Id) -> AppResult<Vec<DialogueSession>> {
+        self.repository()
+            .recent_for(kind, ref_id, "", MAX_HISTORY)
+            .await
+    }
+
     /// 记一段有效时长（界面在页面可见、学生在练时计时，隔一会儿交一次）：计入学习时长
     pub async fn add_time(&self, id: &str, ms: i64) -> AppResult<()> {
         check_id(id)?;
@@ -1279,6 +1322,49 @@ mod tests {
         );
         // 不存在的练习
         assert!(service.status("nope").await.is_err());
+    }
+
+    /// 结束通话：练习标为已结束、没有小结；记录里列出说过话的练习（新的在前）
+    #[tokio::test]
+    async fn ending_a_call_completes_without_summary() {
+        let pool = crate::test_support::memory_pool().await;
+        let service = DialogueService::new(pool.clone(), crate::test_support::test_logger());
+        let targets = vec![target("reserve", "new")];
+        for id in ["d1", "d2"] {
+            service
+                .repository()
+                .insert(&NewDialogue {
+                    id,
+                    kind: "passage",
+                    ref_id: 7,
+                    title: "At the Restaurant",
+                    mode: "auto",
+                    targets: &targets,
+                })
+                .await
+                .unwrap();
+        }
+        let mut record = service.record("d1").await.unwrap();
+        record.sentences = 1;
+        service.repository().save(&mut record).await.unwrap();
+
+        let hub = DialogueHub::default();
+        let ended = service.end(&hub, "d1").await.unwrap();
+        assert_eq!(ended.status, "completed");
+        assert!(ended.completed_at.is_some());
+        assert!(ended.summary.is_none());
+        // 再结束一次不改结束时刻
+        let again = service.end(&hub, "d1").await.unwrap();
+        assert_eq!(again.completed_at, ended.completed_at);
+        assert!(service.end(&hub, "nope").await.is_err());
+
+        // 没说过话的（d2）不列出来
+        let history = service.history("passage", 7).await.unwrap();
+        assert_eq!(
+            history.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+            ["d1"]
+        );
+        assert!(service.history("passage", 8).await.unwrap().is_empty());
     }
 
     /// 按钮的请求以 ACTION_MARKER 开头（界面据此显示成提示，与 utils/dialogueTranscript.ts 一致）

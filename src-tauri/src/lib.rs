@@ -292,6 +292,8 @@ pub fn run() {
                 stop_dialogue,
                 add_dialogue_time,
                 answer_dialogue_question,
+                end_dialogue,
+                get_dialogues,
                 rename_tutor_conversation,
                 set_tutor_conversation_flags,
                 delete_tutor_conversation,

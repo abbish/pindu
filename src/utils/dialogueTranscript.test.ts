@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { actionNotice, dialogueMessages, dialogueTurns, latestRecord, readReply, readSentence, speakableText, studentText, usedInDraft, wordState, wordsOf } from './dialogueTranscript.ts';
+import { actionNotice, dialogueMessages, dialogueTurns, latestRecord, readReply, readSentence, speakableText, studentText, wordState, wordsOf } from './dialogueTranscript.ts';
 import { emptyTranscript } from './tutorTranscript.ts';
 import type { PiMessage } from '../types/tutor.ts';
-import type { DialogueSession, DialogueTarget, DialogueUse } from '../types/dialogue.ts';
+import type { DialogueSession, DialogueUse } from '../types/dialogue.ts';
 
 const start: PiMessage = { role: 'user', content: '〔对话练习开始〕\n\n【素材】短文《A Day at the Zoo》', timestamp: 1 };
 const said: PiMessage = {
@@ -122,18 +122,8 @@ test('词卡状态：用对的优先，有没评价的算用上了', () => {
   assert.equal(wordState('menu', [use('wrong')]), 'wrong');
 });
 
-test('边打边点亮：词形与词组，同后端的匹配', () => {
-  const targets: DialogueTarget[] = [
-    { word: 'reserve', meaning: '', status: 'new' },
-    { word: 'go', meaning: '', status: 'new' },
-    { word: 'pick up', meaning: '', status: 'new' },
-    { word: 'pick sth up', meaning: '', status: 'new', forms: ['picked it up'] },
-  ];
+test('英文词：保留撇号', () => {
   assert.deepEqual(wordsOf("I can't, sorry!"), ['I', "can't", 'sorry']);
-  assert.deepEqual(usedInDraft('We went there and reserved a table.', targets), ['reserve', 'go']);
-  assert.deepEqual(usedInDraft('She picked up the phone', targets), ['pick up']);
-  assert.deepEqual(usedInDraft('I picked it up', targets), ['pick sth up']);
-  assert.deepEqual(usedInDraft('我想订座', targets), []);
 });
 
 test('朗读老师的话：只读英文', () => {

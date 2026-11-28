@@ -964,14 +964,9 @@ pub fn tutor_chat_task(profile: &PromptProfile, permission: &str, suggestions: b
     }
 }
 
-/// 对话练习可用的工具（D92）：问学习者（pi 扩展 UI）、给回答开头，以及练习工具服务（`mcp::dialogue_tools`：练习进度、用词评价、
-/// 纠正卡片、值得记下的词、收尾总结）；不连 AI 老师的拼读工具
-pub const DIALOGUE_TOOLS: [&str; 4] = [
-    "ask_user",
-    "suggest_answers",
-    "ask_to_read",
-    "mcp__dialogue__*",
-];
+/// 对话练习可用的工具（D92）：给回答开头、请学生读一句（pi 扩展 UI），以及练习工具服务（`mcp::dialogue_tools`：练习进度、用词评价、
+/// 纠正卡片、值得记下的词、收尾总结）；不连 AI 老师的拼读工具。练习是语音通话，不用 ask_user 出选择题（口头问就好）
+pub const DIALOGUE_TOOLS: [&str; 3] = ["suggest_answers", "ask_to_read", "mcp__dialogue__*"];
 
 /// 对话练习：AI 老师主导的英语对话，工作心智放进系统提示词（`prompts::dialogue_mindset`）
 pub fn dialogue_task(profile: &PromptProfile) -> AgentTask {

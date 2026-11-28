@@ -6,10 +6,8 @@
  * - 练习工具（mcp__dialogue__*）不显示成步骤：它们的结果体现在词卡、卡片和小结上。
  * 标记与后端 `services::dialogue` 的 START_MARKER / STATUS_MARKER / ACTION_MARKER 一致。
  */
-import { isFormOf } from '../../shared/lemma/morphy';
-import { phraseSpans } from '../../shared/lemma/phrase';
 import type { PiMessage, PiUserMessage } from '../types/tutor';
-import type { DialogueSession, DialogueTarget, DialogueUse, DialogueVerdict } from '../types/dialogue';
+import type { DialogueSession, DialogueUse, DialogueVerdict } from '../types/dialogue';
 import { toTurns, type TranscriptState, type ViewStep, type ViewTurn } from './tutorTranscript';
 
 export const START_MARKER = '〔对话练习开始〕';
@@ -123,19 +121,6 @@ export function wordsOf(text: string): string[] {
     .split(/[^A-Za-z'’-]+/)
     .map((w) => w.replace(/^['’-]+|['’-]+$/g, ''))
     .filter(Boolean);
-}
-
-/** 正在写的这句用到了哪些目标词（边打边点亮；记下以后端为准，同 `dialogue::find_use`） */
-export function usedInDraft(text: string, targets: DialogueTarget[]): string[] {
-  const words = wordsOf(text);
-  if (words.length === 0) return [];
-  return targets
-    .filter((t) =>
-      t.word.trim().includes(' ') || (t.forms?.length ?? 0) > 0
-        ? phraseSpans(words, t.word, t.forms ?? []).length > 0
-        : words.some((w) => isFormOf(w, t.word))
-    )
-    .map((t) => t.word);
 }
 
 const CJK = /[\u3400-\u9fff\uff00-\uffef\u3000-\u303f]/;
