@@ -12,6 +12,7 @@ import { OptionSelect, usePromptProfile, type Option } from './promptProfileShar
 /** 可以写补充要求的任务（key 与后端 PromptTask 一致） */
 const CUSTOM_TASKS: Option[] = [
   { value: 'chat', label: 'AI 老师 · 对话' },
+  { value: 'dialogue', label: 'AI 老师 · 对话练习' },
   { value: 'explain', label: 'AI 老师 · 讲解单词' },
   { value: 'tutor', label: 'AI 老师 · 练习答疑' },
   { value: 'examples', label: '例句补充' },

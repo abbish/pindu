@@ -3,7 +3,7 @@
 //! 对话列表与置顶 / 归档（pi 没有，存 app_settings）。
 
 use crate::agent::chat::{ChatHub, ChatSession, Emit, SessionSummary};
-use crate::agent::config::{prepare_launch, SessionMode, TaskWorkspace};
+use crate::agent::config::TaskWorkspace;
 use crate::agent::{tasks, AgentPaths};
 use crate::error::{AppError, AppResult};
 use crate::logger::Logger;
@@ -349,8 +349,6 @@ impl TutorChatService {
         let profile =
             crate::services::prompt_profile::PromptProfileService::load(&self.pool).await?;
         let (session_dir, cwd) = dirs(env.paths);
-        std::fs::create_dir_all(&session_dir)
-            .map_err(|e| AppError::InternalError(format!("准备对话目录失败：{}", e)))?;
         let conversation = id
             .map(str::to_string)
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
@@ -359,42 +357,44 @@ impl TutorChatService {
             .map_err(|e| AppError::InternalError(format!("准备对话目录失败：{}", e)))?;
         let images = crate::services::material_read::model_sees_images(env.paths, &model).await;
         let skills = crate::services::tutor_skills::write(&env.paths.root)?;
-        let launch = prepare_launch(
-            env.paths,
-            &tasks::tutor_chat_task(
-                &profile,
-                &settings.tutor_permission,
-                settings.tutor_suggestions,
-            ),
-            &model,
-            SessionMode::Persistent {
-                dir: session_dir,
-                id: conversation.clone(),
-                resume: id.is_some(),
-            },
-            Some(&TaskWorkspace {
-                dir: cwd,
-                skills,
-                env: vec![
-                    (
-                        "REDLARK_MATERIAL_DIR".to_string(),
-                        files.to_string_lossy().into_owned(),
-                    ),
-                    (
-                        "REDLARK_MODEL_IMAGES".to_string(),
-                        if images { "1" } else { "0" }.to_string(),
-                    ),
-                    ("REDLARK_MCP_URL".to_string(), env.mcp.url.clone()),
-                    ("REDLARK_MCP_TOKEN".to_string(), env.mcp.token.clone()),
-                    ("REDLARK_CONVERSATION_ID".to_string(), conversation.clone()),
-                    (
-                        "REDLARK_TUTOR_PERMISSION".to_string(),
-                        settings.tutor_permission.clone(),
-                    ),
-                ],
-            }),
-        )?;
-        let session = env.hub.start(launch, env.emit.clone()).await?;
+        let workspace = TaskWorkspace {
+            dir: cwd,
+            skills,
+            env: vec![
+                (
+                    "REDLARK_MATERIAL_DIR".to_string(),
+                    files.to_string_lossy().into_owned(),
+                ),
+                (
+                    "REDLARK_MODEL_IMAGES".to_string(),
+                    if images { "1" } else { "0" }.to_string(),
+                ),
+                ("REDLARK_MCP_URL".to_string(), env.mcp.url.clone()),
+                ("REDLARK_MCP_TOKEN".to_string(), env.mcp.token.clone()),
+                ("REDLARK_CONVERSATION_ID".to_string(), conversation.clone()),
+                (
+                    "REDLARK_TUTOR_PERMISSION".to_string(),
+                    settings.tutor_permission.clone(),
+                ),
+            ],
+        };
+        let session = env
+            .hub
+            .start_persistent(
+                env.paths,
+                &tasks::tutor_chat_task(
+                    &profile,
+                    &settings.tutor_permission,
+                    settings.tutor_suggestions,
+                ),
+                &model,
+                session_dir,
+                &conversation,
+                id.is_some(),
+                &workspace,
+                env.emit.clone(),
+            )
+            .await?;
         self.logger.info(
             "TUTOR",
             &format!(

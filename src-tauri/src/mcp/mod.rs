@@ -4,6 +4,7 @@
 //! - 用 MCP 官方 Rust SDK（rmcp）的 streamable HTTP 服务；pi 经 `pi.registerMcpServer` 连上（sidecar 扩展）。
 //! - 第一次打开 AI 老师对话时启动，之后随应用运行。工具在 `tools.rs`。
 
+pub mod dialogue_tools;
 pub mod job_notice;
 pub mod reason;
 pub mod schema;
@@ -32,6 +33,8 @@ pub struct McpEndpoint {
 }
 
 static ENDPOINT: OnceCell<McpEndpoint> = OnceCell::const_new();
+/// 对话练习的工具服务（D92）：和 AI 老师的分开，只有练习会话连它
+static DIALOGUE_ENDPOINT: OnceCell<McpEndpoint> = OnceCell::const_new();
 /// 服务所在的应用（查当前还在的后台任务等）
 static APP: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
 
@@ -53,6 +56,24 @@ pub fn live_job_ids() -> std::collections::HashSet<String> {
 pub async fn endpoint(app: &AppHandle) -> AppResult<McpEndpoint> {
     ENDPOINT
         .get_or_try_init(|| start(app.clone()))
+        .await
+        .cloned()
+}
+
+/// 对话练习的工具服务地址（第一次开始练习时启动）
+pub async fn dialogue_endpoint(app: &AppHandle) -> AppResult<McpEndpoint> {
+    use tauri::Manager;
+    let pool = Arc::new(app.state::<sqlx::SqlitePool>().inner().clone());
+    let logger = Arc::new(app.state::<crate::logger::Logger>().inner().clone());
+    DIALOGUE_ENDPOINT
+        .get_or_try_init(|| {
+            serve(move || {
+                Ok(dialogue_tools::DialogueTools::new(
+                    pool.clone(),
+                    logger.clone(),
+                ))
+            })
+        })
         .await
         .cloned()
 }

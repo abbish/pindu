@@ -4,7 +4,7 @@ import { WordMaterialsSheet } from '@/components/WordMaterialsSheet/WordMaterial
 import { tagService } from '@/services/tagService';
 import type { WordMaterialCount } from '@/types/material';
 import type { WordQuery } from '@/types/wordbook';
-import { ChevronDown, FileUp, Headphones, Loader2, MoreHorizontal, PanelLeft, Pencil, PencilLine, Plus, Sparkles, Table2, Trash2, SearchX } from 'lucide-react';
+import { ChevronDown, FileUp, Headphones, Loader2, MessagesSquare, MoreHorizontal, PanelLeft, Pencil, PencilLine, Plus, Sparkles, Table2, Trash2, SearchX } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -429,6 +429,11 @@ export const WordBookDetailPage: React.FC<WordBookDetailPageProps> = ({ id, tab:
         meta={`创建于 ${formatDate(wordBook.created_at) || '未知'} · 更新于 ${formatDate(wordBook.updated_at) || '—'}`}
         actions={
         <>
+          {/* 对话练习（D92）：用这本里还没记牢、常错的词跟 AI 老师对话 */}
+          <Button variant="outline" onClick={() => onNavigate?.('dialogue-practice', { kind: 'word_book', refId: wordBook.id })} disabled={bookTotal === 0}>
+            <MessagesSquare />
+            对话练习
+          </Button>
           <Button variant="outline" onClick={() => onNavigate?.('word-dictation', { bookId: wordBook.id })} disabled={bookTotal === 0}>
             <Headphones />
             听写

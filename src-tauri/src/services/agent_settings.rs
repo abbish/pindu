@@ -26,10 +26,11 @@ pub enum AgentTaskKind {
     Passage,
     Video,
     Exam,
+    Dialogue,
 }
 
 impl AgentTaskKind {
-    pub const ALL: [AgentTaskKind; 10] = [
+    pub const ALL: [AgentTaskKind; 11] = [
         AgentTaskKind::Extract,
         AgentTaskKind::Phonics,
         AgentTaskKind::Examples,
@@ -37,6 +38,7 @@ impl AgentTaskKind {
         AgentTaskKind::Explain,
         AgentTaskKind::Tutor,
         AgentTaskKind::Chat,
+        AgentTaskKind::Dialogue,
         AgentTaskKind::Passage,
         AgentTaskKind::Video,
         AgentTaskKind::Exam,
@@ -54,6 +56,7 @@ impl AgentTaskKind {
             AgentTaskKind::Passage => "passage",
             AgentTaskKind::Video => "video",
             AgentTaskKind::Exam => "exam",
+            AgentTaskKind::Dialogue => "dialogue",
         }
     }
 
@@ -73,6 +76,7 @@ impl AgentTaskKind {
             AgentTaskKind::Passage => "短文库",
             AgentTaskKind::Video => "视频库",
             AgentTaskKind::Exam => "试卷库",
+            AgentTaskKind::Dialogue => "对话练习",
         }
     }
 
@@ -92,6 +96,9 @@ impl AgentTaskKind {
             AgentTaskKind::Passage => "写阅读短文、出阅读理解题、给开放题评分、读取导入的讲义和照片；建议用能力强、能看图片的模型",
             AgentTaskKind::Video => "整理字幕、规划切分视频；没有单独设置时用「短文库」的模型",
             AgentTaskKind::Exam => "规划模拟试卷、写材料、出题、给写作和口语评分、分析上传的样卷；出卷靠模型对各类考试的了解，建议用知识面广、能看图片的模型。没有单独设置时用「短文库」的模型",
+            AgentTaskKind::Dialogue => {
+                "用学过的素材和词跟 AI 老师对话：要会把握对话、按时调用工具，回答要快；没有单独设置时用「AI 老师对话」的模型"
+            }
         }
     }
 
@@ -101,6 +108,7 @@ impl AgentTaskKind {
             AgentTaskKind::Video => Some(AgentTaskKind::Passage),
             AgentTaskKind::Exam => Some(AgentTaskKind::Passage),
             AgentTaskKind::Chat => Some(AgentTaskKind::Tutor),
+            AgentTaskKind::Dialogue => Some(AgentTaskKind::Chat),
             _ => None,
         }
     }
@@ -367,11 +375,13 @@ impl AgentSettingsService {
         let mut configured = SettingsRepository::get(&self.pool, &task.setting_key())
             .await?
             .and_then(|v| v.parse::<i64>().ok());
-        // 没有单独设置时沿用早先用的：视频 → 短文库，AI 老师对话 → 练习答疑
-        if let (None, Some(fallback)) = (configured, task.fallback()) {
+        // 没有单独设置时沿用早先用的：视频 → 短文库，AI 老师对话 → 练习答疑，对话练习 → AI 老师对话（→ 练习答疑）
+        let mut next = task.fallback();
+        while let (None, Some(fallback)) = (configured, next) {
             configured = SettingsRepository::get(&self.pool, &fallback.setting_key())
                 .await?
                 .and_then(|v| v.parse::<i64>().ok());
+            next = fallback.fallback();
         }
         if let Some(id) = configured {
             match models.get_model_config(Some(id)).await {

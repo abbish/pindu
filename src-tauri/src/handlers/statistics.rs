@@ -211,6 +211,13 @@ pub async fn reset_user_data(app: AppHandle) -> AppResult<ResetResult> {
         for session in hub.sessions().await {
             hub.close(&session.id).await;
         }
+        let dialogues = app
+            .state::<crate::services::dialogue::DialogueHub>()
+            .inner()
+            .clone();
+        for session in dialogues.sessions().await {
+            dialogues.close(&session.id).await;
+        }
         let pool = Arc::new(pool.inner().clone());
         let log = Arc::new(logger.inner().clone());
         let result = StatisticsService::new(pool.clone(), log.clone())
@@ -227,6 +234,11 @@ pub async fn reset_user_data(app: AppHandle) -> AppResult<ResetResult> {
                 }
             }
             Err(e) => logger.warn("RESET", "删除 AI 老师的对话失败", Some(&e.to_string())),
+        }
+        if let Err(e) = agent_paths(&app)
+            .and_then(|paths| crate::services::dialogue::DialogueService::delete_all_files(&paths))
+        {
+            logger.warn("RESET", "删除对话练习的记录失败", Some(&e.to_string()));
         }
         remove_video_files(&app, &logger);
         crate::services::exam_source::remove_all_exam_files(&app);
@@ -256,7 +268,13 @@ async fn ensure_idle(app: &AppHandle) -> AppResult<()> {
             running.join("、")
         )));
     }
-    if !app.state::<ChatHub>().activity().await.is_empty() {
+    if !app.state::<ChatHub>().activity().await.is_empty()
+        || !app
+            .state::<crate::services::dialogue::DialogueHub>()
+            .activity()
+            .await
+            .is_empty()
+    {
         return Err(AppError::ValidationError(
             "AI 老师还在回答，等它答完或停止后再重置".to_string(),
         ));

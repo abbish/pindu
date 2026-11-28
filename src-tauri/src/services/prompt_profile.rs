@@ -95,6 +95,8 @@ impl PromptProfileService {
                             ),
                         ),
                         ("suggestions", "1"),
+                        // 对话练习的工作心智（D92）
+                        ("mindset", prompts::dialogue_mindset()),
                     ],
                 ),
             })

@@ -433,6 +433,37 @@ impl ChatHub {
             .collect()
     }
 
+    /// 按会话 id 启动一个持久会话（新开或接着原来的会话）：准备 pi 的启动参数后启动对话进程。
+    /// AI 老师对话与对话练习共用；会话目录、工作目录、任务、skills 与环境变量由调用方给出
+    #[allow(clippy::too_many_arguments)]
+    pub async fn start_persistent(
+        &self,
+        paths: &super::AgentPaths,
+        task: &super::config::AgentTask,
+        model: &crate::types::ai_model::AIModelConfig,
+        session_dir: std::path::PathBuf,
+        id: &str,
+        resume: bool,
+        workspace: &super::config::TaskWorkspace,
+        emit: Emit,
+    ) -> AppResult<Arc<ChatSession>> {
+        std::fs::create_dir_all(&session_dir)
+            .and_then(|_| std::fs::create_dir_all(&workspace.dir))
+            .map_err(|e| AppError::InternalError(format!("准备对话目录失败：{}", e)))?;
+        let launch = super::config::prepare_launch(
+            paths,
+            task,
+            model,
+            super::config::SessionMode::Persistent {
+                dir: session_dir,
+                id: id.to_string(),
+                resume,
+            },
+            Some(workspace),
+        )?;
+        self.start(launch, emit).await
+    }
+
     /// 启动一个对话进程（新对话或按会话 id 恢复），返回 pi 的会话 id
     pub async fn start(&self, launch: AgentLaunch, emit: Emit) -> AppResult<Arc<ChatSession>> {
         self.start_reaper();

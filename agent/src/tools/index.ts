@@ -9,10 +9,11 @@ import { submitSentenceAnalysisTool } from "./sentence.ts";
 import { submitPlanSuggestionsTool, submitSubtitlesTool, submitVideoPlanTool } from "./video.ts";
 import { submitLearningOrderTool } from "./planning.ts";
 import { askUserTool, registerPindu } from "./tutor.ts";
+import { askToReadTool, registerDialogue, suggestAnswersTool } from "./dialogue.ts";
 import { registerSkillRead } from "./skillRead.ts";
 import { submitGeneratedWordsTool, submitTopicSuggestionsTool, submitWordsTool, tokenizeTextTool } from "./words.ts";
 
-export const REDLARK_TOOLS = [tokenizeTextTool, submitWordsTool, submitGeneratedWordsTool, submitPhonicsTool, submitLearningOrderTool, submitExamplesTool, submitPassagePlanTool, submitPassageTool, submitQuestionsTool, submitVocabQuestionsTool, submitGradeTool, submitTranslationTool, submitVideoPlanTool, submitPlanSuggestionsTool, submitSubtitlesTool, submitSentenceAnalysisTool, submitTopicSuggestionsTool, submitTargetWordsTool, ...MATERIAL_TOOLS, ...EXAM_TOOLS, askUserTool];
+export const REDLARK_TOOLS = [tokenizeTextTool, submitWordsTool, submitGeneratedWordsTool, submitPhonicsTool, submitLearningOrderTool, submitExamplesTool, submitPassagePlanTool, submitPassageTool, submitQuestionsTool, submitVocabQuestionsTool, submitGradeTool, submitTranslationTool, submitVideoPlanTool, submitPlanSuggestionsTool, submitSubtitlesTool, submitSentenceAnalysisTool, submitTopicSuggestionsTool, submitTargetWordsTool, ...MATERIAL_TOOLS, ...EXAM_TOOLS, askUserTool, suggestAnswersTool, askToReadTool];
 
 export default function redlarkTools(pi: ExtensionAPI) {
   for (const tool of REDLARK_TOOLS) pi.registerTool(tool);
@@ -20,4 +21,6 @@ export default function redlarkTools(pi: ExtensionAPI) {
   registerSkillRead(pi);
   // AI 老师：拼读给了 MCP 服务地址时接入（其它任务不带这个环境变量）
   registerPindu(pi);
+  // 对话练习：拼读给了练习工具服务的地址时接入
+  registerDialogue(pi);
 }

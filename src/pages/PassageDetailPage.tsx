@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { DetailHeader } from '@/components/DetailHeader';
 import { useActiveTime } from '@/hooks/useActiveTime';
-import { BookOpen, BookOpenCheck, ListChecks, Loader2, MoreHorizontal, Pencil, Play, Sparkles, Trash2, WandSparkles, X } from 'lucide-react';
+import { BookOpen, BookOpenCheck, ListChecks, Loader2, MessagesSquare, MoreHorizontal, Pencil, Play, Sparkles, Trash2, WandSparkles, X } from 'lucide-react';
 import { goTodayStep, todayNextStep } from '@/hooks/usePlanPractice';
 import {
   AlertDialog,
@@ -312,6 +312,16 @@ export const PassageDetailPage: React.FC<PassageDetailPageProps> = ({ passageId,
         actions={
         !studying ? (
         <>
+          {/* 对话练习（D92）：用这篇的词汇跟 AI 老师对话 */}
+          <Button
+            variant="outline"
+            disabled={passage.targetWords.length === 0}
+            title={passage.targetWords.length === 0 ? '先在「词汇」里加几个要学的词' : '用这篇的词汇跟 AI 老师对话'}
+            onClick={() => onNavigate?.('dialogue-practice', { kind: 'passage', refId: passage.id })}
+          >
+            <MessagesSquare />
+            对话练习
+          </Button>
           <Button onClick={() => openGenerate(modeOfTab(tab) ?? 'reading')}>
             <Sparkles />
             生成题组

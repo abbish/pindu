@@ -7,6 +7,7 @@
 
 pub mod ai_model;
 pub mod common;
+pub mod dialogue;
 pub mod exam;
 pub mod lan;
 pub mod material;

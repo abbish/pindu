@@ -255,11 +255,14 @@ export function useSentenceSay(texts: string[], context?: PronunciationContext, 
     return recorded.has(i) || results.has(i) ? 'recorded' : null;
   };
 
+  /** 第 i 句的评估结果（没评过为 undefined；对话练习把它交回给 AI 老师） */
+  const resultOf = (i: number): Assessment | undefined => results.get(i);
+
   /** 清掉各句的结果（从头再来一遍） */
   const clear = () => {
     setResults(new Map());
     setRecorded(new Set());
   };
 
-  return { action, below, run, release, stop, clear, band, say, recording, listening: recorder.state === 'recording' };
+  return { action, below, run, release, stop, clear, band, resultOf, say, recording, listening: recorder.state === 'recording' };
 }

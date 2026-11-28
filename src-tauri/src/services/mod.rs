@@ -14,6 +14,10 @@ pub mod clip_alignment;
 pub mod clip_guide;
 #[cfg(debug_assertions)]
 pub mod diagnostics;
+pub mod dialogue;
+#[cfg(test)]
+mod dialogue_eval;
+pub mod dialogue_rules;
 pub mod exam;
 pub mod exam_analysis;
 pub mod exam_attempt;

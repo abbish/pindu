@@ -30,6 +30,7 @@ pub mod calendar;
 // 只在开发构建里注册（前端不调用，见 CLAUDE.md §4.2）
 #[cfg(debug_assertions)]
 pub mod diagnostics;
+pub mod dialogue;
 pub mod dictation;
 pub mod exam;
 pub mod exam_ai;
@@ -62,6 +63,7 @@ pub use analysis::*;
 pub use calendar::*;
 #[cfg(debug_assertions)]
 pub use diagnostics::*;
+pub use dialogue::*;
 pub use dictation::*;
 pub use exam::*;
 pub use exam_ai::*;

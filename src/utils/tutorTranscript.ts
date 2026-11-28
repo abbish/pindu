@@ -348,7 +348,7 @@ function userText(message: PiUserMessage): { text: string; images: string[]; fil
 }
 
 /** 不算「做了的事」、不显示成步骤的工具：界面元信息（推荐下一步显示成按钮，标题进对话列表）与 pi 找工具的 tool_search */
-const META_TOOLS = new Set(['suggest_replies', 'name_conversation', 'tool_search']);
+const META_TOOLS = new Set(['suggest_replies', 'suggest_answers', 'name_conversation', 'tool_search']);
 
 /** 一条 assistant 消息以这些原因结束时，这一次运行就结束了（error 不算：pi 可能还会自动重试） */
 const RUN_ENDED = new Set(['stop', 'aborted', 'length']);
@@ -386,8 +386,9 @@ export function toTurns(state: TranscriptState): ViewTurn[] {
       const last = turn.items[turn.items.length - 1];
       if (block.type === 'text' && block.text.trim()) {
         turn.items.push({ kind: 'text', key: `${key}-${i}`, text: block.text });
-      } else if (block.type === 'toolCall' && block.name === 'suggest_replies') {
-        const replies = block.arguments?.replies;
+      } else if (block.type === 'toolCall' && (block.name === 'suggest_replies' || block.name === 'suggest_answers')) {
+        // suggest_answers：对话练习里给学生的英文回答开头（agent/src/tools/dialogue.ts），同样显示成按钮
+        const replies = block.name === 'suggest_answers' ? block.arguments?.answers : block.arguments?.replies;
         if (Array.isArray(replies)) turn.suggestions = replies.filter((r): r is string => typeof r === 'string');
       } else if (block.type === 'toolCall' && !META_TOOLS.has(block.name)) {
         const s = step(block, results.get(block.id), state.tools[block.id], live);

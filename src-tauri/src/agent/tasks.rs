@@ -964,6 +964,29 @@ pub fn tutor_chat_task(profile: &PromptProfile, permission: &str, suggestions: b
     }
 }
 
+/// 对话练习可用的工具（D92）：问学习者（pi 扩展 UI）、给回答开头，以及练习工具服务（`mcp::dialogue_tools`：练习进度、用词评价、
+/// 纠正卡片、值得记下的词、收尾总结）；不连 AI 老师的拼读工具
+pub const DIALOGUE_TOOLS: [&str; 4] = [
+    "ask_user",
+    "suggest_answers",
+    "ask_to_read",
+    "mcp__dialogue__*",
+];
+
+/// 对话练习：AI 老师主导的英语对话，工作心智放进系统提示词（`prompts::dialogue_mindset`）
+pub fn dialogue_task(profile: &PromptProfile) -> AgentTask {
+    AgentTask {
+        name: "dialogue",
+        system_prompt: prompts::system_prompt(
+            PromptTask::Dialogue,
+            profile,
+            &[("mindset", prompts::dialogue_mindset())],
+        ),
+        tools: &DIALOGUE_TOOLS,
+        default_thinking: "low",
+    }
+}
+
 /// 答疑请求：单词资料 + 已有讲解 + 最近对话 + 本次问题
 /// 最近的对话（学生 / 老师）按行排列
 fn tutor_history(history: &[ChatTurn]) -> String {

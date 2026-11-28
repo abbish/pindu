@@ -4,6 +4,7 @@ pub mod ai_model_repository;
 pub mod calendar_repository;
 #[cfg(debug_assertions)]
 pub mod diagnostics_repository;
+pub mod dialogue_repository;
 pub mod exam_attempt_repository;
 pub mod exam_repository;
 pub mod growth_repository;

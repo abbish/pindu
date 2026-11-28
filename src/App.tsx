@@ -19,6 +19,7 @@ import { WordBookPage } from './pages/WordBookPage';
 import { WordBookDetailPage } from './pages/WordBookDetailPage';
 import { WordPracticePage } from './pages/WordPracticePage';
 import { WordDictationPage } from './pages/WordDictationPage';
+import { DialoguePracticePage } from './pages/DialoguePracticePage';
 import { TodaySummaryPage } from './pages/TodaySummaryPage';
 import { PracticeResultPage } from './pages/PracticeResultPage';
 import { CalendarPage } from './pages/CalendarPage';
@@ -128,6 +129,17 @@ function App() {
         return <ImportPassagePage onNavigate={navigate} />;
       case 'passage-detail':
         return <PassageDetailPage key={route.params?.passageId} passageId={route.params?.passageId} fromPlan={route.params?.fromPlan} returnTo={route.params?.returnTo} clip={route.params?.clip} tab={route.params?.tab} onNavigate={navigate} />;
+      case 'dialogue-practice':
+        return route.params ? (
+          // key：换素材或换一次练习时重新挂载
+          <DialoguePracticePage
+            key={`${route.params.kind}-${route.params.refId}-${route.params.dialogueId ?? ''}`}
+            kind={route.params.kind}
+            refId={route.params.refId}
+            dialogueId={route.params.dialogueId}
+            onNavigate={navigate}
+          />
+        ) : null;
       case 'passage-practice':
         return (
           // key：切换题组 / 模式时重新挂载

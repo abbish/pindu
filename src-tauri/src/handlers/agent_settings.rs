@@ -40,8 +40,11 @@ pub async fn update_agent_settings(
     if let Ok(settings) = &result {
         app.state::<crate::jobs::Jobs>()
             .set_agent_slots(settings.job_slots as usize);
-        // AI 老师对话按新设置（模型、权限、推荐）重新启动：空闲的对话进程先关掉，下次发消息时接着原来的对话
+        // AI 老师对话与对话练习按新设置（模型、权限、推荐）重新启动：空闲的对话进程先关掉，下次发消息时接着原来的对话
         app.state::<crate::agent::chat::ChatHub>()
+            .close_idle(std::time::Duration::ZERO)
+            .await;
+        app.state::<crate::services::dialogue::DialogueHub>()
             .close_idle(std::time::Duration::ZERO)
             .await;
     }

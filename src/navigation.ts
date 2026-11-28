@@ -5,6 +5,7 @@
  */
 import type { PracticeResult } from './types';
 import type { PassageMode } from './types/passage';
+import type { DialogueKind } from './types/dialogue';
 
 /** 页面键 → 导航参数 */
 export interface RouteParams {
@@ -39,6 +40,11 @@ export interface RouteParams {
    */
   /** attemptId：回看完成的那一次（只读，D86） */
   'passage-practice': { setId: number; mode: PassageMode; planId?: number; attemptId?: number; returnTo?: PassagePracticeReturn; fromRecords?: boolean };
+  /**
+   * 对话练习（整窗，D92）：用短文 / 场景片段 / 词汇本里的词跟 AI 老师对话。kind + refId：素材；
+   * dialogueId：打开这一次练习（接着练或回看），不填先选词再开始
+   */
+  'dialogue-practice': { kind: DialogueKind; refId: number; dialogueId?: string };
   /** 视频库：tab 片段（默认）/ 原始视频；videoId 只看这个视频切出的片段 */
   videos: { tab?: 'clips' | 'sources'; videoId?: number } | undefined;
   /** 剪辑编辑器：预览、调整切分规划（整窗页面） */
@@ -110,7 +116,7 @@ export type Route = { [K in PageKey]: { page: K; params?: RouteParams[K] } }[Pag
  * 专注模式页面：不进 AppShell（侧边栏 + 顶栏），页面自绘整窗框架（如单词拼读）。
  * 其余页面都由 AppShell 包裹，页面只渲染内容区。
  */
-export const FOCUS_PAGES: ReadonlySet<PageKey> = new Set<PageKey>(['word-practice', 'practice-result', 'today-summary', 'word-dictation', 'passage-practice', 'video-editor', 'exam-practice']);
+export const FOCUS_PAGES: ReadonlySet<PageKey> = new Set<PageKey>(['word-practice', 'practice-result', 'today-summary', 'word-dictation', 'passage-practice', 'video-editor', 'exam-practice', 'dialogue-practice']);
 
 /** 页面所属的一级导航（侧边栏高亮） */
 export const TOP_LEVEL_OF: Record<PageKey, TopLevelPage> = {
@@ -128,6 +134,7 @@ export const TOP_LEVEL_OF: Record<PageKey, TopLevelPage> = {
   'import-passage': 'passages',
   'passage-detail': 'passages',
   'passage-practice': 'passages',
+  'dialogue-practice': 'passages',
   videos: 'videos',
   'video-editor': 'videos',
   exams: 'exams',
@@ -159,6 +166,7 @@ export const PAGE_TITLE: Record<PageKey, string> = {
   'import-passage': '导入短文',
   'passage-detail': '短文详情',
   'passage-practice': '短文练习',
+  'dialogue-practice': '对话练习',
   videos: '视频库',
   'video-editor': '剪辑编辑器',
   exams: '试卷库',

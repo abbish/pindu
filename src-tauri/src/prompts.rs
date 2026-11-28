@@ -363,10 +363,11 @@ pub enum PromptTask {
     ExamAnalyze,
     ExamTranscribeLayout,
     ExamTranscribeGroup,
+    Dialogue,
 }
 
 impl PromptTask {
-    pub const ALL: [PromptTask; 32] = [
+    pub const ALL: [PromptTask; 33] = [
         PromptTask::Extract,
         PromptTask::Generate,
         PromptTask::Phonics,
@@ -399,6 +400,7 @@ impl PromptTask {
         PromptTask::ExamAnalyze,
         PromptTask::ExamTranscribeLayout,
         PromptTask::ExamTranscribeGroup,
+        PromptTask::Dialogue,
     ];
 
     pub fn key(self) -> &'static str {
@@ -435,6 +437,7 @@ impl PromptTask {
             PromptTask::ExamAnalyze => "exam_analyze",
             PromptTask::ExamTranscribeLayout => "exam_transcribe_layout",
             PromptTask::ExamTranscribeGroup => "exam_transcribe_group",
+            PromptTask::Dialogue => "dialogue",
         }
     }
 
@@ -472,6 +475,7 @@ impl PromptTask {
             PromptTask::ExamAnalyze => "试卷：分析样卷",
             PromptTask::ExamTranscribeLayout => "试卷：照原卷录入（看版面）",
             PromptTask::ExamTranscribeGroup => "试卷：照原卷录入（照抄一组）",
+            PromptTask::Dialogue => "对话练习",
         }
     }
 
@@ -515,6 +519,7 @@ impl PromptTask {
             PromptTask::ExamTranscribeGroup => {
                 include_str!("prompts/agent/exam_transcribe_group.md")
             }
+            PromptTask::Dialogue => include_str!("prompts/agent/dialogue_practice.md"),
         }
     }
 }
@@ -566,6 +571,25 @@ pub const TUTOR_SKILLS: [(&str, &str); 7] = [
         include_str!("prompts/skills/tutor-exams/SKILL.md"),
     ),
 ];
+
+/// 对话练习里 AI 老师的工作心智（D92）：以 skill 格式维护，渲染时去掉 frontmatter 直接放进系统提示词（每一轮都要按它做，不等模型自己去读）
+pub fn dialogue_mindset() -> &'static str {
+    skill_body(include_str!("prompts/skills/dialogue-practice/SKILL.md"))
+}
+
+/// skill 文件去掉开头的 frontmatter（`---` 之间）
+fn skill_body(text: &str) -> &str {
+    let Some(rest) = text.strip_prefix("---") else {
+        return text.trim();
+    };
+    match rest.find(
+        "
+---",
+    ) {
+        Some(end) => rest[end + 4..].trim(),
+        None => text.trim(),
+    }
+}
 
 /// 某个任务的系统提示词。`extra` 为任务自己的变量（如提取模式规则）
 pub fn system_prompt(task: PromptTask, profile: &PromptProfile, extra: &[(&str, &str)]) -> String {
@@ -704,6 +728,7 @@ pub enum MessageTemplate {
     ExamGrade,
     ExamTranscribeLayout,
     ExamTranscribeGroup,
+    DialogueStart,
 }
 
 pub fn message(template: MessageTemplate, vars: &[(&str, &str)]) -> String {
@@ -751,6 +776,7 @@ pub fn message(template: MessageTemplate, vars: &[(&str, &str)]) -> String {
         MessageTemplate::ExamTranscribeGroup => {
             include_str!("prompts/messages/exam_transcribe_group.md")
         }
+        MessageTemplate::DialogueStart => include_str!("prompts/messages/dialogue_start.md"),
     };
     render(text, vars)
 }

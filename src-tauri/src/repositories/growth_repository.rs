@@ -99,7 +99,8 @@ impl GrowthRepository {
             .collect())
     }
 
-    /// 每天的学习时长（毫秒）：学习活动（计划里的单词拼读、短文、只朗读、模拟考试）+ 素材上自由做的题组与模拟考试（交了卷的）。
+    /// 每天的学习时长（毫秒）：学习活动（计划里的单词拼读、短文、只朗读、模拟考试）、素材上自由做的题组与模拟考试（交了卷的）、
+    /// 对话练习（有效时长记在开始那天，D92）。
     /// 有时长记录的日期就是学过的日子（连续学习、学了几天都按它）
     pub async fn daily_time(&self) -> AppResult<Vec<(String, i64)>> {
         let rows = sqlx::query(&format!(
@@ -116,6 +117,8 @@ impl GrowthRepository {
                         COALESCE((SELECT SUM(je.value) FROM json_each(ea.section_elapsed) je), 0)
                  FROM exam_attempts ea
                  WHERE ea.status != 'in_progress' AND ea.plan_id IS NULL AND ea.submitted_at IS NOT NULL
+                 UNION ALL
+                 SELECT started_at, active_ms FROM dialogue_sessions WHERE active_ms > 0
              )
              SELECT DATE(at, 'localtime') AS d, COALESCE(SUM(active_ms), 0) AS ms
              FROM all_time WHERE at IS NOT NULL GROUP BY d ORDER BY d",

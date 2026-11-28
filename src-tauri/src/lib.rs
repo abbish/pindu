@@ -112,6 +112,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(handlers::PendingUpdate::default())
         .manage(agent::chat::ChatHub::new())
+        .manage(services::dialogue::DialogueHub::default())
         .plugin(tauri_plugin_process::init())
         // 有后台任务在跑时，关窗先请用户确认（前端确认后调用 quit_app）
         .on_window_event(|window, event| {
@@ -284,6 +285,13 @@ pub fn run() {
                 stop_tutor_conversation,
                 set_tutor_queue,
                 answer_tutor_question,
+                get_dialogue_preparation,
+                start_dialogue,
+                open_dialogue,
+                send_dialogue_message,
+                stop_dialogue,
+                add_dialogue_time,
+                answer_dialogue_question,
                 rename_tutor_conversation,
                 set_tutor_conversation_flags,
                 delete_tutor_conversation,

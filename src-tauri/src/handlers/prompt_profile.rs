@@ -28,10 +28,13 @@ pub async fn update_prompt_profile(
     finish(&logger, "update_prompt_profile", result)
 }
 
-/// 档案改了：空闲的 AI 老师对话进程先关掉，下次发消息时按新的提示词接着原来的对话
+/// 档案改了：空闲的 AI 老师对话与对话练习进程先关掉，下次发消息时按新的提示词接着原来的对话
 async fn restart_idle_chats<T>(app: &AppHandle, result: &AppResult<T>) {
     if result.is_ok() {
         app.state::<crate::agent::chat::ChatHub>()
+            .close_idle(std::time::Duration::ZERO)
+            .await;
+        app.state::<crate::services::dialogue::DialogueHub>()
             .close_idle(std::time::Duration::ZERO)
             .await;
     }
