@@ -87,6 +87,28 @@ pub(crate) fn merge_single_group_notes(outline: &mut ExamOutline) {
     }
 }
 
+/// 部分标题去掉末尾写时长 / 题量 / 分值的括号（「阅读（8 分钟，8 题）」→「阅读」）：界面另外显示这些
+pub(crate) fn tidy_section_titles(outline: &mut ExamOutline) {
+    for s in &mut outline.sections {
+        let title = s.title.trim_end();
+        let Some(open) = title.rfind(['（', '(']) else {
+            continue;
+        };
+        if !(title.ends_with('）') || title.ends_with(')')) || open == 0 {
+            continue;
+        }
+        let inner = title[open..].to_lowercase();
+        // 要有数字：「（第一部分）」「(A)」这类是名称的一部分，留着
+        let about_size = inner.chars().any(|c| c.is_ascii_digit())
+            && ["分钟", "题", "分", "min", "question", "mark", "point"]
+                .iter()
+                .any(|w| inner.contains(w));
+        if about_size {
+            s.title = title[..open].trim_end().to_string();
+        }
+    }
+}
+
 /// 同 `key` 的新文章：只有一组写了说明时，补到其余几组
 fn fill_shared_briefs(outline: &mut ExamOutline) {
     let mut briefs: HashMap<String, String> = HashMap::new();
@@ -228,6 +250,7 @@ impl ExamGenerationService {
         };
         fill_shared_briefs(&mut outline);
         merge_single_group_notes(&mut outline);
+        tidy_section_titles(&mut outline);
         let problems = validate_outline(&outline);
         if !problems.is_empty() {
             return Err(AppError::ExternalServiceError(format!(
@@ -848,6 +871,33 @@ mod tests {
         assert_eq!(
             outline.sections[1].groups[0].instructions,
             "把下面的句子译成英文。"
+        );
+    }
+
+    /// 回归（走查）：部分标题带着「（8 分钟，8 题）」，和界面另外显示的时长题量重复
+    #[test]
+    fn section_titles_drop_size_notes() {
+        let mut outline = ExamOutline {
+            sections: [
+                "阅读（8 分钟，8 题）",
+                "Writing (2 questions)",
+                "第一部分（听力）",
+                "Part (A)",
+                "口语",
+            ]
+            .iter()
+            .map(|t| {
+                serde_json::from_value(json!({ "skill": "reading", "title": t, "groups": [] }))
+                    .unwrap()
+            })
+            .collect(),
+            scale: None,
+        };
+        tidy_section_titles(&mut outline);
+        let titles: Vec<&str> = outline.sections.iter().map(|s| s.title.as_str()).collect();
+        assert_eq!(
+            titles,
+            vec!["阅读", "Writing", "第一部分（听力）", "Part (A)", "口语"]
         );
     }
 }

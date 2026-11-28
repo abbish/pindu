@@ -10,7 +10,7 @@ use crate::logger::Logger;
 use crate::services::agent_settings::{AgentSettingsService, AgentTaskKind};
 use crate::services::exam::ExamService;
 use crate::services::material_read::{
-    is_pi_material, model_sees_images, prepare_workspace, write_skills,
+    is_pi_material, model_sees_images, prepare_workspace_files, write_skills,
 };
 use crate::services::prompt_profile::PromptProfileService;
 use crate::types::common::Id;
@@ -98,9 +98,7 @@ impl ExamAnalysisService {
             .root
             .join("materials")
             .join(uuid::Uuid::new_v4().to_string());
-        for f in files {
-            prepare_workspace(&dir, f)?;
-        }
+        prepare_workspace_files(&dir, files)?;
         let images = model_sees_images(paths, &model).await;
         let workspace = TaskWorkspace {
             dir: dir.clone(),

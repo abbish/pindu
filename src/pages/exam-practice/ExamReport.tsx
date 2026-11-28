@@ -21,7 +21,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { useJob, useJobs } from '@/hooks/useJobs';
 import { examService } from '@/services/examService';
 import { formatDateTime, formatDuration } from '@/utils/datetime';
-import { attemptPercent, attemptPercentText, attemptScoreText } from '@/utils/examDisplay';
+import { attemptPercent, attemptPercentText, attemptScoreText, showSkillBadge } from '@/utils/examDisplay';
 import { gradeOf } from '@/utils/practiceGrade';
 import { cn } from '@/lib/utils';
 import { SKILL_LABEL, type ExamAttempt, type ExamAttemptBrief, type ExamPaper } from '@/types/exam';
@@ -319,7 +319,7 @@ export const ExamReport: React.FC<ExamReportProps> = ({ paper, paperError, attem
             <section key={s.id} className="flex flex-col gap-4">
               <div className="flex items-center gap-2 pt-2 select-none">
                 <h2 className="text-lg font-semibold">{s.title}</h2>
-                <Badge variant="secondary">{SKILL_LABEL[s.skill]}</Badge>
+                {showSkillBadge(s.title, SKILL_LABEL[s.skill]) && <Badge variant="secondary">{SKILL_LABEL[s.skill]}</Badge>}
               </div>
               {s.groups.map((g) => (
                 <ReviewGroup key={g.id} attemptId={attempt.id} sectionTitle={s.title} group={g} numbers={numbers} responseOf={(id) => responses.get(id)} answerOf={(id) => answers.get(id)} />

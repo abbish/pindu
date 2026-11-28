@@ -5,7 +5,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import type { ExamGroupDetail, ExamItem, GroupParams } from '@/types/exam';
-import { GROUP_STATUS, TRANSCRIBED_GROUP_STATUS, answerText, groupHeading, needsCheck, noteText } from '@/utils/examDisplay';
+import { GROUP_STATUS, TRANSCRIBED_GROUP_STATUS, answerText, groupHeading, needsCheck, noteText, wordLimitStated } from '@/utils/examDisplay';
 import { ExamFigure, ExamFigures } from '../exam-practice/ExamFigure';
 import { ExamMarkdown } from '../exam-practice/ExamMarkdown';
 import { ItemNumber, MatchBank } from '../exam-practice/ItemViews';
@@ -95,7 +95,7 @@ const OptionsLine: React.FC<{ options: string[]; correct: number[]; show: boolea
 };
 
 /** 一道题的卷面内容（不含题号） */
-const ItemBody: React.FC<{ item: ExamItem; params: GroupParams; showAnswers: boolean }> = ({ item, params, showAnswers }) => {
+const ItemBody: React.FC<{ item: ExamItem; params: GroupParams; showAnswers: boolean; instructions: string }> = ({ item, params, showAnswers, instructions }) => {
   const figure = item.source.figure && <ExamFigure figure={item.source.figure} />;
   const c = item.content;
   const a = item.answer;
@@ -156,7 +156,7 @@ const ItemBody: React.FC<{ item: ExamItem; params: GroupParams; showAnswers: boo
         <>
           {figure}
           <ExamMarkdown text={c.prompt} />
-          {params.prototype === 'write' && wordLimitText(params.minWords, params.maxWords) && <p className="text-sm text-muted-foreground">{wordLimitText(params.minWords, params.maxWords)}</p>}
+          {params.prototype === 'write' && wordLimitText(params.minWords, params.maxWords) && !wordLimitStated(instructions, params.minWords, params.maxWords) && <p className="text-sm text-muted-foreground">{wordLimitText(params.minWords, params.maxWords)}</p>}
           {showAnswers && c.reference && (
             <details className="rounded-lg border px-4 py-2 text-sm">
               <summary className="cursor-default py-1 text-muted-foreground select-none">参考范文</summary>
@@ -280,7 +280,7 @@ export const PaperGroupBlock: React.FC<PaperGroupBlockProps> = ({ group, section
               <ItemNumber n={numbers.get(item.id)} className="mt-0.5" />
               <div className="flex min-w-0 flex-1 flex-col gap-2">
                 {layoutBlank && item.source.figure && <ExamFigure figure={item.source.figure} />}
-                {!layoutBlank && <ItemBody item={item} params={params} showAnswers={showAnswers} />}
+                {!layoutBlank && <ItemBody item={item} params={params} showAnswers={showAnswers} instructions={noteText(group.instructions)} />}
                 {check && item.source.doubt && <CheckNote doubt={item.source.doubt} busy={busy} onConfirm={() => onConfirmItem(item)} />}
                 {showAnswers && <Explanation text={item.explanation} />}
               </div>

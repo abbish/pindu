@@ -232,6 +232,21 @@ export interface StepOutput {
   jobId?: string;
 }
 
+/**
+ * 收进来的素材去重：同一份素材（如先建试卷、再出题）出现几次只留一张卡片，
+ * 放在第一次出现的位置、用最后一次的内容（标题、说明、后台任务是最新的）
+ */
+export function uniqueOutputs(outputs: StepOutput[]): StepOutput[] {
+  const order: string[] = [];
+  const latest = new Map<string, StepOutput>();
+  outputs.forEach((o, i) => {
+    const key = o.id === undefined ? `${o.kind}#${i}` : `${o.kind}-${o.id}`;
+    if (!latest.has(key)) order.push(key);
+    latest.set(key, o);
+  });
+  return order.map((k) => latest.get(k) as StepOutput);
+}
+
 export interface ViewStep {
   id: string;
   tool: string;

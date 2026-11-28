@@ -22,6 +22,7 @@ use crate::types::exam::{
 };
 use serde::Deserialize;
 use sqlx::SqlitePool;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tauri::{AppHandle, Manager};
@@ -553,16 +554,43 @@ impl ExamGradingService {
             .map(|v| *v as f32 / 32768.0)
             .collect();
         let path = crate::pronunciation::model::path(data_dir);
+        let text_for_check = text.to_string();
         let text = text.to_string();
         let assessment = tokio::task::spawn_blocking(move || {
             crate::pronunciation::assess(&path, &text, &floats)
         })
         .await
         .map_err(|e| AppError::InternalError(format!("发音评估中断：{e}")))??;
-        let score = if assessment.voiced {
+        // 发音评估是把要读的文字硬对到录音上，读了别的话也会给分：
+        // 语音输入模型在时再转写一遍，没读出要读的词按比例扣
+        let heard = if assessment.voiced && crate::dictation::ready(data_dir) {
+            let clip = &samples[..samples.len().min(max)];
+            match self.transcribe(data_dir, clip).await {
+                Ok(t) => Some(t),
+                Err(e) => {
+                    self.logger.warn(
+                        "EXAM",
+                        "朗读题转写失败，只按发音评估",
+                        Some(&e.user_message()),
+                    );
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let coverage = heard
+            .as_deref()
+            .map(|t| reading_coverage(&text_for_check, t));
+        let pronunciation = if assessment.voiced {
             assessment.score.unwrap_or(0) as f64
         } else {
             0.0
+        };
+        let off_text = coverage.is_some_and(|c| c < READ_COVERAGE_OK);
+        let score = match coverage {
+            Some(c) if off_text => (pronunciation * c).round(),
+            _ => pronunciation,
         };
         let weak: Vec<String> = assessment
             .words
@@ -573,6 +601,11 @@ impl ExamGradingService {
             .collect();
         let comment = if !assessment.voiced {
             "没有听到朗读的声音".to_string()
+        } else if off_text {
+            format!(
+                "读的内容和要读的句子对不上，只读出了约 {:.0}% 的词，发音分按这个比例扣减",
+                coverage.unwrap_or(0.0) * 100.0
+            )
         } else if weak.is_empty() {
             format!("发音评估 {score:.0} 分，读得清楚")
         } else {
@@ -586,10 +619,43 @@ impl ExamGradingService {
             ResponseFeedback {
                 comment: Some(comment),
                 pronunciation: Some(score),
+                transcript: heard.filter(|_| off_text),
                 ..Default::default()
             },
         ))
     }
+}
+
+/// 朗读题读出了这么多比例的词就算读的是这句（转写偶尔认错小词）
+const READ_COVERAGE_OK: f64 = 0.8;
+
+/// 要读的句子里有多少比例的词在转写里出现（不计顺序，同一个词出现几次算几次）
+fn reading_coverage(text: &str, transcript: &str) -> f64 {
+    fn words(s: &str) -> Vec<String> {
+        s.split(|c: char| !c.is_ascii_alphanumeric() && c != '\'')
+            .map(|w| w.trim_matches('\'').to_ascii_lowercase().replace('\'', ""))
+            .filter(|w| !w.is_empty())
+            .collect()
+    }
+    let target = words(text);
+    if target.is_empty() {
+        return 1.0;
+    }
+    let mut heard: HashMap<String, usize> = HashMap::new();
+    for w in words(transcript) {
+        *heard.entry(w).or_default() += 1;
+    }
+    let matched = target
+        .iter()
+        .filter(|w| match heard.get_mut(w.as_str()) {
+            Some(n) if *n > 0 => {
+                *n -= 1;
+                true
+            }
+            _ => false,
+        })
+        .count();
+    matched as f64 / target.len() as f64
 }
 
 fn empty_feedback() -> ResponseFeedback {
@@ -653,6 +719,25 @@ fn grade_block(
 mod tests {
     use super::*;
     use crate::types::exam::Criterion;
+
+    /// 回归（走查）：朗读题读了别的话，发音评估仍给 80 分
+    #[test]
+    fn reading_coverage_tells_reading_the_sentence_from_saying_something_else() {
+        let text = "My new white T-shirt is made of cotton, and it is very soft.";
+        // 照读，转写有小出入
+        let ok = reading_coverage(
+            text,
+            "my new white t shirt is made of cotton and it's very soft",
+        );
+        assert!(ok >= READ_COVERAGE_OK, "{ok}");
+        // 说的是别的
+        let off = reading_coverage(
+            text,
+            "My favorite clothes are my blue school shirt and my white cotton coat.",
+        );
+        assert!(off < 0.5, "{off}");
+        assert_eq!(reading_coverage("", "anything"), 1.0);
+    }
 
     #[test]
     fn criterion_scores_match_by_name_then_order_and_clamp() {

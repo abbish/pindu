@@ -18,7 +18,7 @@ import { useToast } from '@/components/Toast/ToastContainer';
 import { examService } from '@/services/examService';
 import { formatDuration } from '@/utils/datetime';
 import { formatExamDuration } from '@/utils/exam';
-import { sectionNote } from '@/utils/examDisplay';
+import { sectionNote, showSkillBadge } from '@/utils/examDisplay';
 import { ExamMarkdown } from './ExamMarkdown';
 import { cn } from '@/lib/utils';
 import { SKILL_LABEL, type ExamAttempt, type ExamPaper, type ItemResponse, type PaperSection } from '@/types/exam';
@@ -256,7 +256,7 @@ export const ExamAnswering: React.FC<ExamAnsweringProps> = ({ paper, attempt, on
         <header className="flex flex-col gap-1.5 border-b pb-3">
           <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 select-none">
             <h2 className="text-xl font-semibold">{s.title}</h2>
-            <Badge variant="secondary">{SKILL_LABEL[s.skill]}</Badge>
+            {showSkillBadge(s.title, SKILL_LABEL[s.skill]) && <Badge variant="secondary">{SKILL_LABEL[s.skill]}</Badge>}
             <span className="text-sm text-muted-foreground tabular-nums">
               {s.score} 分
             </span>

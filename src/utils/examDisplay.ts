@@ -207,6 +207,19 @@ export function groupHeading(sectionTitle: string, typeName: string): string {
     .trim();
 }
 
+/** 部分标题旁的技能标签：标题已经写了这个技能（「阅读」「阅读理解」）时不再显示 */
+export function showSkillBadge(sectionTitle: string, skillLabel: string): boolean {
+  return !sectionTitle.includes(skillLabel);
+}
+
+/** 写作的字数要求：作答说明里已经写了这几个数（「25–40 个词」）时卷面不再另起一行 */
+export function wordLimitStated(instructions: string, minWords: number | null | undefined, maxWords: number | null | undefined): boolean {
+  const nums = [minWords, maxWords].filter((n): n is number => n != null);
+  if (nums.length === 0) return false;
+  const found = new Set(instructions.match(/\d+/g) ?? []);
+  return nums.every((n) => found.has(String(n)));
+}
+
 /** 说明类文字：AI 没有可写时留下的占位（"null"、"无"）当作没有 */
 export function noteText(text: string | null | undefined): string {
   const t = text?.trim() ?? '';

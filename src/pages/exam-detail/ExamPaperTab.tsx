@@ -20,7 +20,7 @@ import { InlineError } from '@/components/InlineError';
 import { useToast } from '@/components/Toast/ToastContainer';
 import { examService } from '@/services/examService';
 import { passageService } from '@/services/passageService';
-import { examItemNumbers, formatPoints, sectionNote } from '@/utils/examDisplay';
+import { examItemNumbers, formatPoints, sectionNote, showSkillBadge } from '@/utils/examDisplay';
 import { SKILL_LABEL, type ExamDetail, type ExamGroupDetail, type ExamItem, type ExamSectionDetail } from '@/types/exam';
 import type { PassageSentence } from '@/types/passage';
 import { ExamMarkdown } from '../exam-practice/ExamMarkdown';
@@ -198,9 +198,11 @@ export const ExamPaperTab: React.FC<ExamPaperTabProps> = ({ exam, titles, busy, 
                 <header className="flex flex-col gap-2 border-b pb-3">
                   <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
                     <h2 className="text-lg font-semibold">{section.title}</h2>
-                    <Badge variant="outline" className="font-normal">
-                      {SKILL_LABEL[section.skill]}
-                    </Badge>
+                    {showSkillBadge(section.title, SKILL_LABEL[section.skill]) && (
+                      <Badge variant="outline" className="font-normal">
+                        {SKILL_LABEL[section.skill]}
+                      </Badge>
+                    )}
                     <span className="text-sm text-muted-foreground tabular-nums">{formatPoints(score)} 分</span>
                     <Tooltip>
                       <TooltipTrigger asChild>

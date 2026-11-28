@@ -106,6 +106,33 @@ pub fn prepare_workspace(dir: &Path, source: &Path) -> AppResult<()> {
     Ok(())
 }
 
+/// 几个文件放进同一个工作目录：一个文件时同 `prepare_workspace`；几个时各自整理后加上
+/// 「序号-原文件名」前缀（`01-p001.jpg`、`02-document.txt`），免得都叫 material.* 互相覆盖
+pub fn prepare_workspace_files(dir: &Path, sources: &[PathBuf]) -> AppResult<()> {
+    if let [only] = sources {
+        return prepare_workspace(dir, only);
+    }
+    std::fs::create_dir_all(dir).map_err(io)?;
+    for (i, source) in sources.iter().enumerate() {
+        let staging = dir.join(format!(".file-{}", i));
+        prepare_workspace(&staging, source)?;
+        let stem = source
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "file".to_string());
+        for entry in std::fs::read_dir(&staging).map_err(io)?.flatten() {
+            let produced = entry.file_name().to_string_lossy().into_owned();
+            let name = match produced.strip_prefix("material.") {
+                Some(ext) => format!("{:02}-{}.{}", i + 1, stem, ext),
+                None => format!("{:02}-{}", i + 1, produced),
+            };
+            std::fs::rename(entry.path(), dir.join(name)).map_err(io)?;
+        }
+        std::fs::remove_dir_all(&staging).map_err(io)?;
+    }
+    Ok(())
+}
+
 /// 只能看图才读得出来的素材（照片、海报、扫描图片）
 pub fn is_image(file_name: &str) -> bool {
     matches!(
@@ -1181,6 +1208,27 @@ mod tests {
         let skills = write_skills(&root).unwrap();
         assert_eq!(skills.len(), 3);
         assert!(skills.iter().all(|d| d.join("SKILL.md").exists()));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn several_files_keep_their_own_names() {
+        let root = std::env::temp_dir().join(format!("material-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let a = root.join("p001.jpg");
+        let b = root.join("p002.JPG");
+        std::fs::write(&a, b"one").unwrap();
+        std::fs::write(&b, b"two").unwrap();
+        let dir = root.join("work");
+        prepare_workspace_files(&dir, &[a, b]).unwrap();
+        let mut names: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(names, vec!["01-p001.jpg", "02-p002.jpg"]);
+        assert_eq!(std::fs::read(dir.join("02-p002.jpg")).unwrap(), b"two");
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

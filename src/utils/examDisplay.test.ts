@@ -17,6 +17,8 @@ import {
   parseMatchBank,
   sectionScoresText,
   sectionNote,
+  showSkillBadge,
+  wordLimitStated,
   selectOptions,
   splitList,
 } from './examDisplay';
@@ -180,4 +182,12 @@ test('只有一组题、组里有说明时，部分说明不再重复显示', ()
   assert.equal(sectionNote({ instructions: '根据提示写一段话。', groups: [{ instructions: 'Write a short paragraph.' }] }), '');
   assert.equal(sectionNote({ instructions: '根据提示写一段话。', groups: [{ instructions: '' }] }), '根据提示写一段话。');
   assert.equal(sectionNote({ instructions: '本部分共两节。', groups: [{ instructions: 'A' }, { instructions: 'B' }] }), '本部分共两节。');
+});test('部分标题已写技能时不再显示技能标签；说明里写了字数时卷面不另起一行', () => {
+  assert.equal(showSkillBadge('阅读', '阅读'), false);
+  assert.equal(showSkillBadge('阅读理解', '阅读'), false);
+  assert.equal(showSkillBadge('Part 1', '阅读'), true);
+  assert.equal(wordLimitStated('根据题目要求写一段话，25–40 个词。', 25, 40), true);
+  assert.equal(wordLimitStated('Write a short paragraph.', 25, 40), false);
+  assert.equal(wordLimitStated('写 30 词左右。', null, 30), true);
+  assert.equal(wordLimitStated('写一段话。', null, null), false);
 });

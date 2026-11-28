@@ -6,7 +6,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, CornerUpLeft, GraduationCap, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import type { NavigateFn } from '@/navigation';
-import { toTurns } from '@/utils/tutorTranscript';
+import { toTurns, uniqueOutputs } from '@/utils/tutorTranscript';
 import { Composer } from './tutor/Composer';
 import { ConversationList } from './tutor/ConversationList';
 import { AgentTurnView, NoticeRow, OutputsPopover, UserBubble } from './tutor/TurnViews';
@@ -46,7 +46,7 @@ export const TutorPage: React.FC<{ initialPrompt?: string; conversationId?: stri
 
   const turns = useMemo(() => toTurns(chat.transcript), [chat.transcript]);
   const outputs = useMemo(
-    () => turns.flatMap((t) => (t.role === 'agent' ? t.steps.flatMap((s) => (s.output ? [s.output] : [])) : [])),
+    () => uniqueOutputs(turns.flatMap((t) => (t.role === 'agent' ? t.steps.flatMap((s) => (s.output ? [s.output] : [])) : []))),
     [turns]
   );
   const active = chat.conversations.find((c) => c.id === chat.activeId);

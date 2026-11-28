@@ -13,7 +13,7 @@ import { useSmoothText } from '@/hooks/useSmoothText';
 import { isJobActive, type Job } from '@/types/job';
 import { cn } from '@/lib/utils';
 import type { NavigateFn } from '@/navigation';
-import { type StepOutput, type TutorAsk, type ViewItem, type ViewStep, type ViewTurn } from '@/utils/tutorTranscript';
+import { type StepOutput, type TutorAsk, type ViewItem, type ViewStep, type ViewTurn, uniqueOutputs } from '@/utils/tutorTranscript';
 
 const OUTPUT_ICON: Record<StepOutput['kind'], React.ComponentType<{ className?: string }>> = {
   wordbook: BookOpen,
@@ -108,7 +108,7 @@ export const AgentTurnView: React.FC<{
   onSuggest?: (text: string) => void;
   onNavigate: NavigateFn;
 }> = ({ turn, ask, askCount = 1, notice, onAnswer, onExpireAsk, onSuggest, onNavigate }) => {
-  const outputs = turn.steps.flatMap((s) => (s.output ? [s.output] : []));
+  const outputs = uniqueOutputs(turn.steps.flatMap((s) => (s.output ? [s.output] : [])));
   return (
     <div className="flex gap-3">
       <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-accent text-accent-foreground">
