@@ -147,9 +147,19 @@ test('连着用同一篇材料的题组合在一起，题号整卷连续', () =>
     { id: 2, groups: [group(2, null, [21])] },
   ] as unknown as PaperSection[];
   assert.deepEqual([...numberItems(sections)], [
-    [11, 1],
-    [12, 2],
-    [21, 3],
+    [11, '1'],
+    [12, '2'],
+    [21, '3'],
+  ]);
+  // 照原卷录入的题用原题号；没有原题号的仍按位置编
+  const labelled = [
+    { id: 1, groups: [{ ...group(1, null, [11, 12]), items: [{ id: 11, label: '(5)' }, { id: 12, label: ' ' }] }] },
+    { id: 2, groups: [{ ...group(2, null, [21]), items: [{ id: 21, label: '1' }] }] },
+  ] as unknown as PaperSection[];
+  assert.deepEqual([...numberItems(labelled)], [
+    [11, '(5)'],
+    [12, '2'],
+    [21, '1'],
   ]);
   assert.deepEqual([...itemsByBlank(group(1, null, [4, 5]).items).keys()], [4, 5]);
 });

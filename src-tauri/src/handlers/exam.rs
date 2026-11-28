@@ -168,6 +168,7 @@ pub async fn delete_exam(app: AppHandle, exam_id: i64) -> AppResult<()> {
         for id in attempts {
             crate::services::exam_grading::remove_attempt_files(&app, id);
         }
+        crate::services::exam_source::remove_source_files(&app, exam_id);
         Ok(())
     }
     .await;

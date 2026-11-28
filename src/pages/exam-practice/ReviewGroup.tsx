@@ -12,7 +12,7 @@ import { answerText, formatScore, itemsByBlank, orderedSegments, responseText, s
 export interface ReviewGroupProps {
   attemptId: number;
   group: PaperGroup;
-  numbers: Map<number, number>;
+  numbers: Map<number, string>;
   responseOf: (itemId: number) => ExamResponseView | undefined;
   answerOf: (itemId: number) => ExamAnswerView | undefined;
 }
@@ -102,7 +102,7 @@ const FeedbackView: React.FC<{ feedback: ResponseFeedback | null | undefined }> 
   );
 };
 
-const ItemShell: React.FC<{ item: PaperItem; n: number | undefined; view: ExamResponseView | undefined; points: number; children: React.ReactNode }> = ({ item, n, view, points, children }) => (
+const ItemShell: React.FC<{ item: PaperItem; n: string | undefined; view: ExamResponseView | undefined; points: number; children: React.ReactNode }> = ({ item, n, view, points, children }) => (
   <div id={itemDomId(item.id)} className="flex scroll-mt-24 items-start gap-3">
     <ItemNumber n={n} className="mt-0.5" />
     <div className="flex min-w-0 flex-1 flex-col gap-2">{children}</div>

@@ -5,8 +5,8 @@ use crate::error::{AppError, AppResult};
 use crate::repositories::tag_repository::TagRepository;
 use crate::types::common::Id;
 use crate::types::exam::{
-    ExamDirection, ExamGroupDetail, ExamItem, ExamScale, ExamSectionDetail, ExamSummary,
-    GroupMaterial, ItemDraft, OutlineGroup, OutlineSection, Skill,
+    AnswerFrom, ExamDirection, ExamGroupDetail, ExamItem, ExamOrigin, ExamScale, ExamSectionDetail,
+    ExamSummary, GroupMaterial, ItemDraft, ItemSource, OutlineGroup, OutlineSection, Skill,
 };
 use crate::types::material::MaterialKind;
 use serde::de::DeserializeOwned;
@@ -56,6 +56,8 @@ pub struct ExamRow {
     pub understanding: Option<String>,
     pub scale: Option<ExamScale>,
     pub model_name: Option<String>,
+    pub source_note: Option<String>,
+    pub source_pages: Option<u32>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -64,7 +66,7 @@ pub struct ExamRow {
 pub const ANSWERED_GROUP: &str = "这一组已经考过（成绩记录里有作答），换掉或删掉这些题会让以前的成绩报告对不上。要换题，先在「成绩记录」里删掉这些成绩，或者用「照这份的结构新建…」另出一份";
 
 const SUMMARY_SELECT: &str = "SELECT e.id, e.title, e.description, e.status, e.direction, e.understanding,
-        e.scale, e.model_name, e.created_at, e.updated_at,
+        e.scale, e.model_name, e.origin, e.source_note, e.source_pages, e.created_at, e.updated_at,
         (SELECT COUNT(*) FROM exam_sections s WHERE s.exam_id = e.id) AS section_count,
         (SELECT COUNT(*) FROM exam_groups g JOIN exam_sections s ON s.id = g.section_id
           WHERE s.exam_id = e.id) AS group_count,
@@ -87,6 +89,8 @@ fn row_to_exam(r: &SqliteRow) -> AppResult<ExamRow> {
         understanding: r.get("understanding"),
         scale: opt_json(r.get("scale"), "参考分")?,
         model_name: r.get("model_name"),
+        source_note: r.get("source_note"),
+        source_pages: r.get::<Option<i64>, _>("source_pages").map(|p| p as u32),
         created_at: r.get("created_at"),
         updated_at: r.get("updated_at"),
     })
@@ -99,6 +103,7 @@ fn row_to_summary(r: &SqliteRow) -> AppResult<(ExamRow, ExamSummary)> {
         title: exam.title.clone(),
         description: exam.description.clone(),
         status: exam.status.clone(),
+        origin: ExamOrigin::parse(&r.get::<String, _>("origin")),
         exam_style: exam.direction.exam_style.clone(),
         skills: exam.direction.skills.clone(),
         section_count: r.get("section_count"),
@@ -131,6 +136,8 @@ fn row_to_group(r: &SqliteRow) -> AppResult<ExamGroupDetail> {
         },
         status: r.get("status"),
         error: r.get("error"),
+        pages: opt_json(r.get("pages"), "题组页码")?.unwrap_or_default(),
+        figures: opt_json(r.get("figures"), "题组插图")?.unwrap_or_default(),
         items: Vec::new(),
     })
 }
@@ -141,7 +148,21 @@ fn row_to_item(r: &SqliteRow) -> AppResult<ExamItem> {
         content: from_json(&r.get::<String, _>("content"), "题目内容")?,
         answer: from_json(&r.get::<String, _>("answer"), "答案")?,
         explanation: r.get("explanation"),
+        source: ItemSource {
+            label: r.get("label"),
+            figure: opt_json(r.get("figure"), "题目插图")?,
+            answer_from: r
+                .get::<Option<String>, _>("answer_from")
+                .as_deref()
+                .and_then(AnswerFrom::parse),
+            doubt: r.get("doubt"),
+        },
     })
+}
+
+/// 去掉首尾空白，空的当成没有
+fn non_empty(s: &Option<String>) -> Option<&str> {
+    s.as_deref().map(str::trim).filter(|s| !s.is_empty())
 }
 
 pub struct ExamRepository {
@@ -250,7 +271,7 @@ impl ExamRepository {
         }
         let group_rows = sqlx::query(
             "SELECT g.id, g.section_id, g.type_name, g.instructions, g.params, g.count, g.points,
-                    g.material, g.brief, g.plays, g.source_set_id, g.status, g.error
+                    g.material, g.brief, g.plays, g.source_set_id, g.status, g.error, g.pages, g.figures
              FROM exam_groups g JOIN exam_sections s ON s.id = g.section_id
              WHERE s.exam_id = ? ORDER BY s.sort_order, s.id, g.sort_order, g.id",
         )
@@ -258,7 +279,8 @@ impl ExamRepository {
         .fetch_all(&mut *conn)
         .await?;
         let item_rows = sqlx::query(
-            "SELECT i.id, i.group_id, i.content, i.answer, i.explanation
+            "SELECT i.id, i.group_id, i.content, i.answer, i.explanation,
+                    i.label, i.figure, i.answer_from, i.doubt
              FROM exam_items i JOIN exam_groups g ON g.id = i.group_id
              JOIN exam_sections s ON s.id = g.section_id
              WHERE s.exam_id = ? ORDER BY i.group_id, i.sort_order, i.id",
@@ -655,15 +677,21 @@ impl ExamRepository {
             .execute(&mut *conn)
             .await?;
         for (i, item) in items.iter().enumerate() {
+            let s = &item.source;
             sqlx::query(
-                "INSERT INTO exam_items (group_id, sort_order, content, answer, explanation)
-                 VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO exam_items (group_id, sort_order, content, answer, explanation,
+                     label, figure, answer_from, doubt)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             )
             .bind(group_id)
             .bind(i as i64)
             .bind(json(&item.content)?)
             .bind(json(&item.answer)?)
             .bind(item.explanation.as_deref())
+            .bind(non_empty(&s.label))
+            .bind(s.figure.as_ref().map(json).transpose()?)
+            .bind(s.answer_from.map(AnswerFrom::as_str))
+            .bind(non_empty(&s.doubt))
             .execute(&mut *conn)
             .await?;
         }
@@ -686,13 +714,22 @@ impl ExamRepository {
         item_id: Id,
         item: &ItemDraft,
     ) -> AppResult<()> {
-        sqlx::query("UPDATE exam_items SET content = ?, answer = ?, explanation = ? WHERE id = ?")
-            .bind(json(&item.content)?)
-            .bind(json(&item.answer)?)
-            .bind(item.explanation.as_deref())
-            .bind(item_id)
-            .execute(&mut *conn)
-            .await?;
+        let s = &item.source;
+        sqlx::query(
+            "UPDATE exam_items SET content = ?, answer = ?, explanation = ?,
+                 label = ?, figure = ?, answer_from = ?, doubt = ?
+             WHERE id = ?",
+        )
+        .bind(json(&item.content)?)
+        .bind(json(&item.answer)?)
+        .bind(item.explanation.as_deref())
+        .bind(non_empty(&s.label))
+        .bind(s.figure.as_ref().map(json).transpose()?)
+        .bind(s.answer_from.map(AnswerFrom::as_str))
+        .bind(non_empty(&s.doubt))
+        .bind(item_id)
+        .execute(&mut *conn)
+        .await?;
         Ok(())
     }
 

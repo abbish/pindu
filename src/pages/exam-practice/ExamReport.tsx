@@ -99,7 +99,7 @@ export const ExamReport: React.FC<ExamReportProps> = ({ paper, paperError, attem
   };
 
   // ---------- 逐题 ----------
-  const numbers = useMemo(() => (paper ? numberItems(paper.sections) : new Map<number, number>()), [paper]);
+  const numbers = useMemo(() => (paper ? numberItems(paper.sections) : new Map<number, string>()), [paper]);
   const responses = useMemo(() => new Map(attempt.responses.map((r) => [r.itemId, r])), [attempt.responses]);
   const answers = useMemo(() => new Map(attempt.answers.map((a) => [a.itemId, a])), [attempt.answers]);
   const cellOf = (itemId: number): ExamCellState => {
@@ -114,7 +114,7 @@ export const ExamReport: React.FC<ExamReportProps> = ({ paper, paperError, attem
       id: s.id,
       title: s.title,
       note: score ? `${formatScore(score.raw)} / ${formatScore(score.full)}` : undefined,
-      items: s.groups.flatMap((g) => g.items).map((it) => ({ id: it.id, n: numbers.get(it.id) ?? 0, state: cellOf(it.id) })),
+      items: s.groups.flatMap((g) => g.items).map((it) => ({ id: it.id, n: numbers.get(it.id) ?? '', state: cellOf(it.id) })),
     };
   });
   const jump = (_si: number, itemId: number) => document.getElementById(itemDomId(itemId))?.scrollIntoView({ behavior: 'smooth', block: 'center' });

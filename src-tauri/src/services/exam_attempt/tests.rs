@@ -57,6 +57,7 @@ async fn ready_exam(pool: &Arc<SqlitePool>) -> ExamDetail {
             correct: vec![correct],
         },
         explanation: Some("原文第一句".into()),
+        source: Default::default(),
     };
     crate::repositories::exam_repository::ExamRepository::replace_items_conn(
         &mut tx,
@@ -75,6 +76,7 @@ async fn ready_exam(pool: &Arc<SqlitePool>) -> ExamDetail {
             },
             answer: ItemAnswer::Write {},
             explanation: None,
+            source: Default::default(),
         }],
     )
     .await
@@ -280,6 +282,7 @@ async fn submitting_without_subjective_answers_grades_at_once() {
                 },
                 answer: ItemAnswer::Select { correct: vec![1] },
                 explanation: None,
+                source: Default::default(),
             },
         })
         .await

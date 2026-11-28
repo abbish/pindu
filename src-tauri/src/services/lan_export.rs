@@ -718,6 +718,7 @@ async fn add_exam(b: &mut Builder, pool: &Arc<SqlitePool>, id: Id) -> AppResult<
                         content: i.content,
                         answer: i.answer,
                         explanation: i.explanation,
+                        source: i.source,
                     })
                     .collect(),
             });

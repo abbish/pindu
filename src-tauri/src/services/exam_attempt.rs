@@ -114,12 +114,15 @@ impl ExamAttemptService {
                     points: g.group.points,
                     plays: g.group.plays,
                     passage,
+                    figures: g.figures.clone(),
                     items: g
                         .items
                         .iter()
                         .map(|i| PaperItem {
                             id: i.id,
                             content: hide_reference(&i.content),
+                            label: i.source.label.clone(),
+                            figure: i.source.figure.clone(),
                         })
                         .collect(),
                 });

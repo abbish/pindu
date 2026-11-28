@@ -1194,6 +1194,7 @@ mod exams {
             },
             answer: ItemAnswer::Select { correct: vec![0] },
             explanation: Some("原文第一句".into()),
+            source: Default::default(),
         }
     }
 

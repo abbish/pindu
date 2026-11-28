@@ -217,7 +217,7 @@ export const ExamAnswering: React.FC<ExamAnsweringProps> = ({ paper, attempt, on
   const listening = section.skill === 'listening';
   const sheetSections: ExamSheetSection[] = sections.map((s, si) => {
     const up = isTimeUp(s, elapsedOf(s.id));
-    const items = s.groups.flatMap((g) => g.items).map((it) => ({ id: it.id, n: numbers.get(it.id) ?? 0, state: isAnswered(responses[it.id]) ? ('done' as const) : up ? ('locked' as const) : ('todo' as const) }));
+    const items = s.groups.flatMap((g) => g.items).map((it) => ({ id: it.id, n: numbers.get(it.id) ?? '', state: isAnswered(responses[it.id]) ? ('done' as const) : up ? ('locked' as const) : ('todo' as const) }));
     return { id: s.id, title: s.title, current: si === sectionIndex, note: up ? '时间到' : undefined, items };
   });
   const unanswered = total - answered;

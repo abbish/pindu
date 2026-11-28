@@ -1,6 +1,6 @@
 use super::*;
 use crate::test_support::{memory_pool, test_logger};
-use crate::types::exam::{GroupParams, ItemAnswer, ItemContent};
+use crate::types::exam::{ExamOrigin, Figure, GroupParams, ItemAnswer, ItemContent};
 use serde_json::json;
 
 const NOW: &str = "2026-11-27T00:00:00.000Z";
@@ -310,6 +310,7 @@ async fn item_edits_must_keep_the_group_valid() {
         },
         answer: ItemAnswer::Select { correct: vec![0] },
         explanation: Some("第一句".into()),
+        source: Default::default(),
     };
     let exam = svc
         .update_item(&UpdateExamItemRequest {
@@ -332,6 +333,114 @@ async fn item_edits_must_keep_the_group_valid() {
         .await
         .unwrap_err();
     assert!(err.to_string().contains("正确答案不在选项里"), "{err}");
+}
+
+#[tokio::test]
+async fn transcribed_item_source_is_saved_and_kept_on_edit() {
+    let pool = memory_pool().await;
+    let svc = service(&pool);
+    let (_, set) = seed_set(&pool).await;
+    let exam = create(&svc, None).await;
+    let exam = svc
+        .add_question_set(&AddExamQuestionSetRequest {
+            exam_id: exam.summary.id,
+            set_id: set,
+            section_id: None,
+        })
+        .await
+        .unwrap();
+    // AI 出的 / 复制来的题：没有原卷信息
+    assert_eq!(exam.summary.origin, ExamOrigin::Generated);
+    let group = &exam.sections[0].groups[1];
+    assert!(group.pages.is_empty() && group.figures.is_empty());
+    assert_eq!(group.items[0].source, ItemSource::default());
+
+    // 照原卷录入时写进的原题号、插图、答案来源、待核对
+    let figure = Figure {
+        page: 2,
+        rect: [0.1, 0.2, 0.5, 0.4],
+    };
+    let drafts: Vec<ItemDraft> = group
+        .items
+        .iter()
+        .enumerate()
+        .map(|(i, it)| ItemDraft {
+            content: it.content.clone(),
+            answer: it.answer.clone(),
+            explanation: it.explanation.clone(),
+            source: ItemSource {
+                label: Some(format!("({})", i + 5)),
+                figure: (i == 0).then(|| figure.clone()),
+                answer_from: Some(AnswerFrom::Ai),
+                doubt: (i == 0).then(|| "选项 B 看不清".to_string()),
+            },
+        })
+        .collect();
+    let group_id = group.group.id.unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    ExamRepository::replace_items_conn(&mut tx, group_id, &drafts)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let exam = svc.get(exam.summary.id).await.unwrap();
+    let item = &exam.sections[0].groups[1].items[0];
+    assert_eq!(item.source, drafts[0].source);
+
+    // 改题时不传原题号与插图：保留；答案没改：来源不变；待核对不在改题时清
+    let same_answer = ItemDraft {
+        source: ItemSource::default(),
+        ..drafts[0].clone()
+    };
+    let exam = svc
+        .update_item(&UpdateExamItemRequest {
+            item_id: item.id,
+            item: same_answer,
+        })
+        .await
+        .unwrap();
+    let kept = &exam.sections[0].groups[1].items[0].source;
+    assert_eq!(kept.label.as_deref(), Some("(5)"));
+    assert_eq!(kept.figure, Some(figure));
+    assert_eq!(kept.answer_from, Some(AnswerFrom::Ai));
+    assert_eq!(kept.doubt.as_deref(), Some("选项 B 看不清"));
+
+    // 改了答案：记为学习者改过；请求里带的 answer_from 不算数（由程序记）
+    let ItemContent::Select { options, .. } = &drafts[0].content else {
+        panic!("应是选择题");
+    };
+    let ItemAnswer::Select { correct } = &drafts[0].answer else {
+        panic!("应是选择题");
+    };
+    let other = (0..options.len()).find(|i| !correct.contains(i)).unwrap();
+    let changed = ItemDraft {
+        answer: ItemAnswer::Select {
+            correct: vec![other],
+        },
+        source: ItemSource {
+            answer_from: Some(AnswerFrom::Paper),
+            ..ItemSource::default()
+        },
+        ..drafts[0].clone()
+    };
+    let exam = svc
+        .update_item(&UpdateExamItemRequest {
+            item_id: item.id,
+            item: changed,
+        })
+        .await
+        .unwrap();
+    let edited = &exam.sections[0].groups[1].items[0].source;
+    assert_eq!(edited.answer_from, Some(AnswerFrom::User));
+    assert_eq!(edited.label.as_deref(), Some("(5)"));
+
+    // 作答页拿得到原题号与插图（不含答案来源与待核对）
+    let paper = crate::services::exam_attempt::ExamAttemptService::new(pool.clone(), test_logger())
+        .paper(exam.summary.id)
+        .await
+        .unwrap();
+    let paper_item = &paper.sections[0].groups[1].items[0];
+    assert_eq!(paper_item.label.as_deref(), Some("(5)"));
+    assert_eq!(paper_item.figure.as_ref().map(|f| f.page), Some(2));
 }
 
 #[tokio::test]
@@ -453,6 +562,7 @@ fn every_prototype_example_is_valid() {
                     accepted: vec!["12 May".into()],
                 },
                 explanation: None,
+                source: Default::default(),
             });
         }
         assert_eq!(

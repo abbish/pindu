@@ -347,6 +347,64 @@ impl ItemResponse {
     }
 }
 
+/// 原卷上的一块插图：第几页（从 1 开始）+ 页面内的相对方框 `[x0, y0, x1, y1]`（0–1）。
+/// 界面从原卷页面图里裁出这一块显示（D91）
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Figure {
+    pub page: u32,
+    pub rect: [f64; 4],
+}
+
+/// 答案从哪来（照原卷录入的题才有）
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AnswerFrom {
+    /// 原卷的答案（答案页、参考答案）
+    Paper,
+    /// 原卷没有答案，AI 做的，要核对
+    Ai,
+    /// 学习者改过或确认过
+    User,
+}
+
+impl AnswerFrom {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AnswerFrom::Paper => "paper",
+            AnswerFrom::Ai => "ai",
+            AnswerFrom::User => "user",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "paper" => Some(AnswerFrom::Paper),
+            "ai" => Some(AnswerFrom::Ai),
+            "user" => Some(AnswerFrom::User),
+            _ => None,
+        }
+    }
+}
+
+/// 小题和原卷的对应（照原卷录入的题才有，AI 出的新题都为空）
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemSource {
+    /// 原题号（如 "5"、"(3)"）；为空时作答页连续编号
+    #[serde(default)]
+    pub label: Option<String>,
+    /// 这道题的插图
+    #[serde(default)]
+    pub figure: Option<Figure>,
+    /// 答案从哪来
+    #[serde(default)]
+    pub answer_from: Option<AnswerFrom>,
+    /// 待核对的说明；为空表示不用核对
+    #[serde(default)]
+    pub doubt: Option<String>,
+}
+
 /// 一道小题（出题结果、改题请求）：内容 + 答案；分值取题组的 `points`
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -356,6 +414,9 @@ pub struct ItemDraft {
     /// 解析（交卷后显示）
     #[serde(default)]
     pub explanation: Option<String>,
+    /// 和原卷的对应（照原卷录入）
+    #[serde(default)]
+    pub source: ItemSource,
 }
 
 /// 题组的材料从哪来
@@ -544,6 +605,27 @@ pub struct DirectionMaterial {
     pub id: Id,
 }
 
+/// 试卷从哪来
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ExamOrigin {
+    /// AI 按出卷方向出的新卷
+    #[default]
+    Generated,
+    /// 照原卷录入（D91）
+    Transcribed,
+}
+
+impl ExamOrigin {
+    pub fn parse(raw: &str) -> Self {
+        if raw == "transcribed" {
+            ExamOrigin::Transcribed
+        } else {
+            ExamOrigin::Generated
+        }
+    }
+}
+
 /// 试卷列表项
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -552,6 +634,8 @@ pub struct ExamSummary {
     pub title: String,
     pub description: Option<String>,
     pub status: String,
+    /// AI 出的新卷 / 照原卷录入
+    pub origin: ExamOrigin,
     pub exam_style: Option<String>,
     pub skills: Vec<Skill>,
     pub section_count: i64,
@@ -575,6 +659,8 @@ pub struct ExamItem {
     pub content: ItemContent,
     pub answer: ItemAnswer,
     pub explanation: Option<String>,
+    /// 和原卷的对应（照原卷录入）
+    pub source: ItemSource,
 }
 
 /// 已保存的题组：大纲里的题组 + 出题状态 + 小题
@@ -586,6 +672,10 @@ pub struct ExamGroupDetail {
     /// pending 还没出题 / ready 出好了 / failed 出题失败
     pub status: String,
     pub error: Option<String>,
+    /// 照原卷录入：这组在原卷的第几页（不随大纲修改，录入时写）
+    pub pages: Vec<u32>,
+    /// 照原卷录入：这组的插图
+    pub figures: Vec<Figure>,
     pub items: Vec<ExamItem>,
 }
 
@@ -613,6 +703,10 @@ pub struct ExamDetail {
     pub understanding: Option<String>,
     pub scale: Option<ExamScale>,
     pub model_name: Option<String>,
+    /// 照原卷录入的说明（没录的部分、整体拿不准的地方）
+    pub source_note: Option<String>,
+    /// 原卷有几页；不是录入的为空
+    pub source_pages: Option<u32>,
     pub sections: Vec<ExamSectionDetail>,
 }
 
@@ -703,6 +797,9 @@ pub struct PaperPassage {
 pub struct PaperItem {
     pub id: Id,
     pub content: ItemContent,
+    /// 原题号；为空时连续编号
+    pub label: Option<String>,
+    pub figure: Option<Figure>,
 }
 
 /// 作答页的一组题
@@ -716,6 +813,8 @@ pub struct PaperGroup {
     pub points: f64,
     pub plays: Option<u32>,
     pub passage: Option<PaperPassage>,
+    /// 这组的插图（照原卷录入）
+    pub figures: Vec<Figure>,
     pub items: Vec<PaperItem>,
 }
 

@@ -83,6 +83,7 @@ fn map_run(
                             correct: vec![correct],
                         },
                         explanation: q.explanation.clone(),
+                        source: Default::default(),
                     })
                 })
                 .collect();
@@ -131,6 +132,7 @@ fn map_run(
                             correct: vec![correct],
                         },
                         explanation: q.explanation.clone(),
+                        source: Default::default(),
                     })
                 })
                 .collect(),
@@ -162,6 +164,7 @@ fn map_run(
                             },
                             answer: ItemAnswer::Match { key: option_key(i) },
                             explanation: q.explanation.clone(),
+                            source: Default::default(),
                         })
                     })
                     .collect(),
@@ -193,6 +196,7 @@ fn map_run(
                         },
                         answer: ItemAnswer::Write {},
                         explanation: q.explanation.clone(),
+                        source: Default::default(),
                     })
                     .collect(),
             }
@@ -251,6 +255,7 @@ fn map_cloze(
                     accepted: vec![token.clone()],
                 },
                 explanation: q.explanation.clone(),
+                source: Default::default(),
             });
             i += 1;
         }

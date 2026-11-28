@@ -167,10 +167,15 @@ export function clusterGroups(groups: PaperGroup[]): PassageBlock[] {
   return blocks;
 }
 
-/** 整卷连续的题号：小题 id → 题号（从 1 开始） */
-export function numberItems(sections: PaperSection[]): Map<number, number> {
-  const numbers = new Map<number, number>();
-  for (const s of sections) for (const g of s.groups) for (const it of g.items) numbers.set(it.id, numbers.size + 1);
+/** 题号：小题 id → 显示的题号。照原卷录入的题用原题号（如 "5"、"(3)"），没有原题号的按整卷顺序从 1 连续编 */
+export function numberItems(sections: PaperSection[]): Map<number, string> {
+  const numbers = new Map<number, string>();
+  for (const s of sections)
+    for (const g of s.groups)
+      for (const it of g.items) {
+        const label = it.label?.trim();
+        numbers.set(it.id, label || String(numbers.size + 1));
+      }
   return numbers;
 }
 

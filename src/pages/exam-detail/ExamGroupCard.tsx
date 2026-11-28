@@ -66,7 +66,7 @@ const ItemView: React.FC<{ index: number; item: ExamItem; params: GroupParams }>
   return (
     <li className="space-y-1.5 select-text">
       <div className="text-sm whitespace-pre-wrap">
-        <span className="mr-1 text-muted-foreground tabular-nums">{index + 1}.</span>
+        <span className="mr-1 text-muted-foreground tabular-nums">{item.source.label?.trim() || `${index + 1}.`}</span>
         {itemPromptText(item)}
       </div>
       {options.length > 0 && (

@@ -5,7 +5,7 @@ import { SpeakItem } from './SpeakItem';
 import { isAnswered } from './paper';
 
 /** 题组的标题：题型名称 + 作答说明 + 每题几分 */
-export const GroupHeader: React.FC<{ group: PaperGroup; numbers: Map<number, number> }> = ({ group, numbers }) => {
+export const GroupHeader: React.FC<{ group: PaperGroup; numbers: Map<number, string> }> = ({ group, numbers }) => {
   const first = numbers.get(group.items[0]?.id ?? -1);
   const last = numbers.get(group.items[group.items.length - 1]?.id ?? -1);
   return (

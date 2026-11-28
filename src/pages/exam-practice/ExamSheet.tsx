@@ -15,7 +15,8 @@ export interface ExamSheetSection {
   current?: boolean;
   /** 标题后的小字（「时间到」「12 / 20」） */
   note?: string;
-  items: { id: number; n: number; state: ExamCellState }[];
+  /** n：显示的题号（原题号或连续编号） */
+  items: { id: number; n: string; state: ExamCellState }[];
 }
 
 export interface ExamSheetProps {

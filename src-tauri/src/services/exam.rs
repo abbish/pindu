@@ -10,10 +10,11 @@ use crate::repositories::exam_repository::ExamRepository;
 use crate::services::passage::PassageService;
 use crate::types::common::Id;
 use crate::types::exam::{
-    AddExamQuestionSetRequest, CreateExamRequest, ExamDetail, ExamDirection, ExamGroupDetail,
-    ExamOutline, ExamSectionDetail, ExamSummary, GroupMaterial, ItemDraft, OutlineGroup,
-    OutlineSection, Prototype, PrototypeInfo, SaveExamOutlineRequest, Skill,
-    UpdateExamDirectionRequest, UpdateExamInfoRequest, UpdateExamItemRequest,
+    AddExamQuestionSetRequest, AnswerFrom, CreateExamRequest, ExamDetail, ExamDirection,
+    ExamGroupDetail, ExamItem, ExamOutline, ExamSectionDetail, ExamSummary, GroupMaterial,
+    ItemDraft, ItemSource, OutlineGroup, OutlineSection, Prototype, PrototypeInfo,
+    SaveExamOutlineRequest, Skill, UpdateExamDirectionRequest, UpdateExamInfoRequest,
+    UpdateExamItemRequest,
 };
 use serde_json::json;
 use sqlx::SqlitePool;
@@ -141,8 +142,24 @@ fn drafts_of(group: &ExamGroupDetail) -> Vec<ItemDraft> {
             content: i.content.clone(),
             answer: i.answer.clone(),
             explanation: i.explanation.clone(),
+            source: i.source.clone(),
         })
         .collect()
+}
+
+/// 改一道题时和原卷的对应：题号、插图没传就保留原来的；答案来源由程序记——
+/// 录入的题改了答案记为学习者改过（`user`），没改答案保持原样；待核对说明不在这里清（核对是单独的动作）
+fn merged_source(existing: &ExamItem, draft: &ItemDraft) -> ItemSource {
+    let old = &existing.source;
+    ItemSource {
+        label: draft.source.label.clone().or_else(|| old.label.clone()),
+        figure: draft.source.figure.clone().or_else(|| old.figure.clone()),
+        answer_from: match old.answer_from {
+            Some(_) if draft.answer != existing.answer => Some(AnswerFrom::User),
+            from => from,
+        },
+        doubt: old.doubt.clone(),
+    }
 }
 
 /// 每种原型的说明与示例（界面的大纲编辑、AI 老师拼大纲时看）
@@ -254,6 +271,8 @@ impl ExamService {
             understanding: exam.understanding,
             scale: exam.scale,
             model_name: exam.model_name,
+            source_note: exam.source_note,
+            source_pages: exam.source_pages,
             sections,
         })
     }
@@ -614,13 +633,17 @@ impl ExamService {
             .iter()
             .position(|i| i.id == request.item_id)
             .unwrap_or_default();
-        items[index] = request.item.clone();
+        let item = ItemDraft {
+            source: merged_source(&group.items[index], &request.item),
+            ..request.item.clone()
+        };
+        items[index] = item.clone();
         let problems = validate_items(&group.group, &items);
         if !problems.is_empty() {
             return Err(problems_error(problems));
         }
         let mut tx = self.repo.begin().await?;
-        ExamRepository::update_item_conn(&mut tx, request.item_id, &request.item).await?;
+        ExamRepository::update_item_conn(&mut tx, request.item_id, &item).await?;
         ExamRepository::refresh_status_conn(&mut tx, exam_id).await?;
         tx.commit().await?;
         self.get(exam_id).await

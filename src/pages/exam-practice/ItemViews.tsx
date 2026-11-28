@@ -29,7 +29,7 @@ export const itemDomId = (itemId: number) => `exam-item-${itemId}`;
 export interface GroupAnswerProps {
   group: PaperGroup;
   /** 小题 id → 题号 */
-  numbers: Map<number, number>;
+  numbers: Map<number, string>;
   responses: Record<number, ItemResponse | undefined>;
   onChange: (itemId: number, response: ItemResponse | null) => void;
   /** 这一部分时间到了：只能看 */
@@ -37,7 +37,7 @@ export interface GroupAnswerProps {
 }
 
 /** 题号 */
-export const ItemNumber: React.FC<{ n: number | undefined; answered?: boolean; className?: string }> = ({ n, answered, className }) => (
+export const ItemNumber: React.FC<{ n: string | undefined; answered?: boolean; className?: string }> = ({ n, answered, className }) => (
   <span
     className={cn(
       'inline-flex h-6 min-w-6 shrink-0 items-center justify-center rounded-md border px-1.5 text-xs font-medium tabular-nums select-none',
@@ -50,7 +50,7 @@ export const ItemNumber: React.FC<{ n: number | undefined; answered?: boolean; c
 );
 
 /** 一道小题的外框：题号 + 内容 */
-const ItemRow: React.FC<{ item: PaperItem; n: number | undefined; answered: boolean; children: React.ReactNode }> = ({ item, n, answered, children }) => (
+const ItemRow: React.FC<{ item: PaperItem; n: string | undefined; answered: boolean; children: React.ReactNode }> = ({ item, n, answered, children }) => (
   <div id={itemDomId(item.id)} className="flex scroll-mt-24 items-start gap-3">
     <ItemNumber n={n} answered={answered} className="mt-0.5" />
     <div className="flex min-w-0 flex-1 flex-col gap-2">{children}</div>

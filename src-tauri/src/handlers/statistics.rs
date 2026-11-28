@@ -229,6 +229,7 @@ pub async fn reset_user_data(app: AppHandle) -> AppResult<ResetResult> {
             Err(e) => logger.warn("RESET", "删除 AI 老师的对话失败", Some(&e.to_string())),
         }
         remove_video_files(&app, &logger);
+        crate::services::exam_source::remove_all_exam_files(&app);
         // 已结束的任务指向已删除的素材：一并清掉
         app.state::<Jobs>().clear_finished();
         Ok(result)
@@ -443,6 +444,12 @@ pub async fn reset_selected_tables(
         let result = service.reset_selected_tables(&table_names).await?;
         if table_names.iter().any(|t| t == "videos") {
             remove_video_files(&app, &logger);
+        }
+        // 清空试卷连带作答（外键级联）：原卷与录音一起删；只清作答记录时只删录音
+        if table_names.iter().any(|t| t == "exams") {
+            crate::services::exam_source::remove_all_exam_files(&app);
+        } else if table_names.iter().any(|t| t == "exam_attempts") {
+            crate::services::exam_source::remove_all_attempt_files(&app);
         }
         app.state::<Jobs>().clear_finished();
         Ok(result)

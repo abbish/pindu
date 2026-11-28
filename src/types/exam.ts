@@ -105,12 +105,33 @@ export type ItemResponse =
   | { prototype: 'write'; text: string }
   | { prototype: 'speak'; file: string | null; transcript: string | null };
 
+/** 原卷上的一块插图：第几页（从 1 开始）+ 页面内的相对方框 [x0, y0, x1, y1]（0–1） */
+export interface Figure {
+  page: number;
+  rect: [number, number, number, number];
+}
+
+/** 答案从哪来：原卷的答案 / 原卷没有答案时 AI 做的 / 学习者改过或确认过 */
+export type AnswerFrom = 'paper' | 'ai' | 'user';
+
+/** 小题和原卷的对应（照原卷录入的题才有，AI 出的新题都为空） */
+export interface ItemSource {
+  /** 原题号（如 "5"、"(3)"）；为空时连续编号 */
+  label: string | null;
+  figure: Figure | null;
+  answerFrom: AnswerFrom | null;
+  /** 待核对的说明；为空表示不用核对 */
+  doubt: string | null;
+}
+
 /** 一道小题：内容 + 答案；分值取题组的 points */
 export interface ItemDraft {
   content: ItemContent;
   answer: ItemAnswer;
   /** 解析（交卷后显示） */
   explanation?: string | null;
+  /** 和原卷的对应；改题时不传原题号与插图就保留原来的，答案来源由程序记 */
+  source?: ItemSource;
 }
 
 /** 题组的材料从哪来 */
@@ -241,11 +262,15 @@ export interface DirectionMaterial {
 export type ExamStatus = 'draft' | 'ready';
 
 /** 试卷列表项 */
+/** 试卷从哪来：AI 出的新卷 / 照原卷录入 */
+export type ExamOrigin = 'generated' | 'transcribed';
+
 export interface ExamSummary {
   id: Id;
   title: string;
   description: string | null;
   status: ExamStatus;
+  origin: ExamOrigin;
   examStyle: string | null;
   skills: Skill[];
   sectionCount: number;
@@ -267,6 +292,8 @@ export interface ExamItem {
   content: ItemContent;
   answer: ItemAnswer;
   explanation: string | null;
+  /** 和原卷的对应（照原卷录入） */
+  source: ItemSource;
 }
 
 /** 题组的出题状态 */
@@ -276,6 +303,10 @@ export type ExamGroupStatus = 'pending' | 'ready' | 'failed';
 export interface ExamGroupDetail extends OutlineGroup {
   status: ExamGroupStatus;
   error: string | null;
+  /** 照原卷录入：这组在原卷的第几页 */
+  pages: number[];
+  /** 照原卷录入：这组的插图 */
+  figures: Figure[];
   items: ExamItem[];
 }
 
@@ -297,6 +328,10 @@ export interface ExamDetail extends ExamSummary {
   understanding: string | null;
   scale: ExamScale | null;
   modelName: string | null;
+  /** 照原卷录入的说明（没录的部分、整体拿不准的地方） */
+  sourceNote: string | null;
+  /** 原卷有几页；不是录入的为空 */
+  sourcePages: number | null;
   sections: ExamSectionDetail[];
 }
 
@@ -362,6 +397,9 @@ export interface PaperPassage {
 export interface PaperItem {
   id: Id;
   content: ItemContent;
+  /** 原题号；为空时连续编号 */
+  label: string | null;
+  figure: Figure | null;
 }
 
 /** 作答页的一组题 */
@@ -374,6 +412,8 @@ export interface PaperGroup {
   /** 听力材料最多播放几遍 */
   plays: number | null;
   passage: PaperPassage | null;
+  /** 这组的插图（照原卷录入） */
+  figures: Figure[];
   items: PaperItem[];
 }
 

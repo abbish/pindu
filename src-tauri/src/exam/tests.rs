@@ -251,6 +251,7 @@ fn select_item(stem: &str, options: &[&str], correct: &[usize]) -> ItemDraft {
             correct: correct.to_vec(),
         },
         explanation: None,
+        source: Default::default(),
     }
 }
 
@@ -264,6 +265,7 @@ fn fill_item(blank: u32, text: Option<&str>, accepted: &[&str]) -> ItemDraft {
             accepted: accepted.iter().map(|s| s.to_string()).collect(),
         },
         explanation: None,
+        source: Default::default(),
     }
 }
 
@@ -274,6 +276,7 @@ fn match_item(prompt: &str, key: &str) -> ItemDraft {
         },
         answer: ItemAnswer::Match { key: key.into() },
         explanation: None,
+        source: Default::default(),
     }
 }
 
@@ -405,6 +408,7 @@ fn order_items_need_a_real_permutation() {
             order: order.to_vec(),
         },
         explanation: None,
+        source: Default::default(),
     };
     let p = validate_items(&g, &[item(&[2, 0, 1]), item(&[0, 1, 2])]);
     assert!(!has(&p, "第 1 题"), "{p:?}");
@@ -431,6 +435,7 @@ fn read_aloud_needs_text() {
         },
         answer: ItemAnswer::Speak {},
         explanation: None,
+        source: Default::default(),
     };
     assert!(has(&validate_items(&g, &[item]), "朗读题缺少要读的文字"));
 }
