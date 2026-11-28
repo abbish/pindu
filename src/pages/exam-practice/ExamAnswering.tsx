@@ -190,6 +190,8 @@ export const ExamAnswering: React.FC<ExamAnsweringProps> = ({ paper, attempt, on
   // ---------- 退出 ----------
   const [exiting, setExiting] = useState(false);
   const exitFailed = useRef(false);
+  /** 考试中点关闭：先确认 */
+  const [leaveConfirm, setLeaveConfirm] = useState(false);
   const exit = async () => {
     if (exiting) return;
     window.clearTimeout(debounce.current);
@@ -294,7 +296,7 @@ export const ExamAnswering: React.FC<ExamAnsweringProps> = ({ paper, attempt, on
 
   return (
     <PracticeFrame
-      onExit={() => void exit()}
+      onExit={() => setLeaveConfirm(true)}
       exitLabel={exitLabel}
       mainRef={mainRef}
       center={
@@ -361,6 +363,26 @@ export const ExamAnswering: React.FC<ExamAnsweringProps> = ({ paper, attempt, on
           <AlertDialogFooter>
             <AlertDialogCancel>取消</AlertDialogCancel>
             <AlertDialogAction onClick={() => void submit()}>交卷</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* 考试中离开：作答已保存，计时暂停，下次接着考 */}
+      <AlertDialog open={leaveConfirm && !timeUp} onOpenChange={(o) => !o && !exiting && setLeaveConfirm(false)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>离开考试？</AlertDialogTitle>
+            <AlertDialogDescription>
+              已答 {answered} / {total} 题，作答会保存{limitMs != null ? '，计时暂停' : ''}，下次打开这份试卷可以继续考试。
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          {exitFailed.current && <InlineError title="作答还没保存上">再点一次「离开」会直接离开，没存上的作答会丢失。</InlineError>}
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={exiting}>继续作答</AlertDialogCancel>
+            <Button variant="outline" onClick={() => void exit()} disabled={exiting || speakBusy != null}>
+              {exiting && <Loader2 className="animate-spin" />}
+              离开
+            </Button>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
