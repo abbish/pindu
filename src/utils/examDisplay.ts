@@ -32,13 +32,13 @@ export const TRANSCRIBED_GROUP_STATUS: Record<ExamGroupStatus, { label: string; 
 export const PLAN_EXAM_STATUS: Record<PlanExamStatus, { label: string; className: string }> = {
   completed: { label: '已考', className: 'bg-success-soft text-success' },
   due: { label: '今天', className: 'bg-accent text-accent-foreground' },
-  overdue: { label: '过期没考', className: 'bg-warning-soft text-warning' },
+  overdue: { label: '已逾期', className: 'bg-warning-soft text-warning' },
   upcoming: { label: '未到日期', className: 'bg-secondary text-muted-foreground' },
 };
 
 /** 一次作答的状态 */
 export const ATTEMPT_STATUS: Record<ExamAttemptStatus, string> = {
-  in_progress: '没考完，接着考',
+  in_progress: '未交卷',
   submitted: '评分中',
   graded: '已出成绩',
 };
@@ -118,29 +118,36 @@ export function answerText(params: GroupParams, item: ExamItem): string {
   }
 }
 
-/** 已交卷（有分数）的作答的得分率，按时间先后；没有分数或满分为 0 的不算 */
+/** 出了分的作答的得分率，按时间先后；没交卷、还在评分、没有分数或满分为 0 的不算 */
 export function attemptTrend(attempts: ExamAttemptBrief[]): { id: number; ratio: number; at: string }[] {
   return attempts
-    .filter((a) => a.status !== 'in_progress' && a.score !== null && a.total !== null && a.total > 0)
+    .filter((a) => a.status === 'graded' && a.score !== null && a.total !== null && a.total > 0)
     .map((a) => ({ id: a.id, ratio: Math.max(0, Math.min(1, (a.score as number) / (a.total as number))), at: a.submittedAt ?? a.startedAt }))
     .sort((x, y) => x.at.localeCompare(y.at));
 }
 
-/** 百分制成绩：卷面得分 ÷ 卷面满分 × 100，四舍五入到整数；还没分数或满分为 0 为 null */
+/** 正确率（%）：卷面得分 ÷ 卷面满分，四舍五入到整数；还没分数或满分为 0 为 null */
 export function attemptPercent(a: Pick<ExamAttemptBrief, 'score' | 'total'>): number | null {
   if (a.score === null || a.total === null || a.total <= 0) return null;
   return Math.round(Math.max(0, Math.min(1, a.score / a.total)) * 100);
 }
 
-/** 作答的成绩（百分制）：「72 分」；还没分数为「—」 */
-export function attemptScoreText(a: Pick<ExamAttemptBrief, 'score' | 'total'>): string {
-  const p = attemptPercent(a);
-  return p === null ? '—' : `${p} 分`;
+/** 作答的成绩：卷面得分「12 / 21 分」；没交卷为「—」，写作 / 口语还在评为「评分中」（评完才出分） */
+export function attemptScoreText(a: Pick<ExamAttemptBrief, 'score' | 'total' | 'status'>): string {
+  if (a.status === 'submitted') return '评分中';
+  if (a.status === 'in_progress' || a.score === null || a.total === null || a.total <= 0) return '—';
+  return `${formatPoints(Math.round(a.score * 10) / 10)} / ${formatPoints(a.total)} 分`;
+}
+
+/** 作答的正确率文字「57%」；还没出分为「—」 */
+export function attemptPercentText(a: Pick<ExamAttemptBrief, 'score' | 'total' | 'status'>): string {
+  const p = a.status === 'graded' ? attemptPercent(a) : null;
+  return p === null ? '—' : `${p}%`;
 }
 
 /** 各部分得分：「听力 30/40 · 阅读 28/40」 */
 export function sectionScoresText(a: Pick<ExamAttemptBrief, 'sections'>): string {
-  return a.sections.map((s) => `${s.title} ${formatPoints(s.raw)}/${formatPoints(s.full)}`).join(' · ');
+  return a.sections.map((s) => `${s.title} ${formatPoints(Math.round(s.raw * 10) / 10)}/${formatPoints(s.full)}`).join(' · ');
 }
 
 /** 日期不能早于今天（YYYY-MM-DD 可直接按字符串比较） */

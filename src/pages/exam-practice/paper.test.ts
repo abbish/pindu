@@ -6,21 +6,20 @@ import {
   clusterGroups,
   completedAttempts,
   countWords,
+  examTimeLimitMs,
   currentOrder,
   formatScore,
   isAnswered,
-  isTimeUp,
   itemsByBlank,
   layoutMarkdown,
   moveIndex,
-  nextOpenSection,
   numberItems,
   remainingMs,
   responseText,
   scoreState,
+  sectionInView,
   selectOptions,
   splitBlanks,
-  startSection,
   toggleChoice,
   wordLimitState,
   wordLimitText,
@@ -97,31 +96,23 @@ test('排序：没作答按显示顺序，移动越界不动', () => {
   assert.deepEqual(moveIndex([0, 1, 2], 2, 3), [0, 1, 2]);
 });
 
-test('计时：剩余时间不为负，不限时为 null', () => {
+test('计时：剩余时间不为负，不限时为 null；整张卷子的限时是各部分之和', () => {
   assert.equal(remainingMs(null, 5000), null);
   assert.equal(remainingMs(60, 15_000), 45_000);
   assert.equal(remainingMs(60, 90_000), 0);
-  assert.equal(isTimeUp({ timeLimitSec: 60 }, 60_000), true);
-  assert.equal(isTimeUp({ timeLimitSec: null }, 1e9), false);
+  assert.equal(examTimeLimitMs([{ timeLimitSec: 300 }, { timeLimitSec: 420 }]), 720_000);
+  assert.equal(examTimeLimitMs([{ timeLimitSec: 300 }, { timeLimitSec: null }]), null);
+  assert.equal(examTimeLimitMs([]), null);
 });
 
-test('时间到了去后面第一个还有时间的部分，没有就该交卷', () => {
-  const sections = [
-    { id: 1, timeLimitSec: 60 },
-    { id: 2, timeLimitSec: 60 },
-    { id: 3, timeLimitSec: null },
-  ];
-  const elapsed: Record<number, number> = { 1: 60_000, 2: 60_000, 3: 0 };
-  assert.equal(nextOpenSection(sections, (id) => elapsed[id] ?? 0, 0), 2);
-  assert.equal(nextOpenSection(sections, (id) => elapsed[id] ?? 0, 2), null);
-  // 打开时：上次停在的部分时间用完了，换成第一个还有时间的
-  assert.equal(startSection(sections, { '1': 60_000, '2': 10 }, 1), 1);
-  assert.equal(startSection(sections, { '1': 60_000 }, 1), 1);
-  assert.equal(startSection(sections, { '1': 60_000, '2': 60_000 }, 2), 2);
-  assert.equal(startSection(sections, { '1': 60_000, '2': 60_000 }, 1), 2);
-  assert.equal(startSection(sections, {}, null), 0);
+test('正在看的部分：标题滚过参考线的最后一部分', () => {
+  assert.equal(sectionInView([200, 900, 1600], 120), 0);
+  assert.equal(sectionInView([-500, 100, 800], 120), 1);
+  assert.equal(sectionInView([-2000, -900, -10], 120), 2);
+  // 滚到底：最后一部分太短，标题在屏幕里就算它
+  assert.equal(sectionInView([-900, 300, 700], 120, 1000), 2);
+  assert.equal(sectionInView([-900, 300, 1200], 120, 1000), 1);
 });
-
 const group = (id: number, passageId: number | null, itemIds: number[]): PaperGroup => ({
   id,
   typeName: 'T',

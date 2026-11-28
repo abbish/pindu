@@ -93,7 +93,7 @@ export const ExamDetailPage: React.FC<ExamDetailPageProps> = ({ examId, tab: ini
   // 照原卷录入：原卷页面（对照原卷、插图）
   const sourcePages = useExamSourcePages(examId, exam?.origin === 'transcribed');
 
-  /** 有自己考了一半没交卷的（计划外）：页头按钮是「接着考」 */
+  /** 有自己考了一半没交卷的（计划外）：页头按钮是「继续考试」 */
   const [hasOpenAttempt, setHasOpenAttempt] = useState(false);
 
   const load = useCallback(async () => {
@@ -215,7 +215,7 @@ export const ExamDetailPage: React.FC<ExamDetailPageProps> = ({ examId, tab: ini
             {ready ? (
               <Button onClick={() => onNavigate('exam-practice', { examId: exam.id })}>
                 <Play />
-                {hasOpenAttempt ? '接着考' : '开始考试'}
+                {hasOpenAttempt ? '继续考试' : '开始考试'}
               </Button>
             ) : (
               hasStructure &&

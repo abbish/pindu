@@ -241,7 +241,7 @@ export const ExamPaperTab: React.FC<ExamPaperTabProps> = ({ exam, titles, busy, 
                     <Badge variant="outline" className="font-normal">
                       {SKILL_LABEL[section.skill]}
                     </Badge>
-                    <span className="text-sm text-muted-foreground tabular-nums">{[`${formatPoints(score)} 分`, time ? `限时 ${time}` : ''].filter(Boolean).join(' · ')}</span>
+                    <span className="text-sm text-muted-foreground tabular-nums">{[`${formatPoints(score)} 分`, time ? `建议 ${time}` : ''].filter(Boolean).join(' · ')}</span>
                     <Tooltip>
                       <TooltipTrigger asChild>
                         <Button variant="ghost" size="icon-sm" className="ml-auto self-center opacity-0 group-hover/section:opacity-100 focus-visible:opacity-100" aria-label="编辑这一部分" onClick={() => setEditingSection(section)} disabled={busy}>

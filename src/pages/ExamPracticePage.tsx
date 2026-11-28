@@ -23,7 +23,7 @@ export interface ExamPracticePageProps {
 }
 
 /**
- * 模拟考试（整窗）：作答（一次一个部分，限时的倒计时，逐题自动保存）→ 交卷 → 成绩报告（同一页）。
+ * 模拟考试（整窗）：作答（一张卷子从头滚到尾，整张卷子计时，逐题自动保存）→ 交卷 → 评分 → 成绩报告（同一页）。
  * 打开没交卷的作答时接着考；打开交过的作答直接看报告。
  */
 export const ExamPracticePage: React.FC<ExamPracticePageProps> = ({ examId, attemptId, planId, returnTo, onNavigate }) => {

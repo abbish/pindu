@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Clock, Loader2, Lock } from 'lucide-react';
+import { Clock, Loader2, Lock } from 'lucide-react';
 import { PracticeFrame } from '@/components/PracticeFrame';
 import { InlineError } from '@/components/InlineError';
 import { Badge } from '@/components/ui/badge';
@@ -21,18 +21,20 @@ import { formatExamDuration } from '@/utils/exam';
 import { sectionNote } from '@/utils/examDisplay';
 import { ExamMarkdown } from './ExamMarkdown';
 import { cn } from '@/lib/utils';
-import { SKILL_LABEL, type ExamAttempt, type ExamPaper, type ItemResponse } from '@/types/exam';
+import { SKILL_LABEL, type ExamAttempt, type ExamPaper, type ItemResponse, type PaperSection } from '@/types/exam';
 import { ExamSheet, type ExamSheetSection } from './ExamSheet';
 import { GroupView } from './GroupView';
 import { itemDomId } from './ItemViews';
 import { ListeningBar } from './ListeningBar';
 import { useExamTimer } from './useExamTimer';
-import { clusterGroups, isAnswered, isTimeUp, nextOpenSection, numberItems, remainingMs, startSection } from './paper';
+import { clusterGroups, examTimeLimitMs, isAnswered, numberItems, remainingMs, sectionInView } from './paper';
 
 /** 作答变化后多久保存 */
 const SAVE_DEBOUNCE_MS = 1500;
 /** 每隔多久保存一次用时 */
 const SAVE_ELAPSED_MS = 15_000;
+
+const sectionDomId = (id: number) => `exam-section-${id}`;
 
 export interface ExamAnsweringProps {
   paper: ExamPaper;
@@ -45,20 +47,22 @@ export interface ExamAnsweringProps {
 }
 
 /**
- * 模拟考试的作答：一次一个部分（说明 → 各组题），右边答题卡；顶栏中间是试卷名与当前部分，右边是这一部分的剩余时间
- * （不限时显示已用时间）。作答变化 1.5 秒后保存，另外每 15 秒、换部分、退出时保存用时，退出不丢东西。
- * 限时的部分时间到了就只能看、进入下一部分；最后一部分时间到了先确认再交卷。
+ * 模拟考试的作答：一张卷子从头滚到尾（各部分标题与说明 → 各组题），右边答题卡（点题号跳过去，正在看的部分加粗），
+ * 卷子末尾和答题卡上都能交卷。计时按整张卷子：各部分都有限时就倒数它们的总和，否则显示已用时间；
+ * 用时记在正在看的部分名下（存法不变）。作答变化 1.5 秒后保存，另外每 15 秒、退出时保存用时，退出不丢东西。
+ * 时间到了不能再改，先确认再交卷。
  */
 export const ExamAnswering: React.FC<ExamAnsweringProps> = ({ paper, attempt, onSubmitted, onExit, exitLabel }) => {
   const toast = useToast();
   const sections = paper.sections;
   const numbers = useMemo(() => numberItems(sections), [sections]);
-  const allItems = useMemo(() => sections.flatMap((s, si) => s.groups.flatMap((g) => g.items.map((it) => ({ id: it.id, sectionIndex: si })))), [sections]);
+  const allItems = useMemo(() => sections.flatMap((s) => s.groups.flatMap((g) => g.items.map((it) => it.id))), [sections]);
 
   const [responses, setResponses] = useState<Record<number, ItemResponse | undefined>>(() => Object.fromEntries(attempt.responses.map((r) => [r.itemId, r.response])));
   const responsesRef = useRef(responses);
   responsesRef.current = responses;
-  const [sectionIndex, setSectionIndex] = useState(() => startSection(sections, attempt.sectionElapsed, attempt.currentSection));
+  /** 正在看的部分（用时记在它名下，答题卡上加粗） */
+  const [sectionIndex, setSectionIndex] = useState(() => Math.max(0, sections.findIndex((s) => s.id === attempt.currentSection)));
   const section = sections[sectionIndex] ?? sections[0];
   const sectionIdRef = useRef(section?.id ?? null);
   sectionIdRef.current = section?.id ?? null;
@@ -115,59 +119,55 @@ export const ExamAnswering: React.FC<ExamAnsweringProps> = ({ paper, attempt, on
     };
   }, [save]);
 
-  // 换部分：保存、回到顶部、要跳到的题滚过去
+  // ---------- 滚动：正在看哪一部分 ----------
   const mainRef = useRef<HTMLElement>(null);
-  const pendingJump = useRef<number | null>(null);
-  const firstSection = useRef(true);
   useEffect(() => {
-    if (firstSection.current) {
-      firstSection.current = false;
-      return;
-    }
-    void save();
-    const target = pendingJump.current;
-    pendingJump.current = null;
-    if (target != null) document.getElementById(itemDomId(target))?.scrollIntoView({ block: 'center' });
-    else mainRef.current?.scrollTo({ top: 0 });
-  }, [sectionIndex, save]);
+    const main = mainRef.current;
+    if (!main) return;
+    const onScroll = () => {
+      const tops = sections.map((s) => document.getElementById(sectionDomId(s.id))?.getBoundingClientRect().top ?? Infinity);
+      const rect = main.getBoundingClientRect();
+      const atBottom = main.scrollTop + main.clientHeight >= main.scrollHeight - 8;
+      // 部分的标题过了屏幕中间就算在看这一部分（点题号跳过去时题目在屏幕中间，它的标题在上半屏）
+      const at = sectionInView(tops, rect.top + rect.height / 2, atBottom ? rect.bottom - 80 : undefined);
+      setSectionIndex((cur) => (cur === at ? cur : at));
+    };
+    main.addEventListener('scroll', onScroll, { passive: true });
+    return () => main.removeEventListener('scroll', onScroll);
+  }, [sections]);
+  // 接着考：回到上次看的那一部分（只在打开时）
+  const resumeAt = useRef(sectionIndex);
+  useEffect(() => {
+    const at = resumeAt.current;
+    if (at > 0 && sections[at]) document.getElementById(sectionDomId(sections[at].id))?.scrollIntoView({ block: 'start' });
+  }, [sections]);
 
-  const jump = (si: number, itemId: number) => {
-    if (si === sectionIndex) {
-      document.getElementById(itemDomId(itemId))?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      return;
-    }
-    pendingJump.current = itemId;
-    setSectionIndex(si);
-  };
+  const jump = (_si: number, itemId: number) => document.getElementById(itemDomId(itemId))?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  const goSection = (si: number) => document.getElementById(sectionDomId(sections[si].id))?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
   // ---------- 口头作答占用 ----------
   const [speakBusy, setSpeakBusy] = useState<number | null>(null);
   const onSpeakBusyChange = useCallback((itemId: number, busy: boolean) => setSpeakBusy((cur) => (busy ? itemId : cur === itemId ? null : cur)), []);
 
-  // ---------- 计时 ----------
-  const elapsed = section ? elapsedOf(section.id) : 0;
-  const remaining = section ? remainingMs(section.timeLimitSec, elapsed) : null;
-  const sectionTimeUp = remaining === 0;
-  /** 已经处理过「时间到」的部分：打开时就用完的不再提示 */
-  const timeUpHandled = useRef(new Set(sections.filter((s) => isTimeUp(s, attempt.sectionElapsed[String(s.id)] ?? 0)).map((s) => s.id)));
+  // ---------- 计时（整张卷子） ----------
+  const limitMs = examTimeLimitMs(sections);
+  const elapsed = sections.reduce((sum, s) => sum + elapsedOf(s.id), 0);
+  const remaining = limitMs == null ? null : remainingMs(limitMs / 1000, elapsed);
+  const timeUp = remaining === 0;
   const [timeUpConfirm, setTimeUpConfirm] = useState(false);
+  const timeUpHandled = useRef(false);
   useEffect(() => {
-    // 正在录音（录到作答时间上限会自己停）：等这段录完、存好再换部分，免得丢录音
-    if (!sectionTimeUp || !section || timeUpHandled.current.has(section.id) || speakBusy != null) return;
-    timeUpHandled.current.add(section.id);
-    const next = nextOpenSection(sections, elapsedOf, sectionIndex);
-    if (next != null) {
-      toast.showInfo(`「${section.title}」时间到了`, `已进入「${sections[next].title}」`);
-      setSectionIndex(next);
-    } else setTimeUpConfirm(true);
-  }, [sectionTimeUp, section, sections, sectionIndex, elapsedOf, toast, speakBusy]);
-
+    // 正在录音（录到作答时间上限会自己停）：等这段录完、存好再提示，免得丢录音
+    if (!timeUp || timeUpHandled.current || speakBusy != null) return;
+    timeUpHandled.current = true;
+    setTimeUpConfirm(true);
+  }, [timeUp, speakBusy]);
 
   // ---------- 听力播放次数（只记在内存） ----------
   const [playsUsed, setPlaysUsed] = useState<Record<number, number>>({});
 
   // ---------- 交卷 ----------
-  const answered = allItems.filter((it) => isAnswered(responses[it.id])).length;
+  const answered = allItems.filter((id) => isAnswered(responses[id])).length;
   const total = allItems.length;
   const [confirmSubmit, setConfirmSubmit] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -216,17 +216,18 @@ export const ExamAnswering: React.FC<ExamAnsweringProps> = ({ paper, attempt, on
   };
 
   if (!section) return null;
-  const blocks = clusterGroups(section.groups);
-  const listening = section.skill === 'listening';
-  const sheetSections: ExamSheetSection[] = sections.map((s, si) => {
-    const up = isTimeUp(s, elapsedOf(s.id));
-    const items = s.groups.flatMap((g) => g.items).map((it) => ({ id: it.id, n: numbers.get(it.id) ?? '', state: isAnswered(responses[it.id]) ? ('done' as const) : up ? ('locked' as const) : ('todo' as const) }));
-    return { id: s.id, title: s.title, current: si === sectionIndex, note: up ? '时间到' : undefined, items };
-  });
+  const sheetSections: ExamSheetSection[] = sections.map((s, si) => ({
+    id: s.id,
+    title: s.title,
+    current: si === sectionIndex,
+    items: s.groups.flatMap((g) => g.items).map((it) => ({ id: it.id, n: numbers.get(it.id) ?? '', state: isAnswered(responses[it.id]) ? ('done' as const) : timeUp ? ('locked' as const) : ('todo' as const) })),
+  }));
   const unanswered = total - answered;
   const warn = remaining != null && remaining < 60_000 ? 'text-destructive' : remaining != null && remaining < 5 * 60_000 ? 'text-warning' : 'text-muted-foreground';
+  const totalScore = sections.reduce((sum, s) => sum + s.score, 0);
+  const locked = timeUp || submitting;
 
-  const groupView = (g: (typeof section.groups)[number]) => (
+  const groupView = (g: PaperSection['groups'][number]) => (
     <GroupView
       key={g.id}
       attemptId={attempt.id}
@@ -234,10 +235,69 @@ export const ExamAnswering: React.FC<ExamAnsweringProps> = ({ paper, attempt, on
       numbers={numbers}
       responses={responses}
       onChange={setResponse}
-      disabled={sectionTimeUp || submitting}
+      disabled={locked}
       speakBusy={speakBusy != null}
       onSpeakBusyChange={onSpeakBusyChange}
     />
+  );
+
+  const sectionView = (s: PaperSection) => {
+    const listening = s.skill === 'listening';
+    const note = sectionNote(s);
+    return (
+      <section key={s.id} id={sectionDomId(s.id)} className="flex scroll-mt-6 flex-col gap-5">
+        <header className="flex flex-col gap-1.5 border-b pb-3">
+          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 select-none">
+            <h2 className="text-xl font-semibold">{s.title}</h2>
+            <Badge variant="secondary">{SKILL_LABEL[s.skill]}</Badge>
+            <span className="text-sm text-muted-foreground tabular-nums">
+              {s.score} 分{s.timeLimitSec != null ? ` · 建议 ${formatExamDuration(s.timeLimitSec)}` : ''}
+            </span>
+          </div>
+          {note && <ExamMarkdown text={note} className="text-sm text-muted-foreground" />}
+        </header>
+        {clusterGroups(s.groups).map((block, bi) => {
+          const key = block.groups[0]?.id ?? bi;
+          if (block.passage && listening) {
+            const plays = block.groups.map((g) => g.plays).find((p) => p != null) ?? null;
+            const passage = block.passage;
+            return (
+              <div key={key} className="flex flex-col gap-4">
+                <div className="sticky top-0 z-10 rounded-xl border bg-card/95 p-3 shadow-sm backdrop-blur">
+                  <ListeningBar
+                    passage={passage}
+                    plays={plays}
+                    used={playsUsed[passage.id] ?? 0}
+                    onUse={() => setPlaysUsed((p) => ({ ...p, [passage.id]: (p[passage.id] ?? 0) + 1 }))}
+                    onRefund={() => setPlaysUsed((p) => ({ ...p, [passage.id]: Math.max(0, (p[passage.id] ?? 0) - 1) }))}
+                  />
+                </div>
+                {block.groups.map(groupView)}
+              </div>
+            );
+          }
+          if (block.passage) {
+            return (
+              <div key={key} className="grid grid-cols-2 items-start gap-5">
+                <article className="sticky top-0 flex max-h-[calc(100svh-8rem)] flex-col gap-3 overflow-y-auto rounded-xl border bg-card p-6">
+                  <h3 className="text-lg font-semibold select-text">{block.passage.title}</h3>
+                  <p className="leading-relaxed select-text">{block.passage.sentences.join(' ')}</p>
+                </article>
+                <div className="flex min-w-0 flex-col gap-4">{block.groups.map(groupView)}</div>
+              </div>
+            );
+          }
+          return <React.Fragment key={key}>{block.groups.map(groupView)}</React.Fragment>;
+        })}
+      </section>
+    );
+  };
+
+  const submitButton = (className?: string) => (
+    <Button size="lg" className={cn('transition-none', className)} onClick={requestSubmit} disabled={submitting || speakBusy != null}>
+      {submitting && <Loader2 className="animate-spin" />}
+      {submitting ? '正在交卷…' : '交卷'}
+    </Button>
   );
 
   return (
@@ -249,101 +309,52 @@ export const ExamAnswering: React.FC<ExamAnsweringProps> = ({ paper, attempt, on
         <div className="flex min-w-0 items-center gap-2 text-sm">
           <span className="truncate font-medium">{paper.title}</span>
           <span className="shrink-0 text-muted-foreground">·</span>
-          <span className="truncate">{section.title}</span>
-          <span className="shrink-0 text-muted-foreground tabular-nums">
-            {sectionIndex + 1} / {sections.length}
-          </span>
+          <span className="truncate text-muted-foreground">{section.title}</span>
         </div>
       }
       right={
-        <span className={cn('inline-flex items-center gap-1.5 text-sm tabular-nums', warn)} title={remaining != null ? '这一部分的剩余时间' : '这一部分的用时'}>
+        <span className={cn('inline-flex items-center gap-1.5 text-sm tabular-nums', warn)} title={remaining != null ? '剩余时间' : '已用时间'}>
           {exiting ? <Loader2 className="size-4 animate-spin" /> : <Clock className="size-4" />}
           {formatDuration(remaining ?? elapsed, 'clock')}
         </span>
       }
     >
       <div className="mx-auto grid w-full max-w-[1400px] grid-cols-[minmax(0,1fr)_15rem] items-start gap-x-6 px-8 py-6">
-        <div className="flex min-w-0 flex-col gap-5">
-          {/* 部分说明 */}
-          <header className="flex flex-col gap-1.5">
-            <div className="flex items-center gap-2 select-none">
-              <h2 className="text-xl font-semibold">{section.title}</h2>
-              <Badge variant="secondary">{SKILL_LABEL[section.skill]}</Badge>
-              <span className="text-sm text-muted-foreground tabular-nums">
-                {section.score} 分{section.timeLimitSec != null ? ` · 限时 ${formatExamDuration(section.timeLimitSec)}` : ''}
-              </span>
-            </div>
-            {sectionNote(section) && <ExamMarkdown text={sectionNote(section)} className="text-sm text-muted-foreground" />}
-            {sectionTimeUp && (
-              <p className="mt-1 flex items-center gap-2 rounded-lg bg-warning-soft px-3 py-2 text-sm text-warning" role="status">
+        <div className="flex min-w-0 flex-col gap-10">
+          <header className="flex flex-col gap-1 select-none">
+            <h1 className="text-2xl font-semibold">{paper.title}</h1>
+            <p className="text-sm text-muted-foreground tabular-nums">
+              {[`${total} 题`, `总分 ${totalScore}`, limitMs != null ? `限时 ${formatExamDuration(limitMs / 1000)}` : ''].filter(Boolean).join(' · ')}
+            </p>
+            {timeUp && (
+              <p className="mt-2 flex items-center gap-2 rounded-lg bg-warning-soft px-3 py-2 text-sm text-warning" role="status">
                 <Lock className="size-4 shrink-0" />
-                这一部分的时间到了，答案不能再改
+                时间到了，答案不能再改
               </p>
             )}
           </header>
 
-          {blocks.map((block, bi) => {
-            const key = block.groups[0]?.id ?? bi;
-            if (block.passage && listening) {
-              const plays = block.groups.map((g) => g.plays).find((p) => p != null) ?? null;
-              const passage = block.passage;
-              return (
-                <div key={key} className="flex flex-col gap-4">
-                  <div className="sticky top-0 z-10 rounded-xl border bg-card/95 p-3 shadow-sm backdrop-blur">
-                    <ListeningBar passage={passage} plays={plays} used={playsUsed[passage.id] ?? 0} onUse={() => setPlaysUsed((p) => ({ ...p, [passage.id]: (p[passage.id] ?? 0) + 1 }))}
-                      onRefund={() => setPlaysUsed((p) => ({ ...p, [passage.id]: Math.max(0, (p[passage.id] ?? 0) - 1) }))}
-                    />
-                  </div>
-                  {block.groups.map(groupView)}
-                </div>
-              );
-            }
-            if (block.passage) {
-              return (
-                <div key={key} className="grid grid-cols-2 items-start gap-5">
-                  <article className="sticky top-0 flex max-h-[calc(100svh-8rem)] flex-col gap-3 overflow-y-auto rounded-xl border bg-card p-6">
-                    <h3 className="text-lg font-semibold select-text">{block.passage.title}</h3>
-                    <p className="leading-relaxed select-text">{block.passage.sentences.join(' ')}</p>
-                  </article>
-                  <div className="flex min-w-0 flex-col gap-4">{block.groups.map(groupView)}</div>
-                </div>
-              );
-            }
-            return <React.Fragment key={key}>{block.groups.map(groupView)}</React.Fragment>;
-          })}
+          {sections.map(sectionView)}
 
-          {/* 上一部分 / 下一部分 */}
-          <nav className="flex items-center justify-between gap-3 pt-2 select-none">
-            {sectionIndex > 0 ? (
-              <Button variant="outline" onClick={() => setSectionIndex(sectionIndex - 1)} disabled={speakBusy != null}>
-                <ChevronLeft />
-                {sections[sectionIndex - 1].title}
-              </Button>
-            ) : (
-              <span />
-            )}
-            {sectionIndex < sections.length - 1 && (
-              <Button variant="outline" onClick={() => setSectionIndex(sectionIndex + 1)} disabled={speakBusy != null}>
-                {sections[sectionIndex + 1].title}
-                <ChevronRight />
-              </Button>
-            )}
-          </nav>
+          <footer className="flex flex-col items-center gap-3 border-t pt-8 pb-10 select-none">
+            <p className="text-sm text-muted-foreground tabular-nums">
+              {unanswered > 0 ? `已答 ${answered} / ${total}，还有 ${unanswered} 题没答` : `${total} 题都答完了`}
+            </p>
+            {submitError && <InlineError title={submitError.title}>{submitError.message}</InlineError>}
+            {submitButton('min-w-48')}
+          </footer>
         </div>
 
         <ExamSheet
           sections={sheetSections}
           summary={`已答 ${answered} / ${total}`}
           progress={total > 0 ? (answered / total) * 100 : 0}
-          onJump={(si, id) => speakBusy == null && jump(si, id)}
-          onSection={(si) => speakBusy == null && setSectionIndex(si)}
+          onJump={jump}
+          onSection={goSection}
           footer={
             <>
               {submitError && <InlineError title={submitError.title}>{submitError.message}</InlineError>}
-              <Button size="lg" className="w-full transition-none" onClick={requestSubmit} disabled={submitting || speakBusy != null}>
-                {submitting && <Loader2 className="animate-spin" />}
-                {submitting ? '正在交卷…' : '交卷'}
-              </Button>
+              {submitButton('w-full')}
             </>
           }
         />
@@ -366,9 +377,7 @@ export const ExamAnswering: React.FC<ExamAnsweringProps> = ({ paper, attempt, on
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>时间到了，现在交卷？</AlertDialogTitle>
-            <AlertDialogDescription>
-              {unanswered > 0 ? `还有 ${unanswered} 题没答，没答的题不得分。` : '交卷后不能再改答案。'}
-            </AlertDialogDescription>
+            <AlertDialogDescription>{unanswered > 0 ? `还有 ${unanswered} 题没答，没答的题不得分。` : '交卷后不能再改答案。'}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>先不交</AlertDialogCancel>

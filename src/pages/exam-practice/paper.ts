@@ -133,26 +133,22 @@ export function remainingMs(limitSec: number | null, elapsedMs: number): number 
   return Math.max(0, limitSec * 1000 - elapsedMs);
 }
 
-/** 这一部分的时间是否用完 */
-export function isTimeUp(section: Pick<PaperSection, 'timeLimitSec'>, elapsedMs: number): boolean {
-  return remainingMs(section.timeLimitSec, elapsedMs) === 0;
+/** 整张卷子的限时（毫秒）：各部分都有限时时是它们的总和；有一部分不限时就整张不限时（null） */
+export function examTimeLimitMs(sections: Pick<PaperSection, 'timeLimitSec'>[]): number | null {
+  if (sections.length === 0 || sections.some((s) => s.timeLimitSec == null)) return null;
+  return sections.reduce((sum, s) => sum + (s.timeLimitSec ?? 0), 0) * 1000;
 }
 
-/** 时间到了以后去哪一部分：后面第一个还有时间的部分；没有为 null（该交卷了） */
-export function nextOpenSection(sections: Pick<PaperSection, 'id' | 'timeLimitSec'>[], elapsedOf: (sectionId: number) => number, from: number): number | null {
-  for (let i = from + 1; i < sections.length; i++) {
-    if (!isTimeUp(sections[i], elapsedOf(sections[i].id))) return i;
-  }
-  return null;
-}
-
-/** 打开时从哪一部分开始：上次停在的部分；它的时间已经用完时换成第一个还有时间的部分 */
-export function startSection(sections: Pick<PaperSection, 'id' | 'timeLimitSec'>[], elapsed: Record<string, number>, current: number | null): number {
-  const elapsedOf = (id: number) => elapsed[String(id)] ?? 0;
-  const at = Math.max(0, sections.findIndex((s) => s.id === current));
-  if (!sections[at] || !isTimeUp(sections[at], elapsedOf(sections[at].id))) return at;
-  const open = sections.findIndex((s) => !isTimeUp(s, elapsedOf(s.id)));
-  return open >= 0 ? open : at;
+/**
+ * 正在看哪一部分：标题已经滚到参考线（或更上面）的最后一部分；都还没到时是第一部分。
+ * 滚到底时（最后几部分太短，标题到不了参考线）取标题在屏幕里（bottom 以上）的最后一部分
+ */
+export function sectionInView(tops: number[], line: number, bottom?: number): number {
+  let at = 0;
+  tops.forEach((top, i) => {
+    if (top <= line || (bottom != null && top < bottom)) at = i;
+  });
+  return at;
 }
 
 // ==================== 试卷结构 ====================

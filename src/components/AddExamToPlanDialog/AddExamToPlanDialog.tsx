@@ -71,15 +71,16 @@ export const AddExamToPlanDialog: React.FC<AddExamToPlanDialogProps> = ({ open, 
         if (stale) return;
         if (!plans.success) return setLoadError(plans.error);
         const already = new Set(inPlans?.success ? inPlans.data.map((t) => t.planId) : []);
-        setOptions(
-          plans.data
-            .filter((p) => isOpenPlanStatus(p.unified_status))
-            .map((p) => ({
-              id: p.id,
-              label: p.name,
-              hint: [PLAN_STATUS[p.unified_status as UnifiedStudyPlanStatus]?.label, already.has(p.id) ? '已在计划里，改日期' : ''].filter(Boolean).join(' · '),
-            }))
-        );
+        const list = plans.data
+          .filter((p) => isOpenPlanStatus(p.unified_status))
+          .map((p) => ({
+            id: p.id,
+            label: p.name,
+            hint: [PLAN_STATUS[p.unified_status as UnifiedStudyPlanStatus]?.label, already.has(p.id) ? '已在计划里，改日期' : ''].filter(Boolean).join(' · '),
+          }));
+        setOptions(list);
+        // 只有一个能放的计划：直接选上
+        if (list.length === 1) setSelected(String(list[0].id));
       } else {
         const [exams, inPlan] = await Promise.all([examService.getExams(), planId ? examService.getPlanExams(planId) : null]);
         if (stale) return;

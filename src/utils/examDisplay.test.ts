@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   answerText,
+  attemptPercentText,
   attemptScoreText,
   attemptTrend,
   canTakePlanExam,
@@ -92,6 +93,7 @@ test('成绩趋势：只算交了卷、有分数的，按时间排', () => {
     attempt({ id: 1, score: 20, total: 40, submittedAt: '2026-11-02T01:00:00.000Z' }),
     attempt({ id: 3, status: 'in_progress', score: null }),
     attempt({ id: 4, score: 10, total: 0 }),
+    attempt({ id: 5, status: 'submitted', score: 1, total: 40, submittedAt: '2026-11-04T01:00:00.000Z' }),
   ];
   assert.deepEqual(attemptTrend(list).map((t) => [t.id, t.ratio]), [
     [1, 0.5],
@@ -99,12 +101,16 @@ test('成绩趋势：只算交了卷、有分数的，按时间排', () => {
   ]);
 });
 
-test('作答的分数文字', () => {
+test('作答的分数文字：卷面得分 / 满分，评完才出分', () => {
   assert.equal(attemptScoreText(attempt({})), '—');
-  // 百分制：卷面得分 ÷ 卷面满分，和 AI 换算的参考分无关
-  assert.equal(attemptScoreText(attempt({ score: 8, total: 32, reported: { label: '总分', value: 40, max: 100, sections: [] } })), '25 分');
-  assert.equal(attemptScoreText(attempt({ score: 72.5, total: 100 })), '73 分');
-  assert.equal(attemptScoreText(attempt({ score: 3, total: 0 })), '—');
+  // 卷面得分，和 AI 换算的参考分无关
+  assert.equal(attemptScoreText(attempt({ status: 'graded', score: 8, total: 32, reported: { label: '总分', value: 40, max: 100, sections: [] } })), '8 / 32 分');
+  assert.equal(attemptScoreText(attempt({ status: 'graded', score: 11.75, total: 21 })), '11.8 / 21 分');
+  assert.equal(attemptScoreText(attempt({ status: 'graded', score: 3, total: 0 })), '—');
+  // 写作 / 口语还在评：客观题的分数先不出
+  assert.equal(attemptScoreText(attempt({ status: 'submitted', score: 3, total: 21 })), '评分中');
+  assert.equal(attemptPercentText(attempt({ status: 'submitted', score: 3, total: 21 })), '—');
+  assert.equal(attemptPercentText(attempt({ status: 'graded', score: 12, total: 21 })), '57%');
   assert.equal(
     sectionScoresText(attempt({ sections: [{ sectionId: 1, title: '听力', skill: 'listening', raw: 30, full: 40, converted: null }] })),
     '听力 30/40'

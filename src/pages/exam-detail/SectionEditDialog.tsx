@@ -15,7 +15,7 @@ export interface SectionEditDialogProps {
   onSaved: (exam: ExamDetail) => void;
 }
 
-/** 编辑一部分：标题、说明、限时（分钟，空着不限时）；不动题组 */
+/** 编辑一部分：标题、说明、建议用时（分钟，空着不限；各部分都有时整张卷子按它们的总和限时）；不动题组 */
 export const SectionEditDialog: React.FC<SectionEditDialogProps> = ({ section, onClose, onSaved }) => {
   const [title, setTitle] = useState('');
   const [instructions, setInstructions] = useState('');
@@ -36,7 +36,7 @@ export const SectionEditDialog: React.FC<SectionEditDialogProps> = ({ section, o
   const save = async () => {
     if (!title.trim()) return setError('请填写标题');
     const m = minutes.trim() === '' ? null : Number(minutes);
-    if (m != null && (!Number.isFinite(m) || m <= 0)) return setError('限时要大于 0，不限时就空着');
+    if (m != null && (!Number.isFinite(m) || m <= 0)) return setError('用时要大于 0，不限就空着');
     setSaving(true);
     setError(null);
     const result = await examService.updateSection({
@@ -63,8 +63,8 @@ export const SectionEditDialog: React.FC<SectionEditDialogProps> = ({ section, o
               <Input id="section-title" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={80} />
             </div>
             <div className="grid gap-2">
-              <Label htmlFor="section-minutes">限时（分钟）</Label>
-              <Input id="section-minutes" type="number" min={1} step={1} value={minutes} onChange={(e) => setMinutes(e.target.value)} placeholder="不限时" />
+              <Label htmlFor="section-minutes">建议用时（分钟）</Label>
+              <Input id="section-minutes" type="number" min={1} step={1} value={minutes} onChange={(e) => setMinutes(e.target.value)} placeholder="不限" />
             </div>
           </div>
           <div className="grid gap-2">
