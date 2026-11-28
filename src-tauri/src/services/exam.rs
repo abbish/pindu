@@ -15,7 +15,7 @@ use crate::types::exam::{
     ExamGroupDetail, ExamItem, ExamOutline, ExamSectionDetail, ExamSummary, GroupMaterial,
     ItemDraft, ItemSource, OutlineGroup, OutlineSection, Prototype, PrototypeInfo,
     SaveExamOutlineRequest, Skill, UpdateExamDirectionRequest, UpdateExamGroupRequest,
-    UpdateExamInfoRequest, UpdateExamItemRequest,
+    UpdateExamInfoRequest, UpdateExamItemRequest, UpdateExamSectionRequest,
 };
 use serde_json::json;
 use sqlx::SqlitePool;
@@ -697,6 +697,35 @@ impl ExamService {
         self.logger.info(
             "EXAM",
             &format!("试卷 {exam_id} 确认了 {} 道题", item_ids.len()),
+        );
+        self.get(exam_id).await
+    }
+
+    /// 改一部分的标题、说明与限时（不动题组）
+    pub async fn update_section(
+        &self,
+        request: &UpdateExamSectionRequest,
+    ) -> AppResult<ExamDetail> {
+        let title = request.title.trim();
+        if title.is_empty() {
+            return Err(AppError::ValidationError(
+                "请填写这一部分的标题".to_string(),
+            ));
+        }
+        let instructions = request
+            .instructions
+            .as_deref()
+            .map(str::trim)
+            .filter(|i| !i.is_empty());
+        let time = request.time_limit_sec.filter(|t| *t > 0);
+        let exam_id = self
+            .repo
+            .update_section_info(request.section_id, title, instructions, time)
+            .await?
+            .ok_or_else(|| AppError::NotFound("这一部分不存在，可能已被删除".to_string()))?;
+        self.logger.info(
+            "EXAM",
+            &format!("试卷 {exam_id} 改了部分 {}", request.section_id),
         );
         self.get(exam_id).await
     }

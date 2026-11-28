@@ -472,6 +472,40 @@ impl ExamRepository {
         Ok(())
     }
 
+    /// 改一部分的标题、说明与限时；返回所在的试卷（这一部分不存在为 None）
+    pub async fn update_section_info(
+        &self,
+        id: Id,
+        title: &str,
+        instructions: Option<&str>,
+        time_limit_sec: Option<u32>,
+    ) -> AppResult<Option<Id>> {
+        let mut tx = self.pool.begin().await?;
+        let exam_id: Option<Id> =
+            sqlx::query_scalar("SELECT exam_id FROM exam_sections WHERE id = ?")
+                .bind(id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        if exam_id.is_some() {
+            sqlx::query(
+                "UPDATE exam_sections SET title = ?, instructions = ?, time_limit_sec = ? WHERE id = ?",
+            )
+            .bind(title)
+            .bind(instructions)
+            .bind(time_limit_sec.map(i64::from))
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query("UPDATE exams SET updated_at = ? WHERE id = ?")
+                .bind(crate::time::now_utc())
+                .bind(exam_id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(exam_id)
+    }
+
     pub async fn insert_group_conn(
         conn: &mut SqliteConnection,
         section_id: Id,

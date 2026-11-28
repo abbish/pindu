@@ -704,3 +704,38 @@ fn a_fill_item_must_keep_its_question() {
     );
     assert_eq!(splitless_blanks("b[[3]] and [[4]]."), "b and .");
 }
+
+#[tokio::test]
+async fn a_section_title_and_note_can_be_edited() {
+    let pool = memory_pool().await;
+    let exam = saved_exam(&pool).await;
+    let exams = ExamService::new(pool.clone(), test_logger());
+    let section_id = exam.sections[0].id;
+    let edit = |title: &str, note: Option<&str>, time: Option<u32>| {
+        crate::types::exam::UpdateExamSectionRequest {
+            section_id,
+            title: title.into(),
+            instructions: note.map(str::to_string),
+            time_limit_sec: time,
+        }
+    };
+    let err = exams
+        .update_section(&edit("  ", None, None))
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("标题"), "{err}");
+    let after = exams
+        .update_section(&edit("Section I 词汇", Some("  "), Some(300)))
+        .await
+        .unwrap();
+    let s = &after.sections[0];
+    assert_eq!(s.title, "Section I 词汇");
+    assert_eq!(s.instructions, None, "空说明不显示");
+    assert_eq!(s.time_limit_sec, Some(300));
+    assert_eq!(s.groups.len(), exam.sections[0].groups.len(), "题组不动");
+    let missing = crate::types::exam::UpdateExamSectionRequest {
+        section_id: 9999,
+        ..edit("x", None, None)
+    };
+    assert!(exams.update_section(&missing).await.is_err());
+}

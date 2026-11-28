@@ -461,6 +461,7 @@ pub fn run() {
                 get_exam_source,
                 resolve_exam_items,
                 update_exam_group,
+                update_exam_section,
                 get_exams,
                 get_exam,
                 create_exam,

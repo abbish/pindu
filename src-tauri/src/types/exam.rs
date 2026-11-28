@@ -847,6 +847,20 @@ pub struct UpdateExamGroupRequest {
     pub params: Option<GroupParams>,
 }
 
+/// 改一部分的标题、说明与限时（不动题组）
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateExamSectionRequest {
+    pub section_id: Id,
+    pub title: String,
+    /// 这一部分的总说明；为空就不显示
+    #[serde(default)]
+    pub instructions: Option<String>,
+    /// 限时（秒）；为空不限时
+    #[serde(default)]
+    pub time_limit_sec: Option<u32>,
+}
+
 // ==================== 作答（模拟考试） ====================
 
 /// 作答页用的材料：短文的英文（阅读题显示，听力题朗读）；场景片段另由 get_passage_video 取播放地址

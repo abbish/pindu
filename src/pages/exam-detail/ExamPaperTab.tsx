@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { ChevronDown, FileImage, LayoutList, Loader2, Plus, Sparkles } from 'lucide-react';
+import { ChevronDown, FileImage, LayoutList, Loader2, Pencil, Plus, Sparkles } from 'lucide-react';
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { EmptyState } from '@/components/EmptyState/EmptyState';
 import { InlineError } from '@/components/InlineError';
 import { useToast } from '@/components/Toast/ToastContainer';
@@ -24,8 +25,8 @@ import { examService } from '@/services/examService';
 import { passageService } from '@/services/passageService';
 import { dropUnpairedBold } from '@/utils/markdownText';
 import { formatExamDuration } from '@/utils/exam';
-import { examItemNumbers, formatPoints, needsCheck } from '@/utils/examDisplay';
-import { SKILL_LABEL, type ExamDetail, type ExamGroupDetail, type ExamItem } from '@/types/exam';
+import { examItemNumbers, formatPoints, needsCheck, sectionNote } from '@/utils/examDisplay';
+import { SKILL_LABEL, type ExamDetail, type ExamGroupDetail, type ExamItem, type ExamSectionDetail } from '@/types/exam';
 import type { PassageSentence } from '@/types/passage';
 import { ExamMarkdown } from '../exam-practice/ExamMarkdown';
 import { AddQuestionSetDialog } from './AddQuestionSetDialog';
@@ -33,6 +34,7 @@ import { GroupEditDialog } from './GroupEditDialog';
 import { ItemEditDialog } from './ItemEditDialog';
 import { PaperGroupBlock } from './PaperGroupBlock';
 import { RedoGroupDialog } from './RedoGroupDialog';
+import { SectionEditDialog } from './SectionEditDialog';
 import { SourceSheet } from './SourceSheet';
 import type { MaterialTitles } from './useMaterialTitles';
 
@@ -92,6 +94,7 @@ export const ExamPaperTab: React.FC<ExamPaperTabProps> = ({ exam, titles, busy, 
   const [editingItem, setEditingItem] = useState<{ item: ExamItem; group: ExamGroupDetail; number: string } | null>(null);
   const [editingGroup, setEditingGroup] = useState<{ group: ExamGroupDetail; listening: boolean } | null>(null);
   const [redoing, setRedoing] = useState<ExamGroupDetail | null>(null);
+  const [editingSection, setEditingSection] = useState<ExamSectionDetail | null>(null);
   const [sourcePage, setSourcePage] = useState<number | null>(null);
   const [deleting, setDeleting] = useState<ExamGroupDetail | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
@@ -231,7 +234,7 @@ export const ExamPaperTab: React.FC<ExamPaperTabProps> = ({ exam, titles, busy, 
             const time = formatExamDuration(section.timeLimitSec);
             let shownPassage: number | null = null;
             return (
-              <section key={section.id} className="flex flex-col gap-6">
+              <section key={section.id} className="group/section flex flex-col gap-6">
                 <header className="flex flex-col gap-2 border-b pb-3">
                   <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
                     <h2 className="text-lg font-semibold">{section.title}</h2>
@@ -239,8 +242,16 @@ export const ExamPaperTab: React.FC<ExamPaperTabProps> = ({ exam, titles, busy, 
                       {SKILL_LABEL[section.skill]}
                     </Badge>
                     <span className="text-sm text-muted-foreground tabular-nums">{[`${formatPoints(score)} 分`, time ? `限时 ${time}` : ''].filter(Boolean).join(' · ')}</span>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button variant="ghost" size="icon-sm" className="ml-auto self-center opacity-0 group-hover/section:opacity-100 focus-visible:opacity-100" aria-label="编辑这一部分" onClick={() => setEditingSection(section)} disabled={busy}>
+                          <Pencil />
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent>编辑这一部分</TooltipContent>
+                    </Tooltip>
                   </div>
-                  {section.instructions && <ExamMarkdown text={section.instructions} className="text-sm" />}
+                  {sectionNote(section) && <ExamMarkdown text={sectionNote(section)} className="text-sm" />}
                 </header>
                 {section.groups.map((group, i) => {
                   // 连着用同一篇文章的几组：文章只显示一次
@@ -318,6 +329,15 @@ export const ExamPaperTab: React.FC<ExamPaperTabProps> = ({ exam, titles, busy, 
         onClose={() => setEditingGroup(null)}
         onSaved={(next) => {
           setEditingGroup(null);
+          toast.showSuccess('已保存');
+          onChanged(next);
+        }}
+      />
+      <SectionEditDialog
+        section={editingSection}
+        onClose={() => setEditingSection(null)}
+        onSaved={(next) => {
+          setEditingSection(null);
           toast.showSuccess('已保存');
           onChanged(next);
         }}

@@ -13,6 +13,7 @@ import {
   optionLetter,
   parseMatchBank,
   sectionScoresText,
+  sectionNote,
   selectOptions,
   splitList,
 } from './examDisplay';
@@ -146,4 +147,10 @@ test('编辑题组：词库与选项列的写法', () => {
   ]);
   assert.equal(parseMatchBank('Heading without key'), null);
   assert.equal(parseMatchBank('  '), null);
+});
+test('部分说明和某组说明一样时不重复显示', () => {
+  const groups = [{ instructions: 'Choose the best answer.' }, { instructions: '' }];
+  assert.equal(sectionNote({ instructions: ' Choose the best answer. ', groups }), '');
+  assert.equal(sectionNote({ instructions: 'Read the text.', groups }), 'Read the text.');
+  assert.equal(sectionNote({ instructions: null, groups }), '');
 });

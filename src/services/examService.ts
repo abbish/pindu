@@ -24,6 +24,7 @@ import type {
   UpdateExamGroupRequest,
   UpdateExamInfoRequest,
   UpdateExamItemRequest,
+  UpdateExamSectionRequest,
 } from '../types/exam';
 
 /** 试卷库（模拟考试）：新建、出卷方向、大纲、复制已有题组、改题、删除 */
@@ -81,6 +82,11 @@ class ExamService extends BaseService {
   /** 改一个题组（名称、作答说明、分值；听力原文、插图） */
   async updateGroup(request: UpdateExamGroupRequest): Promise<ApiResult<ExamDetail>> {
     return this.executeWithLoading(() => this.client.invoke<ExamDetail>('update_exam_group', { request }));
+  }
+
+  /** 改一部分的标题、说明与限时 */
+  async updateSection(request: UpdateExamSectionRequest): Promise<ApiResult<ExamDetail>> {
+    return this.executeWithLoading(() => this.client.invoke<ExamDetail>('update_exam_section', { request }));
   }
 
   /** 删一组题（部分里没题了连同部分删掉） */

@@ -8,7 +8,7 @@ use crate::services::exam::{self, ExamService};
 use crate::types::exam::{
     AddExamQuestionSetRequest, CreateExamRequest, ExamDetail, ExamSource, ExamSourcePage,
     ExamSummary, PrototypeInfo, SaveExamOutlineRequest, UpdateExamDirectionRequest,
-    UpdateExamGroupRequest, UpdateExamInfoRequest, UpdateExamItemRequest,
+    UpdateExamGroupRequest, UpdateExamInfoRequest, UpdateExamItemRequest, UpdateExamSectionRequest,
 };
 use sqlx::SqlitePool;
 use std::sync::Arc;
@@ -211,6 +211,21 @@ pub async fn update_exam_group(
     );
     let result = service(&app).update_group(&request).await;
     finish(&logger, "update_exam_group", result)
+}
+
+/// 改一部分的标题、说明与限时（不动题组）
+#[tauri::command]
+pub async fn update_exam_section(
+    app: AppHandle,
+    request: UpdateExamSectionRequest,
+) -> AppResult<ExamDetail> {
+    let logger = app.state::<Logger>();
+    logger.api_request(
+        "update_exam_section",
+        Some(&format!("section_id: {}", request.section_id)),
+    );
+    let result = service(&app).update_section(&request).await;
+    finish(&logger, "update_exam_section", result)
 }
 
 /// 删一组题

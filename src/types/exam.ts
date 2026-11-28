@@ -400,6 +400,16 @@ export interface UpdateExamGroupRequest {
   params?: GroupParams | null;
 }
 
+/** 改一部分的标题、说明与限时（不动题组） */
+export interface UpdateExamSectionRequest {
+  sectionId: Id;
+  title: string;
+  /** 这一部分的总说明；为空就不显示 */
+  instructions?: string | null;
+  /** 限时（秒）；为空不限时 */
+  timeLimitSec?: number | null;
+}
+
 // ==================== 模拟考试（作答） ====================
 
 /** 作答页用的材料：短文的逐句英文（阅读题显示，听力题朗读） */
