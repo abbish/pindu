@@ -17,6 +17,8 @@ import {
 import { useToast } from '@/components/Toast/ToastContainer';
 import { examService } from '@/services/examService';
 import { formatDuration } from '@/utils/datetime';
+import { formatExamDuration } from '@/utils/exam';
+import { ExamMarkdown } from './ExamMarkdown';
 import { cn } from '@/lib/utils';
 import { SKILL_LABEL, type ExamAttempt, type ExamPaper, type ItemResponse } from '@/types/exam';
 import { ExamSheet, type ExamSheetSection } from './ExamSheet';
@@ -267,10 +269,10 @@ export const ExamAnswering: React.FC<ExamAnsweringProps> = ({ paper, attempt, on
               <h2 className="text-xl font-semibold">{section.title}</h2>
               <Badge variant="secondary">{SKILL_LABEL[section.skill]}</Badge>
               <span className="text-sm text-muted-foreground tabular-nums">
-                {section.score} 分{section.timeLimitSec != null ? ` · 限时 ${formatDuration(section.timeLimitSec * 1000)}` : ''}
+                {section.score} 分{section.timeLimitSec != null ? ` · 限时 ${formatExamDuration(section.timeLimitSec)}` : ''}
               </span>
             </div>
-            {section.instructions && <p className="text-sm whitespace-pre-line text-muted-foreground">{section.instructions}</p>}
+            {section.instructions && <ExamMarkdown text={section.instructions} className="text-sm text-muted-foreground" />}
             {sectionTimeUp && (
               <p className="mt-1 flex items-center gap-2 rounded-lg bg-warning-soft px-3 py-2 text-sm text-warning" role="status">
                 <Lock className="size-4 shrink-0" />

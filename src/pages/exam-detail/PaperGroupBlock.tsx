@@ -29,13 +29,26 @@ export interface PaperGroupBlockProps {
   onShowSource?: (page: number) => void;
 }
 
-/** 空位：没显示答案时是横线，显示答案时是答案 */
-const Blank: React.FC<{ n: string | undefined; answer: string; show: boolean }> = ({ n, answer, show }) => (
-  <span className="inline-flex items-baseline gap-1 align-baseline">
-    <ItemNumber n={n} className="h-5 min-w-5 self-center text-[11px]" />
-    {show && answer ? <span className="rounded bg-success-soft px-1.5 font-medium text-success">{answer}</span> : <span className="inline-block w-20 border-b border-foreground/50">&nbsp;</span>}
-  </span>
-);
+/** 空位：没显示答案时是横线，显示答案时是答案；版式里的空位点一下改这道题 */
+const Blank: React.FC<{ n: string | undefined; answer: string; show: boolean; onEdit?: () => void }> = ({ n, answer, show, onEdit }) => {
+  const body = (
+    <>
+      {n != null && <ItemNumber n={n} className="h-5 min-w-5 self-center text-[11px]" />}
+      {show && answer ? <span className="rounded bg-success-soft px-1.5 font-medium text-success">{answer}</span> : <span className="inline-block w-20 border-b border-foreground/50">&nbsp;</span>}
+    </>
+  );
+  if (!onEdit) return <span className="inline-flex items-baseline gap-1 align-baseline">{body}</span>;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button type="button" className="inline-flex items-baseline gap-1 rounded align-baseline outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50" aria-label={`修改第 ${n ?? ''} 题`} onClick={onEdit}>
+          {body}
+        </button>
+      </TooltipTrigger>
+      <TooltipContent>修改</TooltipContent>
+    </Tooltip>
+  );
+};
 
 /** 解析（显示答案时） */
 const Explanation: React.FC<{ text: string | null | undefined }> = ({ text }) =>
@@ -80,7 +93,7 @@ const OptionsLine: React.FC<{ options: string[]; correct: number[]; show: boolea
 };
 
 /** 一道题的卷面内容（不含题号） */
-const ItemBody: React.FC<{ item: ExamItem; params: GroupParams; numbers: Map<number, string>; showAnswers: boolean }> = ({ item, params, numbers, showAnswers }) => {
+const ItemBody: React.FC<{ item: ExamItem; params: GroupParams; showAnswers: boolean }> = ({ item, params, showAnswers }) => {
   const figure = item.source.figure && <ExamFigure figure={item.source.figure} />;
   const c = item.content;
   const a = item.answer;
@@ -111,14 +124,14 @@ const ItemBody: React.FC<{ item: ExamItem; params: GroupParams; numbers: Map<num
         {figure}
         <p className="leading-loose select-text">
           {splitBlanks(c.text).map((part, j) =>
-            part.kind === 'text' ? <React.Fragment key={j}>{part.text}</React.Fragment> : <Blank key={j} n={numbers.get(item.id)} answer={answerText(params, item)} show={showAnswers} />
+            part.kind === 'text' ? <React.Fragment key={j}>{part.text}</React.Fragment> : <Blank key={j} n={undefined} answer={answerText(params, item)} show={showAnswers} />
           )}
         </p>
         </>
       ) : (
         <>
           {figure}
-          <Blank n={numbers.get(item.id)} answer={answerText(params, item)} show={showAnswers} />
+          <Blank n={undefined} answer={answerText(params, item)} show={showAnswers} />
         </>
       );
     case 'order':
@@ -181,7 +194,7 @@ export const PaperGroupBlock: React.FC<PaperGroupBlockProps> = ({ group, numbers
           text={params.layout}
           renderBlank={(n) => {
             const item = byBlank.get(n);
-            return item ? <Blank n={numbers.get(item.id)} answer={answerText(params, item)} show={showAnswers} /> : <span>____</span>;
+            return item ? <Blank n={numbers.get(item.id)} answer={answerText(params, item)} show={showAnswers} onEdit={busy ? undefined : () => onEditItem(item)} /> : <span>____</span>;
           }}
         />
       </div>
@@ -199,7 +212,7 @@ export const PaperGroupBlock: React.FC<PaperGroupBlockProps> = ({ group, numbers
               </span>
             )}
           </h3>
-          {group.instructions && <p className="text-sm whitespace-pre-line text-muted-foreground select-text">{group.instructions}</p>}
+          {group.instructions && <ExamMarkdown text={group.instructions} className="text-sm text-muted-foreground" />}
         </div>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -265,7 +278,7 @@ export const PaperGroupBlock: React.FC<PaperGroupBlockProps> = ({ group, numbers
               <ItemNumber n={numbers.get(item.id)} className="mt-0.5" />
               <div className="flex min-w-0 flex-1 flex-col gap-2">
                 {layoutBlank && item.source.figure && <ExamFigure figure={item.source.figure} />}
-                {!layoutBlank && <ItemBody item={item} params={params} numbers={numbers} showAnswers={showAnswers} />}
+                {!layoutBlank && <ItemBody item={item} params={params} showAnswers={showAnswers} />}
                 {check && item.source.doubt && <CheckNote doubt={item.source.doubt} busy={busy} onConfirm={() => onConfirmItem(item)} />}
                 {showAnswers && <Explanation text={item.explanation} />}
               </div>

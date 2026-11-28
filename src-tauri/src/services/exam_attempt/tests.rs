@@ -270,7 +270,7 @@ async fn submitting_without_subjective_answers_grades_at_once() {
     let done = svc.submit(attempt.brief.id).await.unwrap();
     assert_eq!(done.brief.status, "graded");
     assert_eq!(done.brief.score, Some(2.0));
-    // 考过的题不能改答案（以前的成绩按原来的答案判）；改题干不影响已出的成绩
+    // 考过的题也能改答案：交过的卷按新答案重算，成绩报告与卷面一致；改回来分数也回来
     let exams = ExamService::new(pool.clone(), test_logger());
     let edit = |correct: usize| UpdateExamItemRequest {
         item_id: a,
@@ -288,11 +288,61 @@ async fn submitting_without_subjective_answers_grades_at_once() {
         resolved: false,
         clear_figure: false,
     };
-    let err = exams.update_item(&edit(1)).await.unwrap_err();
-    assert!(err.to_string().contains("已经考过"), "{err}");
+    exams.update_item(&edit(1)).await.unwrap();
+    let regraded = svc.get(attempt.brief.id).await.unwrap();
+    assert_eq!(regraded.brief.score, Some(0.0));
+    assert_eq!(regraded.brief.status, "graded", "重算不改状态");
     exams.update_item(&edit(0)).await.unwrap();
     assert_eq!(
         svc.get(attempt.brief.id).await.unwrap().brief.score,
+        Some(2.0)
+    );
+}
+
+/// 回归（真实使用）：开始考了还没交卷，录入的题就再也改不了答案、不能重录。
+/// 没交卷的作答不锁题：交卷时才按当时的答案判分
+#[tokio::test]
+async fn unfinished_attempts_do_not_lock_the_questions() {
+    let pool = memory_pool().await;
+    let exam = ready_exam(&pool).await;
+    let (a, _, _) = item_ids(&exam);
+    let select_group = exam.sections[0].groups[0].group.id.unwrap();
+    let svc = ExamAttemptService::new(pool.clone(), test_logger());
+    let attempt = svc.start(exam.summary.id, None).await.unwrap();
+    svc.save(&SaveExamResponsesRequest {
+        attempt_id: attempt.brief.id,
+        responses: vec![ResponseInput {
+            item_id: a,
+            response: Some(ItemResponse::Select { chosen: vec![1] }),
+        }],
+        section_elapsed: Default::default(),
+        current_section: None,
+    })
+    .await
+    .unwrap();
+    let exams = ExamService::new(pool.clone(), test_logger());
+    assert!(exams.ensure_can_regenerate(&[select_group]).await.is_ok());
+    assert!(exams.ensure_can_replan(exam.summary.id).await.is_ok());
+    exams
+        .update_item(&UpdateExamItemRequest {
+            item_id: a,
+            item: ItemDraft {
+                content: ItemContent::Select {
+                    stem: "A2".into(),
+                    options: vec![],
+                },
+                answer: ItemAnswer::Select { correct: vec![1] },
+                explanation: None,
+                source: Default::default(),
+            },
+            resolved: false,
+            clear_figure: false,
+        })
+        .await
+        .unwrap();
+    // 交卷按改过的答案判
+    assert_eq!(
+        svc.submit(attempt.brief.id).await.unwrap().brief.score,
         Some(2.0)
     );
 }

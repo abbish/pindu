@@ -82,11 +82,9 @@ fn layout_becomes_an_outline_without_adding_anything() {
     assert_eq!(outline.sections.len(), 3, "原卷几部分就几部分");
     let vocab = &outline.sections[0];
     assert_eq!(vocab.skill, Skill::Language);
-    assert!(vocab
-        .instructions
-        .as_deref()
-        .unwrap()
-        .contains("| leather | 皮革 |"));
+    // 放进说明的词汇表是讲义，不进试卷，录入说明里提一句
+    assert_eq!(vocab.instructions, None);
+    assert!(notes.iter().any(|n| n == HANDOUT_NOTE));
     assert_eq!(vocab.groups[0].points, 1.0, "没印分值按 1 分");
     assert_eq!(vocab.groups[0].material, GroupMaterial::None);
     // 阅读两组共用一篇文章：材料等照抄时再填
@@ -530,6 +528,7 @@ async fn pasting_the_script_and_confirming_items() {
         points: 1.0,
         script: Some(script.into()),
         figures: None,
+        params: None,
     };
     let err = exams.update_group(&request("Hi.")).await.unwrap_err();
     assert!(err.to_string().contains("至少两句"), "{err}");
@@ -551,6 +550,43 @@ async fn pasting_the_script_and_confirming_items() {
     assert_eq!(item.source.doubt, None);
     assert_eq!(item.source.answer_from, Some(AnswerFrom::User));
     assert_eq!(item.source.label.as_deref(), Some("6"));
+
+    // 确认过也能接着改题组；改完这组的题仍要合格（题目自带选项时不能再加共用选项），作答方式不能在这里换
+    let edit = |params: GroupParams| crate::types::exam::UpdateExamGroupRequest {
+        group_id,
+        type_name: "听对话选答案".into(),
+        instructions: "Listen and choose.".into(),
+        points: 1.0,
+        script: None,
+        figures: None,
+        params: Some(params),
+    };
+    let err = exams
+        .update_group(&edit(GroupParams::Select {
+            options: vec!["In a shop".into(), "At school".into()],
+            multi: false,
+            partial: false,
+        }))
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("共用选项"), "{err}");
+    let exam = exams
+        .update_group(&edit(GroupParams::Select {
+            options: vec![],
+            multi: true,
+            partial: true,
+        }))
+        .await
+        .unwrap();
+    assert!(matches!(
+        &exam.sections[2].groups[0].group.params,
+        GroupParams::Select { multi: true, .. }
+    ));
+    let err = exams
+        .update_group(&edit(GroupParams::Order { partial: false }))
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("作答方式"), "{err}");
 }
 
 #[tokio::test]
@@ -620,4 +656,51 @@ fn material_title_drops_the_instructions() {
         "Part C Reading 阅读"
     );
     assert_eq!(clean_material_title("Lian's Belt", ins), "Lian's Belt");
+}
+
+#[test]
+fn handout_never_becomes_section_instructions() {
+    // 真实试跑：模型把练习前面的词汇表、语法总结放进了部分说明
+    let table = "**Part A 课文词汇表**\n\n| 单词 | 音标 | 释义 |\n| --- | --- | --- |\n| Lian | /liːˈæn/ | 莉安 |";
+    assert!(is_handout(table));
+    let summary = "**Part B 语法总结**\n\n1. 被动语态\n\nam/is/are + past participle\n\n2. 主动与被动转换\n\nPeople make clothes from cotton.";
+    assert!(is_handout(summary));
+    assert!(is_handout("## Grammar notes\nbe + done"));
+    // 原卷印的一两句作答说明照留
+    assert!(!is_handout(
+        "Read the text and answer Questions 16–20. / 阅读以下短文并回答问题。"
+    ));
+    assert!(!is_handout("Choose the best answer.\n选择最佳答案。"));
+}
+
+#[test]
+fn answer_lines_keep_only_the_blank() {
+    let layout = "Transform: People make this shirt from cotton.\nAnswer / 答案: [[3]]\n\nMake a question: It is made of wool.\n答案：[[4]]";
+    assert_eq!(
+        clean_layout(layout, "", &[]),
+        "Transform: People make this shirt from cotton.\n[[3]]\n\nMake a question: It is made of wool.\n[[4]]"
+    );
+    assert_eq!(
+        clean_question_text(
+            "What is Mai's shirt made of?\nAnswer: [[1]]",
+            "",
+            Some("16")
+        ),
+        "What is Mai's shirt made of?\n[[1]]"
+    );
+    // 句子里的 answer 不动
+    assert_eq!(
+        clean_question_text("Answer the question: [[2]] is right.", "", None),
+        "Answer the question: [[2]] is right."
+    );
+}
+
+#[test]
+fn a_fill_item_must_keep_its_question() {
+    assert_eq!(splitless_blanks("[[1]]"), "");
+    assert_eq!(
+        splitless_blanks("What is it made of? [[2]]"),
+        "What is it made of? "
+    );
+    assert_eq!(splitless_blanks("b[[3]] and [[4]]."), "b and .");
 }

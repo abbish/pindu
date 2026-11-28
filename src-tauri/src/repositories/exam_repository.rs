@@ -63,7 +63,7 @@ pub struct ExamRow {
 }
 
 /// 考过的题组不能删换时给用户看的话
-pub const ANSWERED_GROUP: &str = "这一组已经考过（成绩记录里有作答），换掉或删掉这些题会让以前的成绩报告对不上。要换题，先在「成绩记录」里删掉这些成绩，或者用「照这份的结构新建…」另出一份";
+pub const ANSWERED_GROUP: &str = "这一组已经考过（成绩记录里有交过的卷），换掉或删掉这些题会让以前的成绩报告对不上。要换题，先在「成绩记录」里删掉这些成绩，或者用「照这份的结构新建…」另出一份";
 
 const SUMMARY_SELECT: &str = "SELECT e.id, e.title, e.description, e.status, e.direction, e.understanding,
         e.scale, e.model_name, e.origin, e.source_note, e.source_pages, e.created_at, e.updated_at,
@@ -538,11 +538,12 @@ impl ExamRepository {
         Ok(())
     }
 
-    /// 这一组的题有没有作答记录（考过、包括没交卷的）
+    /// 这一组的题有没有交过卷的作答（没交卷的不算：交卷时才按当时的题判分）
     pub async fn group_answered_conn(conn: &mut SqliteConnection, group_id: Id) -> AppResult<bool> {
         Ok(sqlx::query_scalar::<_, i64>(
             "SELECT EXISTS (SELECT 1 FROM exam_responses r JOIN exam_items i ON i.id = r.item_id
-                            WHERE i.group_id = ?)",
+                            JOIN exam_attempts a ON a.id = r.attempt_id
+                            WHERE i.group_id = ? AND a.status != 'in_progress')",
         )
         .bind(group_id)
         .fetch_one(&mut *conn)
@@ -566,7 +567,7 @@ impl ExamRepository {
     pub async fn exam_answered(&self, exam_id: Id) -> AppResult<bool> {
         Ok(sqlx::query_scalar::<_, i64>(
             "SELECT EXISTS (SELECT 1 FROM exam_attempts a JOIN exam_responses r ON r.attempt_id = a.id
-                            WHERE a.exam_id = ?)",
+                            WHERE a.exam_id = ? AND a.status != 'in_progress')",
         )
         .bind(exam_id)
         .fetch_one(self.pool.as_ref())
@@ -874,6 +875,20 @@ impl ExamRepository {
         sqlx::query("UPDATE exam_groups SET material = ?, passage_id = ? WHERE id = ?")
             .bind(json(material)?)
             .bind(passage_of(material))
+            .bind(group_id)
+            .execute(&mut *conn)
+            .await?;
+        Ok(())
+    }
+
+    /// 改题组的参数（版式、词库、共用选项），不动状态与题目
+    pub async fn set_group_params_conn(
+        conn: &mut SqliteConnection,
+        group_id: Id,
+        params: &crate::types::exam::GroupParams,
+    ) -> AppResult<()> {
+        sqlx::query("UPDATE exam_groups SET params = ? WHERE id = ?")
+            .bind(json(params)?)
             .bind(group_id)
             .execute(&mut *conn)
             .await?;

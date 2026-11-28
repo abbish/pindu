@@ -122,7 +122,8 @@ export const ReviewGroup: React.FC<ReviewGroupProps> = ({ attemptId, group, numb
     return v?.score != null && v.maxScore != null && v.score >= v.maxScore;
   };
   /** 空位里显示作答（对绿错红）与正确答案；withId：版式里的空位，答题卡点题号跳到这里 */
-  const blankChip = (itemId: number, withId = true) => {
+  // 每题一句的填空：题号已在左边，空位里不再标（版式里的空位要标）
+  const blankChip = (itemId: number, withId = true, numbered = withId) => {
     const view = responseOf(itemId);
     const item = group.items.find((i) => i.id === itemId);
     const mine = item ? responseText(params, item.content, view?.response) : '';
@@ -130,7 +131,7 @@ export const ReviewGroup: React.FC<ReviewGroupProps> = ({ attemptId, group, numb
     const right = isFull(itemId);
     return (
       <span id={withId ? itemDomId(itemId) : undefined} className="inline-flex scroll-mt-24 items-baseline gap-1 align-baseline">
-        <ItemNumber n={numbers.get(itemId)} className="h-5 min-w-5 self-center text-[11px]" />
+        {numbered && <ItemNumber n={numbers.get(itemId)} className="h-5 min-w-5 self-center text-[11px]" />}
         <span className={cn('rounded px-1.5 font-medium', !mine ? 'bg-muted text-muted-foreground' : right ? 'bg-success-soft text-success' : 'bg-destructive/10 text-destructive line-through decoration-destructive/50')}>{mine || '未答'}</span>
         {!right && correct && <span className="rounded bg-success-soft px-1.5 font-medium text-success">{correct}</span>}
       </span>

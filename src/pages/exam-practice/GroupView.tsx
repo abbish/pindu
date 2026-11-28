@@ -3,6 +3,7 @@ import type { PaperGroup } from '@/types/exam';
 import { FillGroupView, ItemNumber, MatchGroupView, OrderGroupView, SelectGroupView, WriteGroupView, itemDomId, type GroupAnswerProps } from './ItemViews';
 import { SpeakItem } from './SpeakItem';
 import { ExamFigures } from './ExamFigure';
+import { ExamMarkdown } from './ExamMarkdown';
 import { isAnswered } from './paper';
 
 /** 题组的标题：题型名称 + 作答说明 + 每题几分 */
@@ -19,7 +20,7 @@ export const GroupHeader: React.FC<{ group: PaperGroup; numbers: Map<number, str
           </span>
         )}
       </h3>
-      {group.instructions && <p className="text-sm whitespace-pre-line text-muted-foreground">{group.instructions}</p>}
+      {group.instructions && <ExamMarkdown text={group.instructions} className="text-sm text-muted-foreground" />}
       <ExamFigures figures={group.figures} />
     </header>
   );

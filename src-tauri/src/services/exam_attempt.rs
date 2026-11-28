@@ -346,6 +346,85 @@ impl ExamAttemptService {
         Ok(())
     }
 
+    /// 改了一组题的答案或分值以后：已交卷的作答按现在的答案重新判这组的客观题，
+    /// 书面 / 口头作答的得分按新旧分值的比例换算，成绩跟着更新（状态、交卷与评分时间不变）。
+    /// 没交卷的作答交卷时才判分，不用管。返回重算了几次作答
+    pub async fn regrade_group(
+        &self,
+        exam_id: Id,
+        group_id: Id,
+        old_points: f64,
+    ) -> AppResult<usize> {
+        let exam = self.exams().get(exam_id).await?;
+        let Some(group) = exam
+            .sections
+            .iter()
+            .flat_map(|s| &s.groups)
+            .find(|g| g.group.id == Some(group_id))
+        else {
+            return Ok(0);
+        };
+        let points = group.group.points;
+        let mut count = 0;
+        for attempt in self.repo.list(exam_id).await? {
+            if attempt.status == "in_progress" {
+                continue;
+            }
+            let responses: HashMap<Id, _> = self
+                .repo
+                .responses(attempt.id)
+                .await?
+                .into_iter()
+                .map(|r| (r.item_id, r))
+                .collect();
+            let mut tx = self.repo.begin().await?;
+            let mut touched = false;
+            for item in &group.items {
+                let Some(r) = responses.get(&item.id) else {
+                    continue;
+                };
+                let score = match grade_item(
+                    &group.group.params,
+                    &item.content,
+                    &item.answer,
+                    Some(&r.response),
+                    points,
+                ) {
+                    Some(s) => Some(s),
+                    None if old_points > 0.0 => r.score.map(|s| round2(s * points / old_points)),
+                    None => r.score,
+                };
+                if score != r.score || r.max_score != Some(points) {
+                    ExamAttemptRepository::set_score_conn(
+                        &mut tx,
+                        attempt.id,
+                        item.id,
+                        score,
+                        points,
+                        r.feedback.as_ref(),
+                    )
+                    .await?;
+                    touched = true;
+                }
+            }
+            tx.commit().await?;
+            if touched {
+                self.recompute(attempt.id, false, attempt.grading_error.as_deref())
+                    .await?;
+                count += 1;
+            }
+        }
+        if count > 0 {
+            self.logger.info(
+                "EXAM",
+                &format!(
+                    "试卷 {exam_id} 的题组 {group_id} 改了答案或分值：重算了 {count} 次作答的成绩"
+                ),
+            );
+        }
+        Ok(count)
+    }
+
     fn brief(row: &AttemptRow, sections: Vec<SectionScore>) -> ExamAttemptBrief {
         ExamAttemptBrief {
             id: row.id,

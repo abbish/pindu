@@ -7,6 +7,7 @@ use crate::exam::legacy::from_question_set;
 use crate::exam::validate::{validate_items, validate_outline};
 use crate::logger::Logger;
 use crate::repositories::exam_repository::ExamRepository;
+use crate::services::exam_attempt::ExamAttemptService;
 use crate::services::passage::PassageService;
 use crate::types::common::Id;
 use crate::types::exam::{
@@ -663,18 +664,18 @@ impl ExamService {
         if !problems.is_empty() {
             return Err(problems_error(problems));
         }
+        let answer_changed = item.answer != group.items[index].answer;
+        let old_points = group.group.points;
         let mut tx = self.repo.begin().await?;
-        // 考过的题不能改答案：以前的成绩是按原来的答案判的
-        if item.answer != group.items[index].answer
-            && ExamRepository::group_answered_conn(&mut tx, group_id).await?
-        {
-            return Err(AppError::ValidationError(
-                crate::repositories::exam_repository::ANSWERED_GROUP.to_string(),
-            ));
-        }
         ExamRepository::update_item_conn(&mut tx, request.item_id, &item).await?;
         ExamRepository::refresh_status_conn(&mut tx, exam_id).await?;
         tx.commit().await?;
+        // 改了答案：已交卷的成绩按新答案重算，成绩报告与卷面一致
+        if answer_changed {
+            ExamAttemptService::new(self.pool.clone(), self.logger.clone())
+                .regrade_group(exam_id, group_id, old_points)
+                .await?;
+        }
         self.get(exam_id).await
     }
 
@@ -758,13 +759,28 @@ impl ExamService {
         if !problems.is_empty() {
             return Err(problems_error(problems));
         }
+        let params_changed = match &request.params {
+            Some(p) if *p != group.group.params => {
+                if p.prototype() != group.group.params.prototype() {
+                    return Err(AppError::ValidationError(
+                        "题组的作答方式不能在这里换，可以重新录入或重新出题".to_string(),
+                    ));
+                }
+                edited.params = p.clone();
+                let problems = validate_items(&edited, &drafts_of(group));
+                if !problems.is_empty() {
+                    return Err(problems_error(problems));
+                }
+                true
+            }
+            _ => false,
+        };
+        let points_changed = (edited.points - group.group.points).abs() > f64::EPSILON;
+        let old_points = group.group.points;
         let mut tx = self.repo.begin().await?;
-        if (edited.points - group.group.points).abs() > f64::EPSILON
-            && ExamRepository::group_answered_conn(&mut tx, request.group_id).await?
-        {
-            return Err(AppError::ValidationError(
-                "这一组已经考过，改分值会让以前的成绩对不上。要改分值，先在「成绩记录」里删掉这些成绩".to_string(),
-            ));
+        if params_changed {
+            ExamRepository::set_group_params_conn(&mut tx, request.group_id, &edited.params)
+                .await?;
         }
         ExamRepository::update_group_info_conn(
             &mut tx,
@@ -818,6 +834,11 @@ impl ExamService {
             "EXAM",
             &format!("试卷 {exam_id} 改了题组 {}", request.group_id),
         );
+        if points_changed || params_changed {
+            ExamAttemptService::new(self.pool.clone(), self.logger.clone())
+                .regrade_group(exam_id, request.group_id, old_points)
+                .await?;
+        }
         self.get(exam_id).await
     }
 

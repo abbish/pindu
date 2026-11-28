@@ -842,6 +842,9 @@ pub struct UpdateExamGroupRequest {
     /// 这组的插图；为空不改
     #[serde(default)]
     pub figures: Option<Vec<Figure>>,
+    /// 这组的参数（填空的版式与词库、共用选项、配对的选项列）；为空不改，作答原型不能换
+    #[serde(default)]
+    pub params: Option<GroupParams>,
 }
 
 // ==================== 作答（模拟考试） ====================

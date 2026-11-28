@@ -569,7 +569,7 @@ const LayoutGroup = Type.Object({
 const LayoutSection = Type.Object({
   skill: SkillLit,
   title: Type.String({ description: "section heading copied as printed" }),
-  instructions: Type.Optional(Type.String({ description: "text printed under the heading that is not a question (reference word tables, grammar summaries, notes), copied as Markdown; tables stay tables" })),
+  instructions: Type.Optional(Type.String({ description: "the section's own printed instructions (one or two sentences), copied exactly; null if none. Never put study notes, word tables or grammar summaries here — they are not part of the exam" })),
   timeLimitSec: Type.Optional(Type.Union([Type.Integer(), Type.Null()], { description: "only if a time is printed for this section" })),
   groups: Type.Array(LayoutGroup),
 });

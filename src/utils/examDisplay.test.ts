@@ -11,8 +11,10 @@ import {
   isOpenPlanStatus,
   itemPromptText,
   optionLetter,
+  parseMatchBank,
   sectionScoresText,
   selectOptions,
+  splitList,
 } from './examDisplay';
 import type { ExamAttemptBrief, ExamItem, GroupParams } from '../types/exam';
 
@@ -132,4 +134,16 @@ test('试卷详情卷面的题号：原题号优先，没有的按整卷顺序',
     [2, '2'],
     [3, '1'],
   ]);
+});
+
+test('编辑题组：词库与选项列的写法', () => {
+  assert.deepEqual(splitList(' linen / jewellery /  '), ['linen', 'jewellery']);
+  assert.deepEqual(splitList('True\nFalse\nNot Given'), ['True', 'False', 'Not Given']);
+  assert.deepEqual(parseMatchBank('A. Heading one\nii）Heading two\n\nC、Third'), [
+    { key: 'A', text: 'Heading one' },
+    { key: 'ii', text: 'Heading two' },
+    { key: 'C', text: 'Third' },
+  ]);
+  assert.equal(parseMatchBank('Heading without key'), null);
+  assert.equal(parseMatchBank('  '), null);
 });

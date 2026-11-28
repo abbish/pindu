@@ -133,6 +133,24 @@ fn clean(s: &str) -> String {
     s.trim().to_string()
 }
 
+/// 部分说明里放了讲义时写进录入说明的话
+const HANDOUT_NOTE: &str = "试卷前面的讲义（词汇表、语法总结等）不是题目，没有录入";
+
+/// 部分的说明是不是讲义而不是作答说明：有表格、有标题，或者超过几行 / 很长。
+/// 作答说明是原卷印的一两句话；讲义（词汇表、语法总结）不属于试卷，不能进说明（D91）
+pub(crate) fn is_handout(instructions: &str) -> bool {
+    let lines: Vec<&str> = instructions
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    let table = lines
+        .iter()
+        .any(|l| l.starts_with('|') && l.matches('|').count() >= 3);
+    let heading = lines.iter().any(|l| l.starts_with('#'));
+    table || heading || lines.len() > 3 || instructions.chars().count() > 300
+}
+
 fn pages_label(pages: &[u32]) -> String {
     pages
         .iter()
@@ -150,6 +168,7 @@ fn outline_from_layout(
     let mut notes = Vec::new();
     let mut infos = Vec::new();
     let mut defaulted_points = false;
+    let mut dropped_handout = false;
     let in_range = |p: &u32| (1..=total_pages.max(1)).contains(p);
     let mut sections = Vec::new();
     for (si, s) in layout.sections.iter().enumerate() {
@@ -227,12 +246,16 @@ fn outline_from_layout(
             id: None,
             skill: s.skill,
             title: clean(&s.title),
-            instructions: s
-                .instructions
-                .as_deref()
-                .map(str::trim)
-                .filter(|i| !i.is_empty())
-                .map(str::to_string),
+            instructions: match s.instructions.as_deref().map(str::trim) {
+                Some(i) if is_handout(i) => {
+                    dropped_handout = true;
+                    None
+                }
+                // 和某一组的作答说明一样：卷面上那组下面已经有了
+                Some(i) if s.groups.iter().any(|g| g.instructions.trim() == i) => None,
+                Some(i) if !i.is_empty() => Some(i.to_string()),
+                _ => None,
+            },
             time_limit_sec: s.time_limit_sec.filter(|t| *t > 0),
             conversion: None,
             groups,
@@ -253,6 +276,9 @@ fn outline_from_layout(
         .filter(|n| !n.is_empty())
     {
         notes.push(n.to_string());
+    }
+    if dropped_handout && !notes.iter().any(|n| n.contains("讲义")) {
+        notes.push(HANDOUT_NOTE.to_string());
     }
     for s in &layout.skipped {
         notes.push(format!("没有录入：{}（{}）", s.what.trim(), s.why.trim()));
@@ -404,14 +430,48 @@ pub(crate) fn clean_question_text(text: &str, instructions: &str, label: Option<
             }
         }
     }
-    if s.is_empty() {
-        text.trim().to_string()
-    } else {
-        s.to_string()
-    }
+    let s = if s.is_empty() { text.trim() } else { s };
+    s.lines()
+        .map(|l| answer_line_blank(l).unwrap_or(l))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
-/// 填空版式里，第一个空之前重复的作答说明、词库那几行去掉（界面另外显示说明与词库）
+/// 去掉 `[[n]]` 空位后剩下的文字
+fn splitless_blanks(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("[[") {
+        out.push_str(&rest[..start]);
+        match rest[start..].find("]]") {
+            Some(end) => rest = &rest[start + end + 2..],
+            None => {
+                rest = "";
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// 原卷的作答线「Answer / 答案：____」录成了「Answer / 答案: [[3]]」：只留空位（空位本身就是作答处）
+fn answer_line_blank(line: &str) -> Option<&str> {
+    let t = line.trim();
+    let lower = t.to_lowercase();
+    let label_len = ["answer / 答案", "answer/答案", "answer", "答案"]
+        .iter()
+        .find(|p| lower.starts_with(*p))
+        .map(|p| p.len())?;
+    let rest = t.get(label_len..)?.trim_start();
+    let rest = rest
+        .strip_prefix(':')
+        .or_else(|| rest.strip_prefix('：'))?
+        .trim();
+    (rest.starts_with("[[") && rest.ends_with("]]") && rest.matches("[[").count() == 1)
+        .then_some(rest)
+}
+
+/// 填空版式里，第一个空之前重复的作答说明、词库那几行去掉（界面另外显示说明与词库）；作答线只留空位
 pub(crate) fn clean_layout(layout: &str, instructions: &str, bank: &[String]) -> String {
     let bank_words: std::collections::HashSet<String> =
         bank.iter().map(|w| w.trim().to_lowercase()).collect();
@@ -442,7 +502,7 @@ pub(crate) fn clean_layout(layout: &str, instructions: &str, bank: &[String]) ->
                 continue;
             }
         }
-        out.push(line);
+        out.push(answer_line_blank(line).unwrap_or(line));
     }
     let cleaned = out.join("\n").trim().to_string();
     if cleaned.contains("[[") {
@@ -648,6 +708,20 @@ fn copied_group(
         })
         .collect();
     problems.extend(validate_items(&outline_group, &items));
+    // 每题一句的填空：题目只抄了空位、问题或句子丢了（真实试跑：阅读问答只剩「[[1]]」）。看图写词有插图，不算
+    if matches!(&sub.params, GroupParams::Fill { layout: None, .. }) {
+        for it in &items {
+            if let ItemContent::Fill { text: Some(t), .. } = &it.content {
+                let rest: String = splitless_blanks(t);
+                if rest.chars().all(|c| !c.is_alphanumeric()) && it.source.figure.is_none() {
+                    problems.push(format!(
+                        "第 {} 题只有空位：把原卷上的问题或句子照抄进 text，空位 [[n]] 写在作答的地方",
+                        it.source.label.as_deref().unwrap_or("?")
+                    ));
+                }
+            }
+        }
+    }
     if !problems.is_empty() {
         return Err(problems.join("\n"));
     }

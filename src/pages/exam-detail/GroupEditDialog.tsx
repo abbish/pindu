@@ -7,7 +7,8 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { InlineError } from '@/components/InlineError';
 import { examService } from '@/services/examService';
-import type { ExamDetail, ExamGroupDetail, Figure } from '@/types/exam';
+import type { ExamDetail, ExamGroupDetail, Figure, GroupParams } from '@/types/exam';
+import { parseMatchBank, splitList } from '@/utils/examDisplay';
 import { ExamFigure } from '../exam-practice/ExamFigure';
 import { FigurePicker } from './FigurePicker';
 
@@ -31,6 +32,11 @@ export const GroupEditDialog: React.FC<GroupEditDialogProps> = ({ target, transc
   const [points, setPoints] = useState('');
   const [script, setScript] = useState('');
   const [figures, setFigures] = useState<Figure[]>([]);
+  // 参数里能改的文字：填空的版式与词库、共用选项、配对的选项列（每行「A. 内容」）
+  const [layout, setLayout] = useState('');
+  const [wordBank, setWordBank] = useState('');
+  const [sharedOptions, setSharedOptions] = useState('');
+  const [matchBank, setMatchBank] = useState('');
   const [picking, setPicking] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -42,6 +48,11 @@ export const GroupEditDialog: React.FC<GroupEditDialogProps> = ({ target, transc
     setPoints(String(target.group.points));
     setScript('');
     setFigures(target.group.figures);
+    const p = target.group.params;
+    setLayout(p.prototype === 'fill' ? (p.layout ?? '') : '');
+    setWordBank(p.prototype === 'fill' ? p.bank.join(' / ') : '');
+    setSharedOptions(p.prototype === 'select' ? p.options.join(' / ') : '');
+    setMatchBank(p.prototype === 'match' ? p.bank.map((b) => `${b.key}. ${b.text}`).join('\n') : '');
     setPicking(false);
     setError(null);
   }, [target]);
@@ -51,9 +62,30 @@ export const GroupEditDialog: React.FC<GroupEditDialogProps> = ({ target, transc
   // 录入时原卷上没找到听力原文的组：材料还是占位
   const needsScript = transcribed && listening && group.material.source === 'new_passage';
 
+  const params = group.params;
+  const hasLayout = params.prototype === 'fill' && params.layout != null;
+  const hasSharedOptions = params.prototype === 'select' && params.options.length > 0;
+
+  const editedParams = (): GroupParams | string => {
+    switch (params.prototype) {
+      case 'fill':
+        return { ...params, layout: hasLayout ? layout.trim() : params.layout, bank: splitList(wordBank) };
+      case 'select':
+        return hasSharedOptions ? { ...params, options: splitList(sharedOptions) } : params;
+      case 'match': {
+        const bank = parseMatchBank(matchBank);
+        return bank ? { ...params, bank } : '选项列每行写成「A. 内容」';
+      }
+      default:
+        return params;
+    }
+  };
+
   const save = async () => {
     const p = Number(points);
     if (!Number.isFinite(p) || p <= 0) return setError('每题分值要大于 0');
+    const nextParams = editedParams();
+    if (typeof nextParams === 'string') return setError(nextParams);
     setSaving(true);
     setError(null);
     const result = await examService.updateGroup({
@@ -63,6 +95,7 @@ export const GroupEditDialog: React.FC<GroupEditDialogProps> = ({ target, transc
       points: p,
       script: needsScript && script.trim() ? script : null,
       figures: transcribed ? figures : null,
+      params: nextParams,
     });
     setSaving(false);
     if (!result.success) return setError(result.error);
@@ -102,6 +135,30 @@ export const GroupEditDialog: React.FC<GroupEditDialogProps> = ({ target, transc
                 <Label htmlFor="group-instructions">作答说明</Label>
                 <Textarea id="group-instructions" rows={3} value={instructions} onChange={(e) => setInstructions(e.target.value)} />
               </div>
+              {params.prototype === 'match' && (
+                <div className="grid gap-2">
+                  <Label htmlFor="group-match-bank">选项列</Label>
+                  <Textarea id="group-match-bank" rows={Math.min(8, Math.max(3, params.bank.length))} value={matchBank} onChange={(e) => setMatchBank(e.target.value)} placeholder="A. 内容" />
+                </div>
+              )}
+              {hasSharedOptions && (
+                <div className="grid gap-2">
+                  <Label htmlFor="group-options">共用选项</Label>
+                  <Input id="group-options" value={sharedOptions} onChange={(e) => setSharedOptions(e.target.value)} placeholder="True / False / Not Given" />
+                </div>
+              )}
+              {params.prototype === 'fill' && (
+                <div className="grid gap-2">
+                  <Label htmlFor="group-bank">词库</Label>
+                  <Input id="group-bank" value={wordBank} onChange={(e) => setWordBank(e.target.value)} placeholder="用 / 隔开" />
+                </div>
+              )}
+              {hasLayout && (
+                <div className="grid gap-2">
+                  <Label htmlFor="group-layout">版式</Label>
+                  <Textarea id="group-layout" rows={8} className="font-mono text-sm" value={layout} onChange={(e) => setLayout(e.target.value)} placeholder="空位写 [[1]]、[[2]]…" />
+                </div>
+              )}
               {needsScript && (
                 <div className="grid gap-2">
                   <Label htmlFor="group-script">听力原文</Label>

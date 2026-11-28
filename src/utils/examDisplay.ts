@@ -3,6 +3,7 @@
  * 被 node --test 直接运行：值导入用相对路径，`@/` 只用于类型导入。
  */
 import type {
+  BankOption,
   ExamAttemptBrief,
   ExamAttemptStatus,
   ExamGroupDetail,
@@ -162,3 +163,24 @@ export function examItemNumbers(sections: { groups: { items: { id: number; sourc
 
 /** 照原卷录入的题要不要核对：录入时有拿不准的地方（AI 补的答案不用逐题核对） */
 export const needsCheck = (item: ExamItem) => Boolean(item.source.doubt);
+/** 「a / b / c」或一行一个 → 列表（去空）：编辑题组的词库、共用选项 */
+export const splitList = (text: string): string[] =>
+  text
+    .split(/\s*\/\s*|\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+/** 编辑题组的配对选项列：每行「A. 内容」（也认「A、」「A)」「A：」）；有一行写不对或一行都没有返回 null */
+export function parseMatchBank(text: string): BankOption[] | null {
+  const lines = text
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const bank: BankOption[] = [];
+  for (const line of lines) {
+    const m = /^([^\s.．、)）:：]{1,4})\s*[.．、)）:：]\s*(.+)$/.exec(line);
+    if (!m) return null;
+    bank.push({ key: m[1], text: m[2].trim() });
+  }
+  return bank.length > 0 ? bank : null;
+}
