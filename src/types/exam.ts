@@ -380,6 +380,22 @@ export interface AddExamQuestionSetRequest {
 export interface UpdateExamItemRequest {
   itemId: Id;
   item: ItemDraft;
+  /** 照原卷录入：对照原卷改好了（清掉待核对，AI 给的答案记为确认过） */
+  resolved?: boolean;
+  /** 去掉这道题的插图 */
+  clearFigure?: boolean;
+}
+
+/** 改一个题组（不动题目）：题型名称、作答说明、每题分值；照原卷录入的题组还可以补听力原文、改插图 */
+export interface UpdateExamGroupRequest {
+  groupId: Id;
+  typeName: string;
+  instructions: string;
+  points: number;
+  /** 听力原文（整段文字）；为空不改 */
+  script?: string | null;
+  /** 这组的插图；为空不改 */
+  figures?: Figure[] | null;
 }
 
 // ==================== 模拟考试（作答） ====================

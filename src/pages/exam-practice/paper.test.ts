@@ -42,6 +42,8 @@ test('空位：文字与 [[n]] 拆开，编号可带空格', () => {
 test('版式：空位换成行内代码，渲染时认得出编号', () => {
   const md = layoutMarkdown('| Name | [[1]] |\n| Age | [[12]] |');
   assert.equal(md, '| Name | `⟦1⟧` |\n| Age | `⟦12⟧` |');
+  // 一句一行的版式保留换行
+  assert.equal(layoutMarkdown('Silk is [[1]].\nCotton is [[2]].'), 'Silk is `⟦1⟧`.  \nCotton is `⟦2⟧`.');
   assert.equal(blankOfCode('⟦12⟧'), 12);
   assert.equal(blankOfCode('code'), null);
   assert.equal(blankOfCode('⟦1⟧ and more'), null);

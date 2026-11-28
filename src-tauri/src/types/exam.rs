@@ -819,6 +819,29 @@ pub struct ExamSource {
 pub struct UpdateExamItemRequest {
     pub item_id: Id,
     pub item: ItemDraft,
+    /// 学习者对照原卷改好了：清掉待核对，AI 给的答案记为学习者确认过（照原卷录入，D91）
+    #[serde(default)]
+    pub resolved: bool,
+    /// 去掉这道题的插图（`item.source.figure` 为空表示不改）
+    #[serde(default)]
+    pub clear_figure: bool,
+}
+
+/// 改一个题组（不动题目）：题型名称、作答说明、每题分值；照原卷录入的题组还可以补听力原文、改插图
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateExamGroupRequest {
+    pub group_id: Id,
+    pub type_name: String,
+    #[serde(default)]
+    pub instructions: String,
+    pub points: f64,
+    /// 听力原文（贴进来的整段文字，按句存成短文挂到这组）；为空不改
+    #[serde(default)]
+    pub script: Option<String>,
+    /// 这组的插图；为空不改
+    #[serde(default)]
+    pub figures: Option<Vec<Figure>>,
 }
 
 // ==================== 作答（模拟考试） ====================

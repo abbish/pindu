@@ -8,6 +8,7 @@ import type { ExamAttempt, ExamPaper } from '@/types/exam';
 import type { NavigateFn, PassagePracticeReturn } from '@/navigation';
 import { ExamAnswering } from './exam-practice/ExamAnswering';
 import { ExamReport } from './exam-practice/ExamReport';
+import { ExamSourceContext, useExamSourcePages } from './exam-practice/ExamFigure';
 
 export interface ExamPracticePageProps {
   /** 开始 / 接着考这份试卷 */
@@ -68,6 +69,9 @@ export const ExamPracticePage: React.FC<ExamPracticePageProps> = ({ examId, atte
   }, [load]);
 
   const targetExamId = attempt?.examId ?? examId;
+  // 照原卷录入的插图：卷子里有插图时才读原卷页面
+  const hasFigures = !!paper?.sections.some((s) => s.groups.some((g) => g.figures.length > 0 || g.items.some((i) => i.figure)));
+  const sourcePages = useExamSourcePages(targetExamId, hasFigures);
   const backToPlan = returnTo === 'plan-detail' && planId != null;
   const back = () => {
     if (backToPlan) return onNavigate('plan-detail', { planId });
@@ -107,9 +111,13 @@ export const ExamPracticePage: React.FC<ExamPracticePageProps> = ({ examId, atte
     );
   }
 
-  if (attempt.status === 'in_progress' && paper) {
-    return <ExamAnswering key={attempt.id} paper={paper} attempt={attempt} onSubmitted={setAttempt} onExit={back} exitLabel={backLabel} />;
-  }
-
-  return <ExamReport key={attempt.id} paper={paper} paperError={paperError} attempt={attempt} onAttemptChange={setAttempt} onRetake={retake} onBack={back} backLabel={backLabel} />;
+  return (
+    <ExamSourceContext.Provider value={sourcePages}>
+      {attempt.status === 'in_progress' && paper ? (
+        <ExamAnswering key={attempt.id} paper={paper} attempt={attempt} onSubmitted={setAttempt} onExit={back} exitLabel={backLabel} />
+      ) : (
+        <ExamReport key={attempt.id} paper={paper} paperError={paperError} attempt={attempt} onAttemptChange={setAttempt} onRetake={retake} onBack={back} backLabel={backLabel} />
+      )}
+    </ExamSourceContext.Provider>
+  );
 };

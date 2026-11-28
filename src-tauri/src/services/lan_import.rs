@@ -422,6 +422,9 @@ async fn import_inner(
     let mut exams: HashMap<&str, Id> = HashMap::new();
     for e in &pkg.exams {
         let exam_id = import_exam(&mut tx, e, &passages).await?;
+        if let Some(source) = &e.source {
+            import_exam_source(&mut tx, data_dir, files_dir, created, exam_id, e, source).await?;
+        }
         tag_repo
             .add_conn(&mut tx, MaterialKind::Exam, exam_id, &tag_ids(&e.tags))
             .await?;
@@ -539,6 +542,65 @@ async fn import_inner(
         ),
     );
     Ok(out)
+}
+
+/// 照原卷录入的原卷：标成录入的试卷，各组的页码与插图，原卷文件放进 xams/sources/<新编号>/，
+/// 录入时的版面信息换成新的题组编号写成 layout.json（重新录入用）
+async fn import_exam_source(
+    tx: &mut sqlx::SqliteConnection,
+    data_dir: &Path,
+    files_dir: &Path,
+    created: &mut Created,
+    exam_id: Id,
+    e: &PkgExam,
+    source: &PkgExamSource,
+) -> AppResult<()> {
+    use crate::services::exam_source::{source_dir, write_json};
+    use crate::services::exam_transcription::{GroupSourceInfo, LayoutStore};
+    ExamRepository::set_transcribed_conn(&mut *tx, exam_id, source.note.as_deref(), source.pages)
+        .await?;
+    let structure = ExamRepository::structure_conn(&mut *tx, exam_id).await?;
+    let new_groups: Vec<Id> = structure
+        .iter()
+        .flat_map(|s| &s.groups)
+        .filter_map(|g| g.group.id)
+        .collect();
+    let mut layout = LayoutStore {
+        answer_pages: source.answer_pages.clone(),
+        notes: source.notes.clone(),
+        ..Default::default()
+    };
+    for (g, id) in e.sections.iter().flat_map(|s| &s.groups).zip(&new_groups) {
+        ExamRepository::set_group_source_conn(&mut *tx, *id, &g.pages, &g.figures).await?;
+        if let Some(info) = g
+            .source_info
+            .clone()
+            .and_then(|v| serde_json::from_value::<GroupSourceInfo>(v).ok())
+        {
+            layout.groups.insert(*id, info);
+        }
+    }
+    let dir = source_dir(data_dir, exam_id);
+    if dir.exists() {
+        // 编号刚分配：以前删除没删干净留下的目录，清掉
+        std::fs::remove_dir_all(&dir)
+            .map_err(|err| AppError::InternalError(format!("无法清理旧的原卷目录：{err}")))?;
+    }
+    created.dirs.push(dir.clone());
+    for f in &source.files {
+        let to = dir.join(&f.path);
+        if let Some(parent) = to.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|err| AppError::InternalError(format!("无法创建原卷目录：{err}")))?;
+        }
+        let from = files_dir.join(&f.file);
+        move_file(&from, &to)?;
+        created.moved.push((from, to));
+    }
+    std::fs::create_dir_all(&dir)
+        .map_err(|err| AppError::InternalError(format!("无法创建原卷目录：{err}")))?;
+    write_json(&dir.join("layout.json"), &layout)?;
+    Ok(())
 }
 
 /// 写入一份试卷（不含标签），返回新编号

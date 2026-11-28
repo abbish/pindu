@@ -10,7 +10,7 @@
 
 use crate::services::subtitle::Cue;
 use crate::types::exam::{
-    ExamDirection, ExamScale, GroupParams, ItemDraft, SectionConversion, Skill,
+    ExamDirection, ExamScale, Figure, GroupParams, ItemDraft, SectionConversion, Skill,
 };
 use crate::types::material::WordCard;
 use crate::types::passage::{PassageSentence, QuestionSetSpec, SentenceAnalysis};
@@ -366,6 +366,26 @@ pub struct PkgExam {
     pub tags: Vec<String>,
     #[serde(default)]
     pub sections: Vec<PkgExamSection>,
+    /// 照原卷录入的原卷（D91）；AI 出的卷没有。旧版本收到时忽略（试卷照样能考，只是没有原卷对照与插图）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<PkgExamSource>,
+}
+
+/// 照原卷录入的原卷：原卷目录里的文件（manifest.json、pages/ 下的页面图与文字层）按 fileId，
+/// 录入说明、原卷页数与录入时的版面信息（答案页、录入说明；每组在原卷的位置在题组的 `sourceInfo`）
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PkgExamSource {
+    #[serde(default)]
+    pub note: Option<String>,
+    #[serde(default)]
+    pub pages: u32,
+    #[serde(default)]
+    pub answer_pages: Vec<u32>,
+    #[serde(default)]
+    pub notes: Vec<String>,
+    #[serde(default)]
+    pub files: Vec<PkgVideoFile>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -404,6 +424,13 @@ pub struct PkgExamGroup {
     pub error: Option<String>,
     #[serde(default)]
     pub items: Vec<ItemDraft>,
+    /// 照原卷录入：这组在原卷的第几页、插图、录入时的位置信息（重新录入用）
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pages: Vec<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub figures: Vec<Figure>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_info: Option<serde_json::Value>,
 }
 
 /// 题组的材料：短文按包内引用；引用词汇本的发送时已改成「不需要材料」（题已经出好，词汇本不一起发）
@@ -985,6 +1012,21 @@ impl Package {
                     return Err("标签引用不存在".into());
                 }
             }
+            if let Some(src) = &e.source {
+                let mut paths = HashSet::new();
+                for f in &src.files {
+                    if !safe_exam_source_path(&f.path) || !paths.insert(f.path.to_ascii_lowercase())
+                    {
+                        return Err(format!("原卷文件路径不安全：{}", f.path));
+                    }
+                    if !files.contains(f.file.as_str()) {
+                        return Err("原卷文件不在文件表里".into());
+                    }
+                    if !used_files.insert(f.file.as_str()) {
+                        return Err("原卷文件被重复引用".into());
+                    }
+                }
+            }
             for g in e.sections.iter().flat_map(|s| &s.groups) {
                 if !["pending", "ready", "failed"].contains(&g.status.as_str()) {
                     return Err(format!("试卷「{}」的题组状态不对", e.title));
@@ -1138,9 +1180,49 @@ pub fn safe_video_path(path: &str) -> bool {
     }
 }
 
+/// 原卷目录里允许的相对路径：manifest.json，或 pages/ 下的单层文件名（页面图与文字层）
+pub fn safe_exam_source_path(path: &str) -> bool {
+    match path.split_once('/') {
+        None => path == "manifest.json",
+        Some((dir, name)) => {
+            dir == "pages"
+                && !name.is_empty()
+                && name.len() <= 128
+                && name != "."
+                && name != ".."
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exam_source_paths_stay_inside_the_source_folder() {
+        for ok in [
+            "manifest.json",
+            "pages/p001.png",
+            "pages/p002.txt",
+            "pages/document-1.txt",
+        ] {
+            assert!(safe_exam_source_path(ok), "{ok}");
+        }
+        for bad in [
+            "layout.json",
+            "pages/../x",
+            "pages/a/b.png",
+            "../manifest.json",
+            "source/1-a.pdf",
+            "pages/",
+            "pages/..",
+        ] {
+            assert!(!safe_exam_source_path(bad), "{bad}");
+        }
+    }
 
     #[test]
     fn video_paths_must_stay_inside_the_video_folder() {
@@ -1245,6 +1327,9 @@ mod tests {
                     status: "ready".into(),
                     error: None,
                     items: vec![],
+                    pages: vec![],
+                    figures: vec![],
+                    source_info: None,
                 }],
             }],
             ..Default::default()

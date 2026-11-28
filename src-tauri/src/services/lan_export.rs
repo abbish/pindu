@@ -201,7 +201,7 @@ pub async fn export(
         add_video(&mut b, &pool, data_dir, id, clips, options).await?;
     }
     for id in exam_ids {
-        add_exam(&mut b, &pool, id).await?;
+        add_exam(&mut b, &pool, data_dir, id).await?;
     }
     for id in plan_ids {
         add_plan(&mut b, &pool, id, options.include_progress).await?;
@@ -669,20 +669,39 @@ async fn exam_passages(pool: &Arc<SqlitePool>, exam_id: Id) -> AppResult<Vec<Id>
 
 /// 写入试卷：部分 → 题组 → 小题与标签；材料里的短文换成包内引用（短文已随试卷写进包里），
 /// 词汇本与已删除的短文改成「不需要材料」；不带作答与成绩
-async fn add_exam(b: &mut Builder, pool: &Arc<SqlitePool>, id: Id) -> AppResult<()> {
+async fn add_exam(
+    b: &mut Builder,
+    pool: &Arc<SqlitePool>,
+    data_dir: &Path,
+    id: Id,
+) -> AppResult<()> {
     if b.exams.contains_key(&id) {
         return Ok(());
     }
     let repo = ExamRepository::new(pool.clone());
-    let (exam, _) = repo
+    let (exam, summary) = repo
         .find(id)
         .await?
         .ok_or_else(|| AppError::NotFound("试卷不存在，可能已被删除".into()))?;
     let structure: Vec<ExamSectionDetail> = repo.structure(id).await?;
+    // 照原卷录入：录入时的版面信息（每组在原卷的位置，重新录入用）
+    let transcribed = summary.origin == crate::types::exam::ExamOrigin::Transcribed;
+    let layout: Option<crate::services::exam_transcription::LayoutStore> = transcribed
+        .then(|| {
+            crate::services::exam_source::read_json(
+                &crate::services::exam_source::source_dir(data_dir, id).join("layout.json"),
+            )
+        })
+        .flatten();
     let mut sections = Vec::with_capacity(structure.len());
     for s in structure {
         let mut groups = Vec::with_capacity(s.groups.len());
         for g in s.groups {
+            let source_info = g
+                .group
+                .id
+                .and_then(|gid| layout.as_ref()?.groups.get(&gid))
+                .and_then(|info| serde_json::to_value(info).ok());
             let material = match g.group.material {
                 GroupMaterial::Passage { passage_id } => match b.passages.get(&passage_id) {
                     Some(r) => PkgExamMaterial::Passage {
@@ -721,6 +740,9 @@ async fn add_exam(b: &mut Builder, pool: &Arc<SqlitePool>, id: Id) -> AppResult<
                         source: i.source,
                     })
                     .collect(),
+                pages: g.pages,
+                figures: g.figures,
+                source_info,
             });
         }
         sections.push(PkgExamSection {
@@ -734,6 +756,21 @@ async fn add_exam(b: &mut Builder, pool: &Arc<SqlitePool>, id: Id) -> AppResult<
     }
     let tags = tags_of(pool, MaterialKind::Exam, id).await?;
     let tags = b.tag_refs(tags);
+    let source = if transcribed {
+        Some(
+            exam_source_files(
+                b,
+                data_dir,
+                id,
+                exam.source_note.clone(),
+                exam.source_pages,
+                layout,
+            )
+            .await?,
+        )
+    } else {
+        None
+    };
     let r = b.next("ex");
     b.exams.insert(id, r.clone());
     b.pkg.exams.push(PkgExam {
@@ -749,8 +786,66 @@ async fn add_exam(b: &mut Builder, pool: &Arc<SqlitePool>, id: Id) -> AppResult<
         scale: exam.scale,
         tags,
         sections,
+        source,
     });
     Ok(())
+}
+
+/// 照原卷录入的原卷文件放进文件表：manifest.json 与 pages/ 下的页面图、文字层（上传的原文件不带）
+async fn exam_source_files(
+    b: &mut Builder,
+    data_dir: &Path,
+    exam_id: Id,
+    note: Option<String>,
+    pages: Option<u32>,
+    layout: Option<crate::services::exam_transcription::LayoutStore>,
+) -> AppResult<PkgExamSource> {
+    let dir = crate::services::exam_source::source_dir(data_dir, exam_id);
+    let mut rels = vec!["manifest.json".to_string()];
+    if let Ok(entries) = std::fs::read_dir(dir.join("pages")) {
+        let mut names: Vec<String> = entries
+            .flatten()
+            .filter(|e| e.path().is_file())
+            .filter_map(|e| e.file_name().to_str().map(str::to_string))
+            .collect();
+        names.sort();
+        rels.extend(names.into_iter().map(|n| format!("pages/{n}")));
+    }
+    let mut files = Vec::new();
+    for rel in rels {
+        let path = dir.join(&rel);
+        if !crate::lan::package::safe_exam_source_path(&rel) || !path.is_file() {
+            continue;
+        }
+        let (size, sha256) = hash_file(path.clone()).await?;
+        let id = b.next("f");
+        let kind = if rel.ends_with(".json") {
+            "json"
+        } else if rel.ends_with(".txt") {
+            "text"
+        } else {
+            "image"
+        };
+        b.pkg.files.push(PkgFile {
+            id: id.clone(),
+            size,
+            sha256,
+            kind: kind.to_string(),
+        });
+        b.files.insert(id.clone(), path);
+        files.push(PkgVideoFile {
+            path: rel,
+            file: id,
+        });
+    }
+    let layout = layout.unwrap_or_default();
+    Ok(PkgExamSource {
+        note,
+        pages: pages.unwrap_or(0),
+        answer_pages: layout.answer_pages,
+        notes: layout.notes,
+        files,
+    })
 }
 
 /// 把作答 JSON 里的题目编号换成题目在题组里的顺序（导出）或反过来（导入）

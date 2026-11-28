@@ -30,7 +30,8 @@ import { EXAM_JOB_KINDS, examFacts, examStatusText } from '@/utils/exam';
 import { SKILL_LABEL, type ExamDetail } from '@/types/exam';
 import type { Job } from '@/types/job';
 import type { ExamDetailTab, NavigateFn } from '@/navigation';
-import { ExamStructureTab } from './exam-detail/ExamStructureTab';
+import { ExamPaperTab } from './exam-detail/ExamPaperTab';
+import { ExamSourceContext, useExamSourcePages } from './exam-practice/ExamFigure';
 import { ExamDirectionTab } from './exam-detail/ExamDirectionTab';
 import { ExamRecordsTab } from './exam-detail/ExamRecordsTab';
 import { ExamInfoDialog } from './exam-detail/ExamInfoDialog';
@@ -89,6 +90,9 @@ export const ExamDetailPage: React.FC<ExamDetailPageProps> = ({ examId, tab: ini
     if (initialTab) setTab(initialTab);
   }, [initialTab]);
 
+  // 照原卷录入：原卷页面（对照原卷、插图）
+  const sourcePages = useExamSourcePages(examId, exam?.origin === 'transcribed');
+
   /** 有自己考了一半没交卷的（计划外）：页头按钮是「接着考」 */
   const [hasOpenAttempt, setHasOpenAttempt] = useState(false);
 
@@ -142,12 +146,13 @@ export const ExamDetailPage: React.FC<ExamDetailPageProps> = ({ examId, tab: ini
     if (!result.success) toast.showError('无法开始出题', result.error);
   };
 
-  /** 照原卷录入的试卷：重录这几组 */
-  const startRetranscribe = async (groupIds: number[]) => {
+  /** 照原卷录入的试卷：重新录入这几组（可以带一句哪里不对）；开始了返回 true */
+  const startRetranscribe = async (groupIds: number[], note: string | null = null): Promise<boolean> => {
     setStarting(true);
-    const result = await examService.startTranscription({ examId, groupIds });
+    const result = await examService.startTranscription({ examId, groupIds, groupNote: note });
     setStarting(false);
-    if (!result.success) toast.showError('无法重录', result.error);
+    if (!result.success) toast.showError('无法重新录入', result.error);
+    return result.success;
   };
 
   const startAnalysis = async (files: string[]): Promise<string | null> => {
@@ -266,7 +271,7 @@ export const ExamDetailPage: React.FC<ExamDetailPageProps> = ({ examId, tab: ini
       <Tabs value={tab} onValueChange={(v) => setTab(v as ExamDetailTab)} className="gap-4">
         <TabsList>
           <TabsTrigger value="structure" className="gap-1.5 px-3">
-            试卷结构{hasStructure && <span className="text-xs text-muted-foreground tabular-nums">{exam.groupCount}</span>}
+            试卷
           </TabsTrigger>
           {!transcribed && (
             <TabsTrigger value="direction" className="px-3">
@@ -279,19 +284,21 @@ export const ExamDetailPage: React.FC<ExamDetailPageProps> = ({ examId, tab: ini
         </TabsList>
 
         <TabsContent value="structure">
-          <ExamStructureTab
-            exam={exam}
-            titles={titles}
-            busy={busy}
-            onChanged={setExam}
-            onGenerate={(groupIds) => void (transcribed ? startRetranscribe(groupIds) : startGeneration(groupIds))}
-            onPlan={async () => {
-              const err = await startPlanning();
-              if (err) toast.showError('无法开始规划', err);
-            }}
-            onOpenPassage={(passageId, isClip) => onNavigate('passage-detail', { passageId, clip: isClip || undefined })}
-            onOpenBook={(id) => onNavigate('wordbook-detail', { id })}
-          />
+          <ExamSourceContext.Provider value={sourcePages}>
+            <ExamPaperTab
+              exam={exam}
+              titles={titles}
+              busy={busy || starting}
+              sourcePages={sourcePages}
+              onChanged={setExam}
+              onGenerate={(groupIds) => void startGeneration(groupIds)}
+              onRetranscribe={startRetranscribe}
+              onPlan={async () => {
+                const err = await startPlanning();
+                if (err) toast.showError('无法开始规划', err);
+              }}
+            />
+          </ExamSourceContext.Provider>
         </TabsContent>
         {/* 一直挂着：切到别的页签再回来，没保存的方向与修改意见还在 */}
         {!transcribed && (

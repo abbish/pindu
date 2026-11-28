@@ -13,8 +13,8 @@ use crate::types::exam::{
     AddExamQuestionSetRequest, AnswerFrom, CreateExamRequest, ExamDetail, ExamDirection,
     ExamGroupDetail, ExamItem, ExamOutline, ExamSectionDetail, ExamSummary, GroupMaterial,
     ItemDraft, ItemSource, OutlineGroup, OutlineSection, Prototype, PrototypeInfo,
-    SaveExamOutlineRequest, Skill, UpdateExamDirectionRequest, UpdateExamInfoRequest,
-    UpdateExamItemRequest,
+    SaveExamOutlineRequest, Skill, UpdateExamDirectionRequest, UpdateExamGroupRequest,
+    UpdateExamInfoRequest, UpdateExamItemRequest,
 };
 use serde_json::json;
 use sqlx::SqlitePool;
@@ -644,8 +644,18 @@ impl ExamService {
             .iter()
             .position(|i| i.id == request.item_id)
             .unwrap_or_default();
+        let mut source = merged_source(&group.items[index], &request.item);
+        if request.clear_figure {
+            source.figure = None;
+        }
+        if request.resolved {
+            source.doubt = None;
+            if source.answer_from == Some(AnswerFrom::Ai) {
+                source.answer_from = Some(AnswerFrom::User);
+            }
+        }
         let item = ItemDraft {
-            source: merged_source(&group.items[index], &request.item),
+            source,
             ..request.item.clone()
         };
         items[index] = item.clone();
@@ -654,9 +664,160 @@ impl ExamService {
             return Err(problems_error(problems));
         }
         let mut tx = self.repo.begin().await?;
+        // 考过的题不能改答案：以前的成绩是按原来的答案判的
+        if item.answer != group.items[index].answer
+            && ExamRepository::group_answered_conn(&mut tx, group_id).await?
+        {
+            return Err(AppError::ValidationError(
+                crate::repositories::exam_repository::ANSWERED_GROUP.to_string(),
+            ));
+        }
         ExamRepository::update_item_conn(&mut tx, request.item_id, &item).await?;
         ExamRepository::refresh_status_conn(&mut tx, exam_id).await?;
         tx.commit().await?;
+        self.get(exam_id).await
+    }
+
+    /// 照原卷录入：这几道题核对过了（清掉待核对，AI 给的答案记为学习者确认过）
+    pub async fn resolve_items(&self, item_ids: &[Id]) -> AppResult<ExamDetail> {
+        let Some(first) = item_ids.first() else {
+            return Err(AppError::ValidationError("请选择要确认的题".to_string()));
+        };
+        let (exam_id, _) = self
+            .repo
+            .item_owner(*first)
+            .await?
+            .ok_or_else(|| AppError::NotFound("题目不存在，可能已被删除".to_string()))?;
+        let mut tx = self.repo.begin().await?;
+        for id in item_ids {
+            ExamRepository::resolve_item_conn(&mut tx, *id).await?;
+        }
+        tx.commit().await?;
+        self.logger.info(
+            "EXAM",
+            &format!("试卷 {exam_id} 确认了 {} 道题", item_ids.len()),
+        );
+        self.get(exam_id).await
+    }
+
+    /// 改一个题组（不动题目）：题型名称、作答说明、每题分值；可以补听力原文（存成短文挂上）、改插图
+    pub async fn update_group(&self, request: &UpdateExamGroupRequest) -> AppResult<ExamDetail> {
+        let exam_id = self
+            .repo
+            .group_exam(request.group_id)
+            .await?
+            .ok_or_else(|| AppError::NotFound("题组不存在，可能已被删除".to_string()))?;
+        let exam = self.get(exam_id).await?;
+        let (section, group) = exam
+            .sections
+            .iter()
+            .find_map(|s| {
+                s.groups
+                    .iter()
+                    .find(|g| g.group.id == Some(request.group_id))
+                    .map(|g| (s, g))
+            })
+            .ok_or_else(|| AppError::NotFound("题组不存在，可能已被删除".to_string()))?;
+        let mut edited = group.group.clone();
+        edited.type_name = request.type_name.trim().to_string();
+        edited.instructions = request.instructions.trim().to_string();
+        edited.points = request.points;
+        let script: Option<Vec<String>> = request
+            .script
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| {
+                s.lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty())
+                    .flat_map(crate::services::passage_import::split_sentences)
+                    .collect()
+            });
+        if script.is_some() {
+            if section.skill != Skill::Listening {
+                return Err(AppError::ValidationError(
+                    "只有听力题组需要原文".to_string(),
+                ));
+            }
+            // 有了原文，大纲校验里的「听力要有材料」就满足了（下面挂上这篇）
+            edited.material = GroupMaterial::Passage { passage_id: 0 };
+        }
+        let problems = validate_outline(&ExamOutline {
+            sections: vec![OutlineSection {
+                id: None,
+                skill: section.skill,
+                title: section.title.clone(),
+                instructions: None,
+                time_limit_sec: None,
+                conversion: None,
+                groups: vec![edited.clone()],
+            }],
+            scale: None,
+        });
+        if !problems.is_empty() {
+            return Err(problems_error(problems));
+        }
+        let mut tx = self.repo.begin().await?;
+        if (edited.points - group.group.points).abs() > f64::EPSILON
+            && ExamRepository::group_answered_conn(&mut tx, request.group_id).await?
+        {
+            return Err(AppError::ValidationError(
+                "这一组已经考过，改分值会让以前的成绩对不上。要改分值，先在「成绩记录」里删掉这些成绩".to_string(),
+            ));
+        }
+        ExamRepository::update_group_info_conn(
+            &mut tx,
+            request.group_id,
+            &edited.type_name,
+            &edited.instructions,
+            edited.points,
+        )
+        .await?;
+        if let Some(figures) = &request.figures {
+            ExamRepository::set_group_figures_conn(&mut tx, request.group_id, figures).await?;
+        }
+        if let Some(sentences) = script {
+            if sentences.len() < 2 {
+                return Err(AppError::ValidationError(
+                    "听力原文太短，至少两句".to_string(),
+                ));
+            }
+            let passage_id = crate::services::exam_transcription::insert_script_passage(
+                &mut tx,
+                &exam.summary.title,
+                section,
+                &group.group.type_name,
+                &sentences,
+            )
+            .await?;
+            // 同一段录音的几组（录入时同一个占位 key）一起挂上
+            let key = match &group.group.material {
+                GroupMaterial::NewPassage { key, .. } => key.clone(),
+                _ => None,
+            };
+            let material = GroupMaterial::Passage { passage_id };
+            for g in exam.sections.iter().flat_map(|s| &s.groups) {
+                let same = g.group.id == Some(request.group_id)
+                    || (key.is_some()
+                        && matches!(&g.group.material, GroupMaterial::NewPassage { key: k, .. } if *k == key));
+                if !same {
+                    continue;
+                }
+                let id = g.group.id.unwrap_or_default();
+                ExamRepository::set_group_material_conn(&mut tx, id, &material).await?;
+                // 题目已经录好、只差原文的组：现在可以考了
+                if g.status == "failed" && !g.items.is_empty() {
+                    ExamRepository::set_group_status_conn(&mut tx, id, "ready", None).await?;
+                }
+            }
+        }
+        ExamRepository::refresh_status_conn(&mut tx, exam_id).await?;
+        tx.commit().await?;
+        self.logger.info(
+            "EXAM",
+            &format!("试卷 {exam_id} 改了题组 {}", request.group_id),
+        );
         self.get(exam_id).await
     }
 

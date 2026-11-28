@@ -501,10 +501,123 @@ async fn a_failed_transcription_leaves_no_empty_exam() {
     std::fs::remove_dir_all(&data).ok();
 }
 
+/// 核对：贴上听力原文后这组可以考；确认过的题清掉待核对，AI 给的答案记为确认过
+#[tokio::test]
+async fn pasting_the_script_and_confirming_items() {
+    let pool = memory_pool().await;
+    let exam = saved_exam(&pool).await;
+    let svc = ExamTranscriptionService::new(pool.clone(), test_logger());
+    let listening = &exam.sections[2];
+    let q = json!({
+        "expected_count": 1,
+        "params": { "prototype": "select" },
+        "items": [{ "label": "6", "content": { "prototype": "select", "stem": "Where are they?", "options": ["In a shop", "At school"] }, "answer": { "prototype": "select", "correct": [0] }, "answerFrom": "ai", "doubt": "选项 B 看不清" }]
+    });
+    let copied = copied_group(q, listening, &listening.groups[0], true, None, 3, false).unwrap();
+    let info = GroupSourceInfo {
+        material: "script".into(),
+        ..Default::default()
+    };
+    svc.save_group(&exam, listening, &listening.groups[0], &info, None, copied)
+        .await
+        .unwrap();
+    let group_id = listening.groups[0].group.id.unwrap();
+    let exams = svc.exams();
+    let request = |script: &str| crate::types::exam::UpdateExamGroupRequest {
+        group_id,
+        type_name: "听对话选答案".into(),
+        instructions: "Listen and choose.".into(),
+        points: 1.0,
+        script: Some(script.into()),
+        figures: None,
+    };
+    let err = exams.update_group(&request("Hi.")).await.unwrap_err();
+    assert!(err.to_string().contains("至少两句"), "{err}");
+    let exam = exams
+        .update_group(&request(
+            "A: Can I help you?\nB: Yes, I want a scarf. How much is it?",
+        ))
+        .await
+        .unwrap();
+    let g = &exam.sections[2].groups[0];
+    assert!(matches!(g.group.material, GroupMaterial::Passage { .. }));
+    assert_eq!(g.status, "ready");
+    assert_eq!(g.group.instructions, "Listen and choose.");
+
+    let item = &g.items[0];
+    assert_eq!(item.source.answer_from, Some(AnswerFrom::Ai));
+    let exam = exams.resolve_items(&[item.id]).await.unwrap();
+    let item = &exam.sections[2].groups[0].items[0];
+    assert_eq!(item.source.doubt, None);
+    assert_eq!(item.source.answer_from, Some(AnswerFrom::User));
+    assert_eq!(item.source.label.as_deref(), Some("6"));
+}
+
 #[tokio::test]
 async fn transcribed_exams_cannot_be_planned_or_generated() {
     let pool = memory_pool().await;
     let exam = saved_exam(&pool).await;
     let err = ExamService::ensure_generated(&exam).unwrap_err();
     assert!(err.to_string().contains("照原卷录入"), "{err}");
+}
+
+#[test]
+fn repeated_instructions_and_numbers_come_off_the_question_text() {
+    let ins = "Choose the best answer. 选择最佳答案。";
+    assert_eq!(
+        clean_question_text(
+            "Choose the best answer. 选择最佳答案。 1. My new belt is made of ______.",
+            ins,
+            Some("1")
+        ),
+        "My new belt is made of ______."
+    );
+    // 只抄了半句说明
+    assert_eq!(
+        clean_question_text(
+            "Choose the best answer. 2. Tea is grown in ___.",
+            ins,
+            Some("2")
+        ),
+        "Tea is grown in ___."
+    );
+    assert_eq!(
+        clean_question_text("(3) It is sold here.", ins, Some("3")),
+        "It is sold here."
+    );
+    // 句子开头的数字不是题号
+    assert_eq!(
+        clean_question_text("3 boys are washing shoes.", ins, Some("3")),
+        "3 boys are washing shoes."
+    );
+    assert_eq!(
+        clean_question_text("A. Lisa works hard.", "", Some("A")),
+        "Lisa works hard."
+    );
+}
+
+#[test]
+fn fill_layout_drops_repeated_instructions_and_word_bank() {
+    let bank = vec!["made".to_string(), "worn".to_string(), "sold".to_string()];
+    let layout =
+        "Fill in the blanks.\nmade  worn  sold\n\nShoes are [[1]] in Italy and [[2]] here.";
+    assert_eq!(
+        clean_layout(layout, "Fill in the blanks.", &bank),
+        "Shoes are [[1]] in Italy and [[2]] here."
+    );
+    // 去掉后没有空了就保留原样
+    assert_eq!(clean_layout("made worn sold", "", &bank), "made worn sold");
+}
+
+#[test]
+fn material_title_drops_the_instructions() {
+    let ins = "Read and write T (true) or F (false). 判断正误。";
+    assert_eq!(
+        clean_material_title(
+            "Part C Reading 阅读（Read and write T (true) or F (false). 判断正误。）",
+            ins
+        ),
+        "Part C Reading 阅读"
+    );
+    assert_eq!(clean_material_title("Lian's Belt", ins), "Lian's Belt");
 }

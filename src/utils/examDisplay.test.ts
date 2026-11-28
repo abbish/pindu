@@ -5,10 +5,10 @@ import {
   attemptScoreText,
   attemptTrend,
   canTakePlanExam,
+  examItemNumbers,
   groupScoreText,
   isDateNotBefore,
   isOpenPlanStatus,
-  itemNumberText,
   itemPromptText,
   optionLetter,
   sectionScoresText,
@@ -124,9 +124,12 @@ test('没结束的计划与日期校验', () => {
   assert.equal(isDateNotBefore('', '2026-11-27'), false);
 });
 
-test('试卷详情里的题号', () => {
-  assert.equal(itemNumberText(null, 0), '1.');
-  assert.equal(itemNumberText(' 3 ', 5), '3.');
-  assert.equal(itemNumberText('(3)', 0), '(3)');
-  assert.equal(itemNumberText('Q12', 0), 'Q12');
+test('试卷详情卷面的题号：原题号优先，没有的按整卷顺序', () => {
+  const it = (id: number, label: string | null) => ({ id, source: { label } });
+  const sections = [{ groups: [{ items: [it(1, '(5)'), it(2, null)] }] }, { groups: [{ items: [it(3, ' 1 ')] }] }];
+  assert.deepEqual([...examItemNumbers(sections)], [
+    [1, '(5)'],
+    [2, '2'],
+    [3, '1'],
+  ]);
 });

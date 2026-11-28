@@ -1504,6 +1504,135 @@ mod exams {
         assert_eq!(strip_refs(&again.package), strip_refs(pkg));
     }
 
+    /// 照原卷录入的试卷（D91）：原卷页面、录入说明、各组的页码与插图、录入时的版面信息一起过去，
+    /// 版面信息换成接收方新的题组编号（接收方还能重新录入、对照原卷）
+    #[tokio::test]
+    async fn transcribed_exam_round_trip_brings_the_original_pages() {
+        use crate::services::exam_source::{pages_dir, read_json, source_dir, write_json};
+        use crate::services::exam_transcription::{GroupSourceInfo, LayoutStore};
+        use crate::types::exam::{ExamOrigin, Figure};
+        let src = seed().await;
+        let (exam, _) = seed_exam(&src.pool).await;
+        let groups: Vec<Id> = ExamRepository::new(src.pool.clone())
+            .structure(exam)
+            .await
+            .unwrap()
+            .iter()
+            .flat_map(|s| s.groups.iter().filter_map(|g| g.group.id))
+            .collect();
+        let figure = Figure {
+            page: 1,
+            rect: [0.1, 0.2, 0.3, 0.4],
+        };
+        let mut tx = src.pool.begin().await.unwrap();
+        ExamRepository::set_transcribed_conn(
+            &mut tx,
+            exam,
+            Some("没有录入：第 10 题（要涂色）"),
+            1,
+        )
+        .await
+        .unwrap();
+        ExamRepository::set_group_source_conn(
+            &mut tx,
+            groups[0],
+            &[1],
+            std::slice::from_ref(&figure),
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let pages = pages_dir(&src.dir, exam);
+        std::fs::create_dir_all(&pages).unwrap();
+        std::fs::write(pages.join("p001.png"), b"fake png").unwrap();
+        std::fs::write(pages.join("p001.txt"), "Lian has a leather belt.").unwrap();
+        std::fs::write(
+            source_dir(&src.dir, exam).join("manifest.json"),
+            "{\"pages\":[],\"texts\":[]}",
+        )
+        .unwrap();
+        let info = GroupSourceInfo {
+            labels: Some("1-2".into()),
+            pages: vec![1],
+            material: "passage".into(),
+            material_key: Some("lian".into()),
+            script_pages: vec![],
+        };
+        write_json(
+            &source_dir(&src.dir, exam).join("layout.json"),
+            &LayoutStore {
+                answer_pages: vec![1],
+                notes: vec!["原卷第 1 页有折痕".into()],
+                groups: [(groups[0], info.clone())].into_iter().collect(),
+            },
+        )
+        .unwrap();
+
+        let items = [ExportItem {
+            kind: "exam".into(),
+            id: exam,
+        }];
+        let exported = export(
+            src.pool.clone(),
+            &src.dir,
+            &items,
+            &ExportOptions::default(),
+            "0",
+        )
+        .await
+        .unwrap();
+        let pkg = &exported.package;
+        let source = pkg.exams[0].source.as_ref().expect("录入的试卷带着原卷");
+        let paths: Vec<&str> = source.files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            vec!["manifest.json", "pages/p001.png", "pages/p001.txt"]
+        );
+        assert_eq!(source.answer_pages, vec![1]);
+        let g0 = &pkg.exams[0].sections[0].groups[0];
+        assert_eq!(
+            (g0.pages.clone(), g0.figures.clone()),
+            (vec![1], vec![figure.clone()])
+        );
+        assert!(g0.source_info.is_some());
+
+        let dst = memory_pool().await;
+        let dst_dir = temp_dir("dst-transcribed");
+        let result = import(
+            dst.clone(),
+            test_logger(),
+            &dst_dir,
+            pkg,
+            &deliver(&exported),
+        )
+        .await
+        .unwrap();
+        let new_exam = result.exams[0].id;
+        let detail = crate::services::exam::ExamService::new(dst.clone(), test_logger())
+            .get(new_exam)
+            .await
+            .unwrap();
+        assert_eq!(detail.summary.origin, ExamOrigin::Transcribed);
+        assert_eq!(
+            detail.source_note.as_deref(),
+            Some("没有录入：第 10 题（要涂色）")
+        );
+        assert_eq!(detail.source_pages, Some(1));
+        let new_group = &detail.sections[0].groups[0];
+        assert_eq!(new_group.pages, vec![1]);
+        assert_eq!(new_group.figures, vec![figure]);
+        let dst_pages = pages_dir(&dst_dir, new_exam);
+        assert_eq!(
+            std::fs::read(dst_pages.join("p001.png")).unwrap(),
+            b"fake png"
+        );
+        assert!(dst_pages.join("p001.txt").is_file());
+        let layout: LayoutStore =
+            read_json(&source_dir(&dst_dir, new_exam).join("layout.json")).unwrap();
+        assert_eq!(layout.groups.get(&new_group.group.id.unwrap()), Some(&info));
+        assert_eq!(layout.notes, vec!["原卷第 1 页有折痕".to_string()]);
+    }
+
     async fn plan_exam_row(
         pool: &SqlitePool,
         plan: Id,

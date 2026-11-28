@@ -38,7 +38,13 @@ export function splitBlanks(text: string): TextPart[] {
 
 /** 版式（Markdown）里的空位换成行内代码 `⟦n⟧`：Markdown 照常渲染，渲染行内代码时再换成输入框 */
 export function layoutMarkdown(layout: string): string {
-  return layout.replace(BLANK, (_, n: string) => `\`⟦${Number(n)}⟧\``);
+  // 原卷上一句一行的照原样换行（Markdown 里单个换行会被并成一段）；表格、列表、标题行不动
+  const plain = (line: string) => line.trim() !== '' && !/^\s*([|#>]|[-*+]\s|\d+[.)]\s)/.test(line);
+  const lines = layout.split('\n');
+  const withBreaks = lines
+    .map((line, i) => (plain(line) && i + 1 < lines.length && plain(lines[i + 1]) ? `${line.trimEnd()}  ` : line))
+    .join('\n');
+  return withBreaks.replace(BLANK, (_, n: string) => `\`⟦${Number(n)}⟧\``);
 }
 
 /** 行内代码是不是空位（layoutMarkdown 换出来的），是就返回编号 */

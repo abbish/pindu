@@ -16,22 +16,15 @@ import type {
 /** 题组的出题状态 */
 export const GROUP_STATUS: Record<ExamGroupStatus, { label: string; className: string }> = {
   pending: { label: '待出题', className: 'bg-secondary text-muted-foreground' },
-  ready: { label: '出好了', className: 'bg-success-soft text-success' },
+  ready: { label: '已出题', className: 'bg-success-soft text-success' },
   failed: { label: '出题失败', className: 'bg-destructive/10 text-destructive' },
 };
-
-/** 试卷详情里一道题前的题号：原题号（纯数字的补「.」，「(3)」「Q5」原样），没有原题号按组内顺序 */
-export function itemNumberText(label: string | null | undefined, index: number): string {
-  const l = label?.trim();
-  if (!l) return `${index + 1}.`;
-  return /^\d+$/.test(l) ? `${l}.` : l;
-}
 
 /** 照原卷录入的试卷里题组的状态（说「录」不说「出题」） */
 export const TRANSCRIBED_GROUP_STATUS: Record<ExamGroupStatus, { label: string; className: string }> = {
   pending: { label: '待录入', className: GROUP_STATUS.pending.className },
-  ready: { label: '录好了', className: GROUP_STATUS.ready.className },
-  failed: { label: '没录好', className: GROUP_STATUS.failed.className },
+  ready: { label: '已录入', className: GROUP_STATUS.ready.className },
+  failed: { label: '录入失败', className: GROUP_STATUS.failed.className },
 };
 
 /** 计划里一场模拟考试的状态 */
@@ -151,3 +144,21 @@ export function sectionScoresText(a: Pick<ExamAttemptBrief, 'sections'>): string
 
 /** 日期不能早于今天（YYYY-MM-DD 可直接按字符串比较） */
 export const isDateNotBefore = (date: string, today: string): boolean => /^\d{4}-\d{2}-\d{2}$/.test(date) && date >= today;
+
+/**
+ * 试卷详情卷面上的题号：小题 id → 题号。原题号优先（照原卷录入），没有的按整卷顺序从 1 编；
+ * 与考试页的 `numberItems` 同一规则
+ */
+export function examItemNumbers(sections: { groups: { items: { id: number; source: { label: string | null } }[] }[] }[]): Map<number, string> {
+  const numbers = new Map<number, string>();
+  for (const s of sections)
+    for (const g of s.groups)
+      for (const it of g.items) {
+        const label = it.source.label?.trim();
+        numbers.set(it.id, label || String(numbers.size + 1));
+      }
+  return numbers;
+}
+
+/** 照原卷录入的题要不要核对：有待核对的说明，或答案是 AI 给的 */
+export const needsCheck = (item: ExamItem) => Boolean(item.source.doubt) || item.source.answerFrom === 'ai';

@@ -714,6 +714,64 @@ impl ExamRepository {
         Ok(())
     }
 
+    /// 照原卷录入：这组的插图（学习者在原卷上重新框过）
+    pub async fn set_group_figures_conn(
+        conn: &mut SqliteConnection,
+        group_id: Id,
+        figures: &[Figure],
+    ) -> AppResult<()> {
+        sqlx::query("UPDATE exam_groups SET figures = ? WHERE id = ?")
+            .bind((!figures.is_empty()).then(|| json(&figures)).transpose()?)
+            .bind(group_id)
+            .execute(&mut *conn)
+            .await?;
+        Ok(())
+    }
+
+    /// 改题组的名称、作答说明与每题分值（不动参数与题目）
+    pub async fn update_group_info_conn(
+        conn: &mut SqliteConnection,
+        group_id: Id,
+        type_name: &str,
+        instructions: &str,
+        points: f64,
+    ) -> AppResult<()> {
+        sqlx::query(
+            "UPDATE exam_groups SET type_name = ?, instructions = ?, points = ? WHERE id = ?",
+        )
+        .bind(type_name)
+        .bind(instructions)
+        .bind(points)
+        .bind(group_id)
+        .execute(&mut *conn)
+        .await?;
+        Ok(())
+    }
+
+    /// 题组所在的试卷
+    pub async fn group_exam(&self, group_id: Id) -> AppResult<Option<Id>> {
+        Ok(sqlx::query_scalar(
+            "SELECT s.exam_id FROM exam_groups g JOIN exam_sections s ON s.id = g.section_id
+             WHERE g.id = ?",
+        )
+        .bind(group_id)
+        .fetch_optional(self.pool.as_ref())
+        .await?)
+    }
+
+    /// 照原卷录入：一道题核对过了——清掉待核对，AI 给的答案记为学习者确认过
+    pub async fn resolve_item_conn(conn: &mut SqliteConnection, item_id: Id) -> AppResult<()> {
+        sqlx::query(
+            "UPDATE exam_items SET doubt = NULL,
+                 answer_from = CASE WHEN answer_from = 'ai' THEN 'user' ELSE answer_from END
+             WHERE id = ?",
+        )
+        .bind(item_id)
+        .execute(&mut *conn)
+        .await?;
+        Ok(())
+    }
+
     /// 照原卷录入：原卷上这组的题数和第一遍数的不一样时，以照抄的为准
     pub async fn set_group_count_conn(
         conn: &mut SqliteConnection,

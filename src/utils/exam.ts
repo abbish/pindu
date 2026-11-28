@@ -28,11 +28,11 @@ export function examFacts(e: Pick<ExamSummary, 'sectionCount' | 'itemCount' | 't
   return parts.join(' · ');
 }
 
-/** 状态：可以考 / 还有 N 组没出题（录入的试卷：没录好）/ 还没有结构 */
+/** 状态：已完成 / N 组待出题（录入的试卷：待录入）/ 待规划（录入中） */
 export function examStatusText(e: Pick<ExamSummary, 'status' | 'pendingGroups' | 'sectionCount' | 'origin'>): string {
-  if (e.status === 'ready') return '可以考';
+  if (e.status === 'ready') return '已完成';
   const transcribed = e.origin === 'transcribed';
   if (e.sectionCount === 0) return transcribed ? '录入中' : '待规划';
-  if (transcribed) return e.pendingGroups > 0 ? `还有 ${e.pendingGroups} 组没录好` : '待录入';
-  return e.pendingGroups > 0 ? `还有 ${e.pendingGroups} 组没出题` : '待出题';
+  const what = transcribed ? '待录入' : '待出题';
+  return e.pendingGroups > 0 ? `${e.pendingGroups} 组${what}` : what;
 }

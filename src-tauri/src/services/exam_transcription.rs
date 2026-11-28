@@ -356,6 +356,125 @@ fn item_texts(content: &ItemContent) -> Vec<String> {
     }
 }
 
+/// 题目文字开头重复的作答说明与原题号去掉（卷面上题号、说明另外显示）：
+/// 「Choose the best answer. 1. My belt is …」→「My belt is …」。纯数字题号只认带标点的写法（「1.」「1)」「(1)」），
+/// 免得把句子开头的数字当成题号
+pub(crate) fn clean_question_text(text: &str, instructions: &str, label: Option<&str>) -> String {
+    let mut s = text.trim();
+    let ins = instructions.trim();
+    if !ins.is_empty() {
+        if let Some(rest) = s.strip_prefix(ins) {
+            s = rest.trim_start();
+        }
+    }
+    if let Some(l) = label.map(str::trim).filter(|l| !l.is_empty()) {
+        // 题号前面还有一段：是作答说明的一部分（模型只抄了半句或多抄了中文）就连同去掉
+        if !ins.is_empty() {
+            for p in [
+                format!(" {l}. "),
+                format!(" {l}．"),
+                format!(" ({l}) "),
+                format!(" （{l}）"),
+            ] {
+                if let Some(at) = s.find(p.as_str()) {
+                    let head = s[..at].trim();
+                    if !head.is_empty() && (ins.contains(head) || head.contains(ins)) {
+                        s = s[at..].trim_start();
+                    }
+                    break;
+                }
+            }
+        }
+        let mut pats = vec![
+            format!("{l}."),
+            format!("{l}．"),
+            format!("{l})"),
+            format!("{l}）"),
+            format!("({l})"),
+            format!("（{l}）"),
+            format!("{l}、"),
+        ];
+        if !l.chars().all(|c| c.is_ascii_digit()) {
+            pats.push(format!("{l} "));
+        }
+        for p in pats {
+            if let Some(rest) = s.strip_prefix(p.as_str()) {
+                s = rest.trim_start();
+                break;
+            }
+        }
+    }
+    if s.is_empty() {
+        text.trim().to_string()
+    } else {
+        s.to_string()
+    }
+}
+
+/// 填空版式里，第一个空之前重复的作答说明、词库那几行去掉（界面另外显示说明与词库）
+pub(crate) fn clean_layout(layout: &str, instructions: &str, bank: &[String]) -> String {
+    let bank_words: std::collections::HashSet<String> =
+        bank.iter().map(|w| w.trim().to_lowercase()).collect();
+    let ins = instructions.trim();
+    let mut out = Vec::new();
+    let mut seen_blank = false;
+    for line in layout.lines() {
+        if !seen_blank && line.contains("[[") {
+            seen_blank = true;
+        }
+        if !seen_blank {
+            let t = line
+                .trim()
+                .trim_matches(|c| c == '|' || c == '*' || c == '#')
+                .trim();
+            let words: Vec<String> = t
+                .split(|c: char| c.is_whitespace() || c == ',' || c == '，' || c == '|' || c == '/')
+                .filter(|w| !w.is_empty())
+                .map(str::to_lowercase)
+                .collect();
+            let is_bank = !bank_words.is_empty()
+                && !words.is_empty()
+                && words.iter().all(|w| bank_words.contains(w));
+            let is_rule = !t.is_empty()
+                && t.chars()
+                    .all(|c| c == '-' || c == ':' || c == '|' || c == ' ');
+            if (!ins.is_empty() && t == ins) || is_bank || (is_rule && out.is_empty()) {
+                continue;
+            }
+        }
+        out.push(line);
+    }
+    let cleaned = out.join("\n").trim().to_string();
+    if cleaned.contains("[[") {
+        cleaned
+    } else {
+        layout.to_string()
+    }
+}
+
+/// 文章标题里带的作答说明去掉（「Part C Reading 阅读（Read and write T or F. 判断正误。）」→「Part C Reading 阅读」）
+pub(crate) fn clean_material_title(title: &str, instructions: &str) -> String {
+    let t = title.trim();
+    let ins = instructions.trim();
+    if ins.is_empty() || !t.contains(ins) {
+        return t.to_string();
+    }
+    let cleaned = t
+        .replace(&format!("（{ins}）"), "")
+        .replace(&format!("({ins})"), "")
+        .replace(ins, "");
+    let cleaned = cleaned
+        .trim()
+        .trim_end_matches(['（', '(', '：', ':', '-', '—'])
+        .trim()
+        .to_string();
+    if cleaned.is_empty() {
+        t.to_string()
+    } else {
+        cleaned
+    }
+}
+
 /// 去掉题干末尾写答案用的横线或括号（「… in a factory. ______」「…(   )」）；句子中间的空不动
 fn strip_answer_line(stem: &str) -> String {
     let mut s = stem.trim_end();
@@ -402,7 +521,7 @@ fn copied_group(
     total_pages: u32,
     last_attempt: bool,
 ) -> Result<CopiedGroup, String> {
-    let sub: GroupCopySubmission =
+    let mut sub: GroupCopySubmission =
         serde_json::from_value(details).map_err(|e| format!("提交的格式不对：{e}"))?;
     let type_name = &group.group.type_name;
     let mut notes = Vec::new();
@@ -463,42 +582,69 @@ fn copied_group(
     });
     let shared_options =
         matches!(&sub.params, GroupParams::Select { options, .. } if !options.is_empty());
+    // 卷面上题号、作答说明、词库另外显示，题目文字和版式里重复抄进来的去掉
+    let instructions = group.group.instructions.as_str();
+    if let GroupParams::Fill {
+        layout: Some(layout),
+        bank,
+        ..
+    } = &mut sub.params
+    {
+        *layout = clean_layout(layout, instructions, bank);
+    }
     let mut items: Vec<ItemDraft> = sub
         .items
         .into_iter()
-        .map(|it| ItemDraft {
-            // 写作、口语没有标准答案，不记答案来源（界面不要显示「答案是 AI 做的」）
-            source: ItemSource {
-                label: it
-                    .label
-                    .map(|l| l.trim().to_string())
-                    .filter(|l| !l.is_empty()),
-                figure: it.figure.filter(|f| figure_ok(f, total_pages)),
-                answer_from: match &it.answer {
-                    ItemAnswer::Write {} | ItemAnswer::Speak {} => None,
-                    _ => Some(match it.answer_from.as_deref() {
-                        Some("paper") => AnswerFrom::Paper,
-                        _ => AnswerFrom::Ai,
-                    }),
-                },
-                doubt: it
-                    .doubt
-                    .map(|d| d.trim().to_string())
-                    .filter(|d| !d.is_empty()),
-            },
-            content: match it.content {
+        .map(|it| {
+            let label = it
+                .label
+                .map(|l| l.trim().to_string())
+                .filter(|l| !l.is_empty());
+            let clean = |t: &str| clean_question_text(t, instructions, label.as_deref());
+            let content = match it.content {
                 // 判断题题干后面写答案的横线（「______」「(   )」）在电脑上没用
-                ItemContent::Select { stem, options } if shared_options => ItemContent::Select {
-                    stem: strip_answer_line(&stem),
+                ItemContent::Select { stem, options } => ItemContent::Select {
+                    stem: if shared_options {
+                        strip_answer_line(&clean(&stem))
+                    } else {
+                        clean(&stem)
+                    },
                     options,
                 },
+                ItemContent::Match { prompt } => ItemContent::Match {
+                    prompt: clean(&prompt),
+                },
+                ItemContent::Fill { blank, text } => ItemContent::Fill {
+                    blank,
+                    text: text.map(|t| clean(&t)),
+                },
                 other => other,
-            },
-            answer: it.answer,
-            explanation: it
-                .explanation
-                .map(|e| e.trim().to_string())
-                .filter(|e| !e.is_empty()),
+            };
+            // 写作、口语没有标准答案，不记答案来源（界面不要显示「答案是 AI 做的」）
+            let answer_from = match &it.answer {
+                ItemAnswer::Write {} | ItemAnswer::Speak {} => None,
+                _ => Some(match it.answer_from.as_deref() {
+                    Some("paper") => AnswerFrom::Paper,
+                    _ => AnswerFrom::Ai,
+                }),
+            };
+            ItemDraft {
+                source: ItemSource {
+                    label,
+                    figure: it.figure.filter(|f| figure_ok(f, total_pages)),
+                    answer_from,
+                    doubt: it
+                        .doubt
+                        .map(|d| d.trim().to_string())
+                        .filter(|d| !d.is_empty()),
+                },
+                content,
+                answer: it.answer,
+                explanation: it
+                    .explanation
+                    .map(|e| e.trim().to_string())
+                    .filter(|e| !e.is_empty()),
+            }
         })
         .collect();
     problems.extend(validate_items(&outline_group, &items));
@@ -560,7 +706,7 @@ fn copied_group(
                         ));
                     }
                 }
-                material = Some((m.title.trim().to_string(), sentences));
+                material = Some((clean_material_title(&m.title, instructions), sentences));
             }
         }
     }
@@ -583,6 +729,72 @@ fn copied_group(
         material,
         notes,
     })
+}
+
+/// 照原卷录入的文章或听力原文存进短文库（导入的材料，不翻译），返回短文编号
+async fn insert_material_passage(
+    conn: &mut sqlx::SqliteConnection,
+    exam_title: &str,
+    section: &ExamSectionDetail,
+    title: &str,
+    sentences: Vec<PassageSentence>,
+) -> AppResult<Id> {
+    let word_count = crate::services::passage_rules::english_word_count(&sentences);
+    let generated = GeneratedPassage {
+        title: title.trim().to_string(),
+        sentences,
+        target_words: Vec::new(),
+        word_count,
+        tags: Vec::new(),
+    };
+    let label = format!("试卷《{exam_title}》");
+    PassageRepository::insert_passage_conn(
+        conn,
+        &NewPassage {
+            origin: "imported",
+            source_label: Some(&label),
+            scene: Some(&format!(
+                "照原卷录入的{}材料（{}）",
+                section.skill.label(),
+                section.title
+            )),
+            level: "b1",
+            sources: &[],
+            model_name: None,
+            prompt_fingerprint: None,
+        },
+        &generated,
+    )
+    .await
+}
+
+/// 学习者贴进来的听力原文（已分好句）存成短文，返回短文编号
+pub async fn insert_script_passage(
+    conn: &mut sqlx::SqliteConnection,
+    exam_title: &str,
+    section: &ExamSectionDetail,
+    group_name: &str,
+    sentences: &[String],
+) -> AppResult<Id> {
+    let sentences = sentences
+        .iter()
+        .enumerate()
+        .map(|(i, en)| PassageSentence {
+            en: en.trim().to_string(),
+            zh: String::new(),
+            paragraph: i == 0,
+            start_ms: None,
+            end_ms: None,
+        })
+        .collect();
+    insert_material_passage(
+        conn,
+        exam_title,
+        section,
+        &format!("{group_name} · 听力原文"),
+        sentences,
+    )
+    .await
 }
 
 /// 录入任务的输入
@@ -1160,40 +1372,20 @@ impl ExamTranscriptionService {
         let mut tx = self.pool.begin().await?;
         let passage_id = match (shared, copied.material) {
             (Some(id), _) => Some(id),
-            (None, Some((title, sentences))) => {
-                let word_count = crate::services::passage_rules::english_word_count(&sentences);
-                let generated = GeneratedPassage {
-                    title: if title.is_empty() {
-                        group.group.type_name.clone()
+            (None, Some((title, sentences))) => Some(
+                insert_material_passage(
+                    &mut tx,
+                    &exam.summary.title,
+                    section,
+                    if title.is_empty() {
+                        &group.group.type_name
                     } else {
-                        title
+                        &title
                     },
                     sentences,
-                    target_words: Vec::new(),
-                    word_count,
-                    tags: Vec::new(),
-                };
-                let label = format!("试卷《{}》", exam.summary.title);
-                let id = PassageRepository::insert_passage_conn(
-                    &mut tx,
-                    &NewPassage {
-                        origin: "imported",
-                        source_label: Some(&label),
-                        scene: Some(&format!(
-                            "照原卷录入的{}材料（{}）",
-                            section.skill.label(),
-                            section.title
-                        )),
-                        level: "b1",
-                        sources: &[],
-                        model_name: None,
-                        prompt_fingerprint: None,
-                    },
-                    &generated,
                 )
-                .await?;
-                Some(id)
-            }
+                .await?,
+            ),
             (None, None) => None,
         };
         if let Some(passage_id) = passage_id {

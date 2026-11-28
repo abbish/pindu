@@ -7,6 +7,7 @@ import { ExamMarkdown } from './ExamMarkdown';
 import { GroupHeader } from './GroupView';
 import { ItemNumber, MatchBank, itemDomId } from './ItemViews';
 import { RecordingPlayer } from './RecordingPlayer';
+import { ExamFigure } from './ExamFigure';
 import { answerText, formatScore, itemsByBlank, orderedSegments, responseText, scoreState, selectOptions, splitBlanks } from './paper';
 
 export interface ReviewGroupProps {
@@ -102,10 +103,13 @@ const FeedbackView: React.FC<{ feedback: ResponseFeedback | null | undefined }> 
   );
 };
 
-const ItemShell: React.FC<{ item: PaperItem; n: string | undefined; view: ExamResponseView | undefined; points: number; children: React.ReactNode }> = ({ item, n, view, points, children }) => (
+const ItemShell: React.FC<{ item: PaperItem; n: string | undefined; view: ExamResponseView | undefined; points: number; figureInside?: boolean; children: React.ReactNode }> = ({ item, n, view, points, figureInside, children }) => (
   <div id={itemDomId(item.id)} className="flex scroll-mt-24 items-start gap-3">
     <ItemNumber n={n} className="mt-0.5" />
-    <div className="flex min-w-0 flex-1 flex-col gap-2">{children}</div>
+    <div className="flex min-w-0 flex-1 flex-col gap-2">
+      {item.figure && !figureInside && <ExamFigure figure={item.figure} />}
+      {children}
+    </div>
     <ScoreTag view={view} points={points} />
   </div>
 );
@@ -193,6 +197,7 @@ export const ReviewGroup: React.FC<ReviewGroupProps> = ({ attemptId, group, numb
             detail = (
               <>
                 <p className="select-text">{content.stem}</p>
+                {item.figure && <ExamFigure figure={item.figure} />}
                 <ChoiceList options={selectOptions(params, content)} chosen={chosen} multi={params.multi} inline={params.options.length > 0} correct={correct} />
                 {chosen.length === 0 && <p className="text-sm text-muted-foreground">没有作答</p>}
               </>
@@ -265,7 +270,7 @@ export const ReviewGroup: React.FC<ReviewGroupProps> = ({ attemptId, group, numb
             );
           }
           return (
-            <ItemShell key={item.id} item={item} n={numbers.get(item.id)} view={view} points={group.points}>
+            <ItemShell key={item.id} item={item} n={numbers.get(item.id)} view={view} points={group.points} figureInside={content.prototype === 'select'}>
               {detail}
               <Explanation text={answer?.explanation} />
             </ItemShell>

@@ -8,7 +8,7 @@ use crate::services::exam::{self, ExamService};
 use crate::types::exam::{
     AddExamQuestionSetRequest, CreateExamRequest, ExamDetail, ExamSource, ExamSourcePage,
     ExamSummary, PrototypeInfo, SaveExamOutlineRequest, UpdateExamDirectionRequest,
-    UpdateExamInfoRequest, UpdateExamItemRequest,
+    UpdateExamGroupRequest, UpdateExamInfoRequest, UpdateExamItemRequest,
 };
 use sqlx::SqlitePool;
 use std::sync::Arc;
@@ -180,6 +180,37 @@ pub async fn update_exam_item(
     );
     let result = service(&app).update_item(&request).await;
     finish(&logger, "update_exam_item", result)
+}
+
+/// 照原卷录入：这几道题核对过了（清掉待核对，AI 给的答案记为确认过）
+#[tauri::command]
+pub async fn resolve_exam_items(app: AppHandle, item_ids: Vec<i64>) -> AppResult<ExamDetail> {
+    let logger = app.state::<Logger>();
+    logger.api_request(
+        "resolve_exam_items",
+        Some(&format!("items: {}", item_ids.len())),
+    );
+    let result = service(&app).resolve_items(&item_ids).await;
+    finish(&logger, "resolve_exam_items", result)
+}
+
+/// 改一个题组（不动题目）：题型名称、作答说明、每题分值；可以补听力原文、改插图
+#[tauri::command]
+pub async fn update_exam_group(
+    app: AppHandle,
+    request: UpdateExamGroupRequest,
+) -> AppResult<ExamDetail> {
+    let logger = app.state::<Logger>();
+    logger.api_request(
+        "update_exam_group",
+        Some(&format!(
+            "group_id: {}, script: {} chars",
+            request.group_id,
+            request.script.as_deref().map(str::len).unwrap_or(0)
+        )),
+    );
+    let result = service(&app).update_group(&request).await;
+    finish(&logger, "update_exam_group", result)
 }
 
 /// 删一组题

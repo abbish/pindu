@@ -316,6 +316,8 @@ async fn item_edits_must_keep_the_group_valid() {
         .update_item(&UpdateExamItemRequest {
             item_id: choice.id,
             item: edited.clone(),
+            resolved: false,
+            clear_figure: false,
         })
         .await
         .unwrap();
@@ -329,6 +331,8 @@ async fn item_edits_must_keep_the_group_valid() {
         .update_item(&UpdateExamItemRequest {
             item_id: choice.id,
             item: bad,
+            resolved: false,
+            clear_figure: false,
         })
         .await
         .unwrap_err();
@@ -395,6 +399,8 @@ async fn transcribed_item_source_is_saved_and_kept_on_edit() {
         .update_item(&UpdateExamItemRequest {
             item_id: item.id,
             item: same_answer,
+            resolved: false,
+            clear_figure: false,
         })
         .await
         .unwrap();
@@ -426,6 +432,8 @@ async fn transcribed_item_source_is_saved_and_kept_on_edit() {
         .update_item(&UpdateExamItemRequest {
             item_id: item.id,
             item: changed,
+            resolved: false,
+            clear_figure: false,
         })
         .await
         .unwrap();

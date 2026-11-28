@@ -100,6 +100,37 @@ pub struct UpdateExamItemArgs {
     pub item_id: i64,
     /// { "content": {...}, "answer": {...}, "explanation"?: "…" } in the group's prototype, see exam_prototypes
     pub item: Value,
+    /// Transcribed exams: true when the learner has told you the correct content and you fixed it from that — clears the "to check" mark (doubt) and records the answer as confirmed
+    #[serde(default)]
+    pub resolved: bool,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct TranscribeExamArgs {
+    /// File names of attachments in this conversation (PDF, scanned images, photos, Word), as shown in 〔附件：…〕, in page order
+    pub files: Vec<String>,
+    /// Exam title; empty = the title printed on the paper
+    #[serde(default)]
+    pub title: Option<String>,
+    /// What the learner said about the paper, e.g. "the answers are on the last page", "skip page 3"
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RetranscribeArgs {
+    pub exam_id: i64,
+    /// Question groups to copy again from the original paper (ids from get_exam)
+    pub group_ids: Vec<i64>,
+    /// What was wrong, in the learner's words, e.g. "question 5 options are mixed up"
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ConfirmExamItemsArgs {
+    /// Question ids (from get_exam) the learner checked against the original paper and confirmed as correct
+    pub item_ids: Vec<i64>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -199,6 +230,11 @@ fn exam_data(exam: &ExamDetail) -> Value {
         "totalScore": exam.summary.total_score,
         "timeLimitSec": exam.summary.time_limit_sec,
         "scale": exam.scale,
+        // 照原卷录入：来源、录入说明、要核对的（每道题的 source 里有原题号、doubt 待核对、answerFrom 答案来源）
+        "origin": exam.summary.origin,
+        "sourceNote": exam.source_note,
+        "sourcePages": exam.source_pages,
+        "toCheck": exam.sections.iter().flat_map(|s| &s.groups).flat_map(|g| &g.items).filter(|i| i.source.doubt.is_some() || i.source.answer_from == Some(crate::types::exam::AnswerFrom::Ai)).count(),
         "sections": exam.sections,
     })
 }
@@ -429,6 +465,8 @@ impl PinduTools {
         let request = UpdateExamItemRequest {
             item_id: args.item_id,
             item,
+            resolved: args.resolved,
+            clear_figure: false,
         };
         match crate::handlers::update_exam_item(self.app.clone(), request).await {
             Ok(exam) => done(
@@ -539,6 +577,103 @@ impl PinduTools {
                 )
             }
             Err(e) => failed("没能读样卷", e),
+        }
+    }
+
+    #[tool(
+        description = "Turns a paper the learner attached to this conversation (scanned pages, photos, PDF, Word) into an electronic mock exam EXACTLY as printed, in the background: sections, instructions, question numbers, questions, options, passages, word banks and pictures are copied, nothing is added or rewritten; answers come from the paper's answer key, or are worked out and marked for checking when the paper has none. Use it when the learner wants the paper itself (录入 / 转成电子版 / 原样). Do not plan or generate questions for it afterwards. You get a notice when it is done; then read get_exam and tell the learner what was recorded, what was left out (sourceNote) and how many questions need checking (toCheck), and open_page (target exam) so they can compare it with the original paper.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    async fn transcribe_exam(
+        &self,
+        Parameters(args): Parameters<TranscribeExamArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let Some(conversation) = crate::mcp::job_notice::current_conversation() else {
+            return failed(
+                "没能录入原卷",
+                AppError::ValidationError("找不到这个对话的附件".to_string()),
+            );
+        };
+        let paths = match crate::handlers::agent_paths(&self.app) {
+            Ok(p) => p,
+            Err(e) => return failed("没能录入原卷", e),
+        };
+        let mut files = Vec::new();
+        for name in &args.files {
+            match crate::services::tutor_chat::attachment_path(&paths, &conversation, name) {
+                Ok(p) => files.push(p.to_string_lossy().into_owned()),
+                Err(e) => return failed("没能录入原卷", e),
+            }
+        }
+        let request = crate::types::exam::StartExamTranscriptionRequest {
+            files,
+            title: args.title,
+            note: args.note,
+            exam_id: None,
+            group_ids: Vec::new(),
+            group_note: None,
+        };
+        match crate::handlers::start_exam_transcription(self.app.clone(), request).await {
+            Ok(job) => {
+                crate::mcp::job_notice::track(&job, true);
+                done(
+                    json!({ "jobId": job, "note": "Transcribing runs in the background; you will get a notice when it finishes. Then read get_exam." }),
+                    format!("后台在录入原卷（{} 个文件）", args.files.len()),
+                    None,
+                )
+            }
+            Err(e) => failed("没能录入原卷", e),
+        }
+    }
+
+    #[tool(
+        description = "Copies some question groups of a transcribed exam again from the original paper, in the background (e.g. a group that failed, or one the learner says is wrong). Put what was wrong in note.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    async fn retranscribe_exam_groups(
+        &self,
+        Parameters(args): Parameters<RetranscribeArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let request = crate::types::exam::StartExamTranscriptionRequest {
+            files: Vec::new(),
+            title: None,
+            note: None,
+            exam_id: Some(args.exam_id),
+            group_ids: args.group_ids.clone(),
+            group_note: args.note,
+        };
+        match crate::handlers::start_exam_transcription(self.app.clone(), request).await {
+            Ok(job) => {
+                crate::mcp::job_notice::track(&job, true);
+                done(
+                    json!({ "jobId": job }),
+                    format!("后台在重新录入 {} 组题", args.group_ids.len()),
+                    None,
+                )
+            }
+            Err(e) => failed("没能重新录入", e),
+        }
+    }
+
+    #[tool(
+        description = "Marks questions of a transcribed exam as checked, after the learner compared them with the original paper and said they are right: clears their \"to check\" note and records answers that you worked out as confirmed.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    async fn confirm_exam_items(
+        &self,
+        Parameters(args): Parameters<ConfirmExamItemsArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        match crate::handlers::resolve_exam_items(self.app.clone(), args.item_ids.clone()).await {
+            Ok(exam) => done(
+                json!({ "examId": exam.summary.id, "confirmed": args.item_ids.len() }),
+                format!(
+                    "确认了试卷《{}》里的 {} 道题",
+                    exam.summary.title,
+                    args.item_ids.len()
+                ),
+                None,
+            ),
+            Err(e) => failed("没能确认题目", e),
         }
     }
 

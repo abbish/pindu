@@ -459,6 +459,8 @@ pub fn run() {
                 delete_passage,
                 get_exam_prototypes,
                 get_exam_source,
+                resolve_exam_items,
+                update_exam_group,
                 get_exams,
                 get_exam,
                 create_exam,

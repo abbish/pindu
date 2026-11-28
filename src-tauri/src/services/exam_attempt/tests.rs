@@ -270,23 +270,27 @@ async fn submitting_without_subjective_answers_grades_at_once() {
     let done = svc.submit(attempt.brief.id).await.unwrap();
     assert_eq!(done.brief.status, "graded");
     assert_eq!(done.brief.score, Some(2.0));
-    // 改题不影响已出的成绩
+    // 考过的题不能改答案（以前的成绩按原来的答案判）；改题干不影响已出的成绩
     let exams = ExamService::new(pool.clone(), test_logger());
-    exams
-        .update_item(&UpdateExamItemRequest {
-            item_id: a,
-            item: ItemDraft {
-                content: ItemContent::Select {
-                    stem: "A2".into(),
-                    options: vec![],
-                },
-                answer: ItemAnswer::Select { correct: vec![1] },
-                explanation: None,
-                source: Default::default(),
+    let edit = |correct: usize| UpdateExamItemRequest {
+        item_id: a,
+        item: ItemDraft {
+            content: ItemContent::Select {
+                stem: "A2".into(),
+                options: vec![],
             },
-        })
-        .await
-        .unwrap();
+            answer: ItemAnswer::Select {
+                correct: vec![correct],
+            },
+            explanation: None,
+            source: Default::default(),
+        },
+        resolved: false,
+        clear_figure: false,
+    };
+    let err = exams.update_item(&edit(1)).await.unwrap_err();
+    assert!(err.to_string().contains("已经考过"), "{err}");
+    exams.update_item(&edit(0)).await.unwrap();
     assert_eq!(
         svc.get(attempt.brief.id).await.unwrap().brief.score,
         Some(2.0)

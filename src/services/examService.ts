@@ -21,6 +21,7 @@ import type {
   StartExamPlanningRequest,
   StartExamTranscriptionRequest,
   UpdateExamDirectionRequest,
+  UpdateExamGroupRequest,
   UpdateExamInfoRequest,
   UpdateExamItemRequest,
 } from '../types/exam';
@@ -70,6 +71,16 @@ class ExamService extends BaseService {
   /** 改一道题 */
   async updateItem(request: UpdateExamItemRequest): Promise<ApiResult<ExamDetail>> {
     return this.executeWithLoading(() => this.client.invoke<ExamDetail>('update_exam_item', { request }));
+  }
+
+  /** 照原卷录入：这几道题核对过了 */
+  async resolveItems(itemIds: number[]): Promise<ApiResult<ExamDetail>> {
+    return this.executeWithLoading(() => this.client.invoke<ExamDetail>('resolve_exam_items', { itemIds }));
+  }
+
+  /** 改一个题组（名称、作答说明、分值；听力原文、插图） */
+  async updateGroup(request: UpdateExamGroupRequest): Promise<ApiResult<ExamDetail>> {
+    return this.executeWithLoading(() => this.client.invoke<ExamDetail>('update_exam_group', { request }));
   }
 
   /** 删一组题（部分里没题了连同部分删掉） */

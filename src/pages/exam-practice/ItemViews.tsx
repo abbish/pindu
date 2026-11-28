@@ -8,6 +8,7 @@ import { cn } from '@/lib/utils';
 import type { BankOption, GroupParams, ItemResponse, PaperGroup, PaperItem } from '@/types/exam';
 import { ChoiceList } from './ChoiceList';
 import { ExamMarkdown } from './ExamMarkdown';
+import { ExamFigure } from './ExamFigure';
 import {
   countWords,
   currentOrder,
@@ -50,10 +51,14 @@ export const ItemNumber: React.FC<{ n: string | undefined; answered?: boolean; c
 );
 
 /** 一道小题的外框：题号 + 内容 */
-const ItemRow: React.FC<{ item: PaperItem; n: string | undefined; answered: boolean; children: React.ReactNode }> = ({ item, n, answered, children }) => (
+/** figureInside：插图由题目自己放（选择题放在题干和选项之间，像卷面） */
+const ItemRow: React.FC<{ item: PaperItem; n: string | undefined; answered: boolean; figureInside?: boolean; children: React.ReactNode }> = ({ item, n, answered, figureInside, children }) => (
   <div id={itemDomId(item.id)} className="flex scroll-mt-24 items-start gap-3">
     <ItemNumber n={n} answered={answered} className="mt-0.5" />
-    <div className="flex min-w-0 flex-1 flex-col gap-2">{children}</div>
+    <div className="flex min-w-0 flex-1 flex-col gap-2">
+      {item.figure && !figureInside && <ExamFigure figure={item.figure} />}
+      {children}
+    </div>
   </div>
 );
 
@@ -70,8 +75,9 @@ export const SelectGroupView: React.FC<GroupAnswerProps> = ({ group, numbers, re
         const r = responses[item.id];
         const chosen = r?.prototype === 'select' ? r.chosen : [];
         return (
-          <ItemRow key={item.id} item={item} n={numbers.get(item.id)} answered={chosen.length > 0}>
+          <ItemRow key={item.id} item={item} n={numbers.get(item.id)} answered={chosen.length > 0} figureInside>
             <p className="select-text">{item.content.stem}</p>
+            {item.figure && <ExamFigure figure={item.figure} />}
             <ChoiceList
               options={selectOptions(params, item.content)}
               chosen={chosen}
@@ -247,9 +253,12 @@ export const FillGroupView: React.FC<GroupAnswerProps> = ({ group, numbers, resp
             const text = item.content.text ?? `[[${item.content.blank}]]`;
             const parts = splitBlanks(text);
             return (
-              <p key={item.id} className="leading-loose select-text">
-                {parts.map((part, j) => (part.kind === 'text' ? <React.Fragment key={j}>{part.text}</React.Fragment> : <React.Fragment key={j}>{blank(part.n)}</React.Fragment>))}
-              </p>
+              <div key={item.id} className="flex flex-col gap-2">
+                {item.figure && <ExamFigure figure={item.figure} />}
+                <p className="leading-loose select-text">
+                  {parts.map((part, j) => (part.kind === 'text' ? <React.Fragment key={j}>{part.text}</React.Fragment> : <React.Fragment key={j}>{blank(part.n)}</React.Fragment>))}
+                </p>
+              </div>
             );
           })}
         </div>

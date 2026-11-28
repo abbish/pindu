@@ -40,7 +40,7 @@ const EXAM_SORTS: SortOption<ExamSummary>[] = [
 
 const STATUS_FILTERS = [
   ['all', '全部状态'],
-  ['ready', '可以考'],
+  ['ready', '已完成'],
   ['draft', '未完成'],
 ] as const;
 
@@ -94,7 +94,7 @@ const ExamCard: React.FC<{ exam: ExamSummary; onNavigate: NavigateFn; onDelete: 
 };
 
 /**
- * 素材库 · 试卷库：顶部统计（试卷 / 题目 / 可以考）+ 搜索 / 标签 / 状态 / 来源筛选 + 排序 + 试卷卡片网格（与短文库等素材库首页同一模式）。
+ * 素材库 · 试卷库：顶部统计（试卷 / 题目 / 已完成）+ 搜索 / 标签 / 状态 / 来源筛选 + 排序 + 试卷卡片网格（与短文库等素材库首页同一模式）。
  * 新建：AI 出卷，或照原卷录入（D91）。
  */
 export const ExamLibraryPage: React.FC<ExamLibraryPageProps> = ({ tagId, onNavigate }) => {
@@ -142,7 +142,7 @@ export const ExamLibraryPage: React.FC<ExamLibraryPageProps> = ({ tagId, onNavig
   const metrics = [
     { label: '试卷', value: exams?.length ?? 0, unit: '份', icon: ClipboardCheck },
     { label: '题目', value: (exams ?? []).reduce((sum, e) => sum + e.itemCount, 0), unit: '道', icon: ListChecks },
-    { label: '可以考', value: (exams ?? []).filter((e) => e.status === 'ready').length, unit: '份', icon: Play },
+    { label: '已完成', value: (exams ?? []).filter((e) => e.status === 'ready').length, unit: '份', icon: Play },
   ];
   const create = () => onNavigate('create-exam', { mode: 'generate' });
   const transcribe = () => onNavigate('create-exam', { mode: 'transcribe' });
