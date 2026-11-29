@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import { GraduationCap } from 'lucide-react';
-import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import type { DialogueUse } from '@/types/dialogue';
 import { markUses, type CallLine } from '@/utils/callSpeech';
@@ -73,7 +72,7 @@ const StudentText: React.FC<{ text: string; uses: DialogueUse[] }> = ({ text, us
 
 /**
  * 通话画面：中间是 AI 老师的头像、状态与声波；下面是字幕（最近几句，最新的一句最大，老师的话下面配中文）。
- * 请学生跟读时，字幕上方标出要读的那句；老师给了回答开头时列在字幕下面。
+ * 接通以前（老师第一句出声前）头像外一圈轻轻闪，像在等对方接电话；老师给了回答开头时列在字幕下面。
  */
 export const CallStage: React.FC<{
   status: CallStatus;
@@ -81,20 +80,17 @@ export const CallStage: React.FC<{
   lines: CallLine[];
   uses: DialogueUse[];
   subtitles: boolean;
-  /** 老师请学生读的那句 */
-  reading: string | null;
   suggestions: string[];
-  /** 不读这句（交回给老师「跳过了」） */
-  onSkipReading: () => void;
   /** 一闪而过的提示（没听清、模型没下载等） */
   note: string | null;
-}> = ({ status, level, lines, uses, subtitles, reading, onSkipReading, suggestions, note }) => {
+}> = ({ status, level, lines, uses, subtitles, suggestions, note }) => {
   const recent = lines.filter((l) => (l.who === 'teacher' ? l.en : l.text)).slice(-VISIBLE_LINES);
   return (
     <div className="flex h-full flex-col items-center px-6">
       <div className="flex flex-1 flex-col items-center justify-center gap-4 pt-6">
         <div className="relative">
           {status === 'speaking' && <span className="absolute inset-0 animate-ping rounded-full bg-primary/20" />}
+          {status === 'connecting' && <span className="absolute -inset-3 animate-pulse rounded-full border-2 border-primary/40" />}
           <span
             className={cn(
               'relative flex size-32 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg transition-shadow',
@@ -112,15 +108,6 @@ export const CallStage: React.FC<{
       </div>
 
       <div className="flex w-full max-w-3xl flex-col items-center gap-3 pb-6" aria-live="polite">
-        {reading && (
-          <div className="flex flex-col items-center gap-1 rounded-xl border border-primary/40 bg-primary/5 px-5 py-3 text-center">
-            <span className="text-xs text-muted-foreground">跟读</span>
-            <span className="select-text text-xl font-medium">{reading}</span>
-            <Button variant="ghost" size="sm" className="mt-1 h-7 text-muted-foreground" onClick={onSkipReading}>
-              跳过
-            </Button>
-          </div>
-        )}
         {subtitles &&
           recent.map((line, i) => {
             const current = i === recent.length - 1;

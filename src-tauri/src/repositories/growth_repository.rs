@@ -157,7 +157,8 @@ impl GrowthRepository {
                  FROM exam_attempts ea
                  WHERE ea.status != 'in_progress' AND ea.plan_id IS NULL AND ea.submitted_at IS NOT NULL
                  UNION ALL
-                 SELECT started_at, active_ms FROM dialogue_sessions WHERE active_ms > 0
+                 -- 对话练习按每一段交来的时刻记（089）：跨过午夜的通话、第二天补的小结各记各的那天
+                 SELECT at, active_ms FROM dialogue_time
                  UNION ALL
                  -- 已删除 / 清零的记录留下的时长（087，D93）：原记录已经不在，不会重复
                  SELECT at, active_ms FROM growth_archive WHERE active_ms > 0
@@ -516,6 +517,7 @@ mod tests {
             "growth_archive_pronunciation",
             "growth_archive_exam_attempt",
             "growth_archive_dialogue",
+            "growth_archive_dialogue_time",
             "word_progress_vocab_completed",
             "word_progress_vocab_inserted",
         ] {
@@ -619,5 +621,53 @@ mod tests {
         let time = GrowthRepository::new(pool).daily_time().await.unwrap();
         assert_eq!(time.len(), 1, "{time:?}");
         assert_eq!(time[0].1, 900_000);
+    }
+
+    /// 对话练习的时长按每段交来的那天记（跨过午夜、第二天补小结的分开算），删掉练习后归档里还是按天、不重复（089）
+    #[tokio::test]
+    async fn dialogue_time_counts_on_the_day_it_was_spent() {
+        let pool = crate::test_support::memory_pool().await;
+        let repo = crate::repositories::dialogue_repository::DialogueRepository::new(pool.clone());
+        repo.insert(&crate::repositories::dialogue_repository::NewDialogue {
+            id: "d1",
+            kind: "word_book",
+            ref_id: 1,
+            title: "t",
+            mode: "auto",
+            targets: &[],
+        })
+        .await
+        .unwrap();
+        // 开始那天 3 分钟，两天后补小结时 1 分钟（隔 48 小时，任何时区都是不同的两天）
+        assert!(repo
+            .add_time("d1", 180_000, "2026-11-20T02:00:00.000Z")
+            .await
+            .unwrap());
+        assert!(repo
+            .add_time("d1", 60_000, "2026-11-22T02:00:00.000Z")
+            .await
+            .unwrap());
+        assert!(!repo
+            .add_time("nope", 1000, "2026-11-22T02:00:00.000Z")
+            .await
+            .unwrap());
+        let growth = GrowthRepository::new(pool.clone());
+        let days = |t: Vec<(String, i64)>| t.into_iter().map(|(_, ms)| ms).collect::<Vec<_>>();
+        assert_eq!(
+            days(growth.daily_time().await.unwrap()),
+            vec![180_000, 60_000]
+        );
+        let total: i64 =
+            sqlx::query_scalar("SELECT active_ms FROM dialogue_sessions WHERE id = 'd1'")
+                .fetch_one(pool.as_ref())
+                .await
+                .unwrap();
+        assert_eq!(total, 240_000, "总数照样加");
+        exec(&pool, "DELETE FROM dialogue_sessions WHERE id = 'd1'").await;
+        assert_eq!(
+            days(growth.daily_time().await.unwrap()),
+            vec![180_000, 60_000],
+            "删掉以后按天归档，不重复"
+        );
     }
 }

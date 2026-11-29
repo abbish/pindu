@@ -3,18 +3,20 @@
  * - 开场消息（给 AI 的素材与目标词，〔对话练习开始〕开头）不显示；
  * - 学生每句后面附的「〔练习状态〕」（给 AI 看的）去掉；
  * - 学生点「给我提示」「结束」发的请求（〔学生点了…〕）显示成一行提示，不当成学生说的话；
- * - 练习工具（mcp__dialogue__*）不显示成步骤：它们的结果体现在词卡、卡片和小结上。
+ * - 练习工具（记录、读资料；以前的练习里叫 mcp__dialogue__*）不显示成步骤：它们的结果体现在词卡、卡片和小结上。
  * 标记与后端 `services::dialogue` 的 START_MARKER / STATUS_MARKER / ACTION_MARKER 一致。
  */
 import type { PiMessage, PiUserMessage } from '../types/tutor';
-import type { DialogueSession, DialogueUse, DialogueVerdict } from '../types/dialogue';
-import { toTurns, type TranscriptState, type ViewStep, type ViewTurn } from './tutorTranscript';
+import type { DialogueSession, DialogueTarget, DialogueUse, DialogueVerdict } from '../types/dialogue';
+import { toTurns, type TranscriptState, type ViewTurn } from './tutorTranscript';
 
 export const START_MARKER = '〔对话练习开始〕';
 export const STATUS_MARKER = '〔练习状态〕';
 export const ACTION_MARKER = '〔学生点了';
-/** 练习工具在 pi 里的前缀 */
-const DIALOGUE_TOOL = 'mcp__dialogue__';
+/** 练习工具（与 agent/src/tools/dialogue.ts 的 DIALOGUE_PRACTICE_TOOLS 一致）；以前的练习直接用练习服务的 mcp__dialogue__*，
+ * 还有已经去掉的跟读 ask_to_read */
+const PRACTICE_TOOLS = new Set(['review_word_use', 'give_feedback', 'note_new_word', 'finish_practice', 'practice_status', 'read_material', 'search_material', 'ask_to_read']);
+const isPracticeTool = (tool: string) => PRACTICE_TOOLS.has(tool) || tool.startsWith('mcp__dialogue__');
 
 const userTextOf = (m: PiUserMessage): string =>
   typeof m.content === 'string'
@@ -69,16 +71,13 @@ export function dialogueTurns(state: TranscriptState): ViewTurn[] {
   });
   return turns.map((turn) => {
     if (turn.role !== 'agent') return turn;
-    // 练习工具与跟读（ask_to_read，显示成跟读卡片）不显示成步骤
-    const keep = (tool: string) => !tool.startsWith(DIALOGUE_TOOL) && tool !== 'ask_to_read';
-    // 跟读做完后在对话里留一行（读了哪句 / 跳过了），卡片收起后也看得到
-    const readLines = (steps: ViewStep[]) =>
-      steps.filter((st) => st.tool === 'ask_to_read' && st.status !== 'running').map((st) => ({ kind: 'text' as const, key: `read-${st.id}`, text: `> ${st.label}` }));
+    // 练习工具不显示成步骤
+    const keep = (tool: string) => !isPracticeTool(tool);
     return {
       ...turn,
       steps: turn.steps.filter((s) => keep(s.tool)),
       items: turn.items
-        .flatMap((item) => (item.kind === 'steps' ? [...readLines(item.steps), { ...item, steps: item.steps.filter((s) => keep(s.tool)) }] : [item]))
+        .map((item) => (item.kind === 'steps' ? { ...item, steps: item.steps.filter((s) => keep(s.tool)) } : item))
         .filter((item) => item.kind !== 'steps' || item.steps.length > 0),
     };
   });
@@ -97,7 +96,7 @@ export function latestRecord(state: TranscriptState, current: DialogueSession | 
     if (!record || (current && record.id !== current.id)) return;
     if (!best || record.updatedAt > best.updatedAt) best = record;
   };
-  for (const m of state.messages) if (m.role === 'toolResult' && m.toolName.startsWith(DIALOGUE_TOOL)) consider(recordOf(m.details));
+  for (const m of state.messages) if (m.role === 'toolResult' && isPracticeTool(m.toolName)) consider(recordOf(m.details));
   for (const t of Object.values(state.tools)) consider(recordOf(t.details));
   return best;
 }
@@ -124,9 +123,11 @@ export function wordsOf(text: string): string[] {
 }
 
 const CJK = /[\u3400-\u9fff\uff00-\uffef\u3000-\u303f]/;
+const CJK_RUN = /[\u3400-\u9fff\uff00-\uffef\u3000-\u303f]+/g;
 
 /**
- * 朗读老师的话：只读英文——去掉 Markdown 记号、括号里的中文提示、整行是中文的说明；没有英文时为空
+ * 朗读老师的话：只读英文——去掉 Markdown 记号、括号里的中文提示、整行是中文的说明，
+ * 英文行里夹的中文、〔…〕之类的标记也不读（英文语音会把它们念出来）；没有英文时为空
  */
 export function speakableText(markdown: string): string {
   return markdown
@@ -135,6 +136,8 @@ export function speakableText(markdown: string): string {
       line
         // 括号里的中文提示：（你今天是来参观的吗？）/ (今天…)
         .replace(/[（(][^（()）]*[）)]/g, (m) => (CJK.test(m) ? ' ' : m))
+        // 程序的标记（〔跟读〕〔练习状态〕之类）
+        .replace(/[〔【[][^〕】\]]*[〕】\]]/g, (m) => (CJK.test(m) ? ' ' : m))
         .replace(/[*_`#>~]/g, '')
         .replace(/^\s*[-•]\s+/, '')
         .replace(/\s+/g, ' ')
@@ -146,29 +149,52 @@ export function speakableText(markdown: string): string {
       const cjk = [...line].filter((c) => CJK.test(c)).length;
       return letters > 0 && letters >= cjk;
     })
+    // 英文行里夹的中文：不读
+    .map((line) =>
+      line
+        // 全角标点换成半角（！？，。），再去掉中文
+        .replace(/[！-～]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+        .replace(/。/g, '.')
+        .replace(CJK_RUN, ' ')
+        .replace(/\s+/g, ' ')
+        .replace(/\s+([,.!?;:])/g, '$1')
+        // 去掉中文以后留在开头的标点（「跟读：I like…」）
+        .replace(/^[\s,.!?;:]+/, '')
+        .trim()
+    )
+    .filter(Boolean)
     .join(' ')
     .trim();
 }
 
-/** AI 老师请学生读一句（ask_to_read）：提问标题的开头（与 agent/src/tools/dialogue.ts 的 READ_MARKER 一致） */
-export const READ_MARKER = '〔跟读〕';
-
-/** 这个提问是请学生读一句吗：是的话返回要读的句子 */
-export function readSentence(title: string): string | null {
-  return title.startsWith(READ_MARKER) ? title.slice(READ_MARKER.length).trim() : null;
+/** 优先练的词；以前的练习没有标记，全部算（同后端 `services::dialogue::focus_of`） */
+export function focusOf(targets: DialogueTarget[]): DialogueTarget[] {
+  return targets.some((t) => t.focus) ? targets.filter((t) => t.focus) : targets;
 }
 
 /**
- * 跟读的结果 → 交回给 AI 老师的一句话：总分、读得不太准的词（分数最低的几个）；没评分时说明原因
- * @param score 总分（没评分为 null）
- * @param words 每个词的分数（不在词典里的不算）
+ * 小结与记录里列的词：优先练的（用没用上都列）+ 素材里别的用上了的词；素材的词很多时其余不列。
+ * 返回列出的词、用上了几个（素材里全部的词）、优先练的用上几个 / 几个
  */
-export function readReply(score: number | null, words: { word: string; known: boolean; score: number | null }[], unscored?: string): string {
-  if (score === null) return unscored ?? '学生读了，但这次没能评分';
-  const weak = words
-    .filter((w) => w.known && w.score !== null && w.score < 70)
-    .sort((a, b) => (a.score ?? 0) - (b.score ?? 0))
-    .slice(0, 3)
-    .map((w) => `${w.word} ${Math.round(w.score ?? 0)}`);
-  return `总分 ${Math.round(score)}（满分 100）${weak.length > 0 ? `；读得不太准的词：${weak.join('、')}` : '；每个词都读得不错'}`;
+export function practiceWords(
+  targets: DialogueTarget[],
+  uses: DialogueUse[]
+): { words: DialogueTarget[]; used: number; focusUsed: number; focusTotal: number } {
+  const usedSet = new Set(uses.map((u) => u.word));
+  const focus = focusOf(targets);
+  const focusSet = new Set(focus.map((t) => t.word));
+  const others = targets.filter((t) => !focusSet.has(t.word) && usedSet.has(t.word));
+  return {
+    words: [...focus, ...others],
+    used: targets.filter((t) => usedSet.has(t.word)).length,
+    focusUsed: focus.filter((t) => usedSet.has(t.word)).length,
+    focusTotal: focus.length,
+  };
+}
+
+/** 「用上 3 个词（优先练的 2/5）」；没有词汇的素材为空 */
+export function usedText(targets: DialogueTarget[], uses: DialogueUse[]): string {
+  if (targets.length === 0) return '';
+  const p = practiceWords(targets, uses);
+  return p.focusTotal === targets.length ? `用上 ${p.used}/${targets.length} 个词` : `用上 ${p.used} 个词（优先练的 ${p.focusUsed}/${p.focusTotal}）`;
 }

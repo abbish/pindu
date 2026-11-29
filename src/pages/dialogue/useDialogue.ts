@@ -8,7 +8,7 @@ import { useToast } from '@/components';
 import { dialogueService } from '@/services/dialogueService';
 import type { DialogueEventPayload, DialogueSession, StartDialogueRequest } from '@/types/dialogue';
 import type { PiEvent } from '@/types/tutor';
-import { applyEvent, dropAsk, emptyTranscript, openedTranscript, toAsk, type SeqEvent, type TranscriptState, type TutorAsk } from '@/utils/tutorTranscript';
+import { applyEvent, emptyTranscript, openedTranscript, toAsk, type SeqEvent, type TranscriptState, type TutorAsk } from '@/utils/tutorTranscript';
 import { dialogueTurns, latestRecord } from '@/utils/dialogueTranscript';
 
 export function useDialogue() {
@@ -158,20 +158,6 @@ export function useDialogue() {
     if (!result.success) toast.showError('无法停下 AI 老师', result.error);
   }, [toast]);
 
-  const answer = useCallback(
-    async (reply: { value?: string; cancelled?: boolean }) => {
-      const id = activeRef.current;
-      const ask = transcript.asks[0];
-      if (!id || !ask) return;
-      setTranscript((s) => dropAsk(s, ask.id));
-      const result = await dialogueService.answer({ dialogueId: id, requestId: ask.id, ...reply });
-      if (!result.success) toast.showError('无法交回跟读结果', result.error);
-    },
-    [transcript.asks, toast]
-  );
-
-  const expireAsk = useCallback((askId: string) => setTranscript((s) => dropAsk(s, askId)), []);
-
   /** 回到开始前（「再练一次」） */
   const reset = useCallback(() => {
     activeRef.current = null;
@@ -184,5 +170,5 @@ export function useDialogue() {
   const current = useMemo(() => latestRecord(transcript, record), [transcript, record]);
   const turns = useMemo(() => dialogueTurns(transcript), [transcript]);
 
-  return { record: current, transcript, turns, starts, opening, start, open, send, act, stop, answer, expireAsk, reset, setRecord };
+  return { record: current, transcript, turns, starts, opening, start, open, send, act, stop, reset, setRecord };
 }

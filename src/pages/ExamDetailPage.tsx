@@ -17,6 +17,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { AddExamToPlanDialog } from '@/components/AddExamToPlanDialog';
 import { usePageTitle } from '@/components/AppShell/pageTitle';
 import { DetailHeader } from '@/components/DetailHeader';
+import { useDialogueEntry } from './dialogue/useDialogueEntry';
 import { InlineError } from '@/components/InlineError';
 import { JobPanel, activeJobFor, jobErrorText } from '@/components/Jobs';
 import { TagChips } from '@/components/MaterialToolbar/MaterialToolbar';
@@ -75,6 +76,8 @@ export const ExamDetailPage: React.FC<ExamDetailPageProps> = ({ examId, tab: ini
   const [recordsKey, setRecordsKey] = useState(0);
   usePageTitle(exam?.title);
   const titles = useMaterialTitles(exam);
+  // 对话练习（D95）：试卷的文章与题目都给老师，聊内容、讲题
+  const dialogue = useDialogueEntry('exam', examId, onNavigate, exam && exam.itemCount === 0 ? '这份试卷还没有题目' : null);
 
   // 这份试卷正在跑的规划 / 出题 / 样卷分析：一份试卷同时只有一个（后端拒绝重复提交）
   const jobs = useJobs();
@@ -194,6 +197,7 @@ export const ExamDetailPage: React.FC<ExamDetailPageProps> = ({ examId, tab: ini
 
   return (
     <div className={container}>
+      {dialogue.dialog}
       <DetailHeader
         title={exam.title}
         badges={
@@ -206,6 +210,7 @@ export const ExamDetailPage: React.FC<ExamDetailPageProps> = ({ examId, tab: ini
         extra={exam.tags.length > 0 ? <TagChips tags={exam.tags} /> : undefined}
         actions={
           <>
+            {dialogue.button}
             {ready ? (
               <Button onClick={() => onNavigate('exam-practice', { examId: exam.id })}>
                 <Play />
@@ -227,6 +232,7 @@ export const ExamDetailPage: React.FC<ExamDetailPageProps> = ({ examId, tab: ini
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
+                {dialogue.menuItem}
                 <DropdownMenuItem onSelect={() => setEditing(true)}>
                   <Pencil />
                   编辑信息…

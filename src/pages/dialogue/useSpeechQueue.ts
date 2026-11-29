@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { useAudioPlayer } from '@/hooks/useAudioPlayer';
 
+/** 学生好像开口时老师的音量 */
+const DUCKED_VOLUME = 0.3;
+
 /**
  * 通话里老师的话一句一句朗读：句子写完就排进来（`push`），按顺序读，读这一句时先生成下一句的语音。
- * `pause` / `resume` 给「学生好像开口了」用（打断时先停一停，确认是学生在说再 `stop`，是回声就接着读）。
+ * `duck` / `unduck` 给「学生好像开口了」用：老师说话时麦克风听到声音，先把老师的声音调小（不停下），
+ * 等这段话识别出来、确认是学生真的开口了才 `stop`；是回声、环境声、一个词的附和就 `unduck` 恢复音量，老师的话一直没断。
  * `speaking` 从第一句排进来到最后一句读完（含生成语音的等待）；`sounding` 是真的在出声。
  */
 export function useSpeechQueue(audio: ReturnType<typeof useAudioPlayer>) {
@@ -50,6 +54,10 @@ export function useSpeechQueue(audio: ReturnType<typeof useAudioPlayer>) {
     [pump]
   );
 
+  /** 调小 / 恢复老师的音量（音量跟着播放器，之后的句子也一样，直到恢复） */
+  const duck = useCallback(() => audioRef.current.setVolume(DUCKED_VOLUME), []);
+  const unduck = useCallback(() => audioRef.current.setVolume(1), []);
+
   /** 停下并清空（学生打断、结束通话） */
   const stop = useCallback(() => {
     generation.current += 1;
@@ -57,6 +65,7 @@ export function useSpeechQueue(audio: ReturnType<typeof useAudioPlayer>) {
     busy.current = false;
     setSpeaking(false);
     audioRef.current.stop();
+    audioRef.current.setVolume(1);
   }, []);
 
   /** 新的一轮开始：清掉上一轮读过的句子 */
@@ -64,8 +73,6 @@ export function useSpeechQueue(audio: ReturnType<typeof useAudioPlayer>) {
     said.current = [];
   }, []);
 
-  const pause = useCallback(() => audioRef.current.pause(), []);
-  const resume = useCallback(() => audioRef.current.resume(), []);
   const spokenText = useCallback(() => said.current.join(' '), []);
 
   useEffect(() => () => stop(), [stop]);
@@ -73,8 +80,8 @@ export function useSpeechQueue(audio: ReturnType<typeof useAudioPlayer>) {
   return {
     push,
     stop,
-    pause,
-    resume,
+    duck,
+    unduck,
     newTurn,
     spokenText,
     speaking,

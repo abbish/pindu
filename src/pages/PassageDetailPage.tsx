@@ -321,11 +321,10 @@ export const PassageDetailPage: React.FC<PassageDetailPageProps> = ({ passageId,
         actions={
         !studying ? (
         <>
-          {/* 对话练习（D92）：用这篇的词汇跟 AI 老师对话 */}
+          {/* 对话练习（D92 / D95）：这篇的内容与词汇都给老师 */}
           <Button
             variant="outline"
-            disabled={passage.targetWords.length === 0}
-            title={passage.targetWords.length === 0 ? '先在「词汇」里加几个要学的词' : '用这篇的词汇跟 AI 老师对话'}
+            title="跟 AI 老师打一通英语电话，聊聊这篇"
             onClick={() => onNavigate?.('dialogue-practice', { kind: 'passage', refId: passage.id })}
           >
             <MessagesSquare />

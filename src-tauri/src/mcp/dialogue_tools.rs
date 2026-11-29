@@ -1,4 +1,6 @@
-//! 对话练习的工具（D92 B2）：AI 老师在对话练习里交出自己的判断——用词评价、纠正卡片、值得记下的词、收尾总结。
+//! 对话练习的工具（D92 B2 / D95）：AI 老师在对话练习里交出自己的判断——用词评价、纠正卡片、值得记下的词、收尾总结，
+//! 以及读、查这份素材的资料（开场消息里放不下的部分）。sidecar 不把它们直接给模型，而是由同名的本地工具转调
+//! （`agent/src/tools/dialogue.ts`：记录成功、老师已经说过话时结束这一轮）。
 //!
 //! 和 AI 老师独立对话的工具（`tools`）分开：单独一个本机 MCP 服务（自己的端口与令牌），只有练习会话连它
 //! （sidecar 里的服务名 `dialogue`，工具名 `mcp__dialogue__*`）。AI 老师拿不到这些工具，练习会话也拿不到改素材的工具。
@@ -63,7 +65,7 @@ fn rejected(logger: &Logger, tool: &str, error: AppError) -> Result<CallToolResu
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct ReviewArgs {
-    /// The target word, as listed in the practice status
+    /// The vocabulary word, as listed in the practice status
     pub word: String,
     /// Which of the learner's sentences (1-based, as in the practice status); leave out for the latest one that used the word
     #[serde(default)]
@@ -77,7 +79,7 @@ pub struct ReviewArgs {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct FeedbackArgs {
-    /// missing_word (fine answer but did not use a target word) / word_choice / grammar / better (more natural way to say it) / english (said it in Chinese)
+    /// missing_word (fine answer but could have used a word from the material) / word_choice / grammar / better (more natural way to say it) / english (said it in Chinese)
     pub kind: String,
     /// Which of the learner's sentences (1-based); leave out for the latest one
     #[serde(default)]
@@ -90,14 +92,14 @@ pub struct FeedbackArgs {
     /// One short sentence in Chinese explaining why (only what you are sure is true)
     #[serde(default)]
     pub note: String,
-    /// The target word this card is about, if any
+    /// The vocabulary word this card is about, if any
     #[serde(default)]
     pub word: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct NewWordArgs {
-    /// English word or phrase (base form) the learner needed in this conversation; not one of today's target words
+    /// English word or phrase (base form) the learner needed in this conversation; not in the material's vocabulary
     pub word: String,
     /// Short Chinese meaning
     pub meaning: String,
@@ -108,7 +110,7 @@ pub struct NewWordArgs {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct HighlightArgs {
-    /// A target word the learner used well
+    /// A vocabulary word the learner used well
     pub word: String,
     /// The sentence (1-based); leave out to pick the best use from the record
     #[serde(default)]
@@ -131,7 +133,7 @@ pub struct RememberArgs {
 pub struct FinishArgs {
     /// One sincere sentence about how the learner did (Chinese; English is fine for adults)
     pub comment: String,
-    /// Up to 5 target words the learner used well (which target words were used and the sentence count are filled in from the record; a highlight must be a target word the learner actually used)
+    /// Up to 5 vocabulary words the learner used well (which words were used and the sentence count are filled in from the record; a highlight must be a word the learner actually used)
     #[serde(default)]
     pub highlights: Vec<HighlightArgs>,
     /// Up to 4 expressions to remember
@@ -140,6 +142,18 @@ pub struct FinishArgs {
     /// What to try next time (Chinese, short)
     #[serde(default)]
     pub next_time: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ReadArgs {
+    /// The part number (1-based), as listed in the opening message
+    pub part: i64,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SearchArgs {
+    /// A word or short phrase to look for
+    pub query: String,
 }
 
 #[derive(Clone)]
@@ -164,7 +178,7 @@ impl DialogueTools {
     }
 
     #[tool(
-        description = "The current practice status: which target words the learner has used (counted by the app, inflected forms included), which are still unused, your reviews so far, and how many sentences. The same status is attached to every learner message; call this only if you need it again.",
+        description = "The current practice status: which vocabulary words the learner has used (counted by the app, inflected forms included), which priority words are still unused, your reviews so far, and how many sentences. The same status is attached to every learner message; call this only if you need it again.",
         annotations(read_only_hint = true)
     )]
     async fn practice_status(&self) -> Result<CallToolResult, ErrorData> {
@@ -180,7 +194,57 @@ impl DialogueTools {
     }
 
     #[tool(
-        description = "Record your judgement of how the learner used a target word in one of their sentences (only words the practice status says they used). Call it when a target word is used, at least the first time each word is used and whenever the use is wrong or awkward. This is only a record: tell the learner out loud how they did.",
+        description = "Read one part of the practice material (text, subtitles, questions, vocabulary list...) by its number, as listed in the opening message.",
+        annotations(read_only_hint = true)
+    )]
+    async fn read_material(
+        &self,
+        Parameters(args): Parameters<ReadArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let result = async {
+            let id = current()?;
+            let text = self.service().read_material(&id, args.part).await?;
+            let session = self.service().status(&id).await?.1;
+            Ok::<_, AppError>((text, session))
+        }
+        .await;
+        match result {
+            Ok((text, session)) => done(
+                json!(text),
+                format!("读了资料第 {} 部分", args.part),
+                &session,
+            ),
+            Err(e) => rejected(&self.logger, "read_material", e),
+        }
+    }
+
+    #[tool(
+        description = "Find lines in the practice material (all parts, vocabulary included) that contain a word or phrase, case-insensitive.",
+        annotations(read_only_hint = true)
+    )]
+    async fn search_material(
+        &self,
+        Parameters(args): Parameters<SearchArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let result = async {
+            let id = current()?;
+            let text = self.service().search_material(&id, &args.query).await?;
+            let session = self.service().status(&id).await?.1;
+            Ok::<_, AppError>((text, session))
+        }
+        .await;
+        match result {
+            Ok((text, session)) => done(
+                json!(text),
+                format!("查了资料：{}", args.query.trim()),
+                &session,
+            ),
+            Err(e) => rejected(&self.logger, "search_material", e),
+        }
+    }
+
+    #[tool(
+        description = "Record your judgement of how the learner used a word from the material's vocabulary in one of their sentences (only words the practice status says they used). Call it when such a word is used, at least the first time each word is used and whenever the use is wrong or awkward. This is only a record: tell the learner out loud how they did.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     async fn review_word_use(
@@ -207,7 +271,7 @@ impl DialogueTools {
     }
 
     #[tool(
-        description = "Record a correction the learner can review in the summary after the call (they only hear you during the call). Use it sparingly, only for the most useful points (a conversation usually has no more than 5-6): a fine answer that did not use a target word (missing_word), a wrong word or grammar point, a more natural expression, or something said in Chinese. Still correct the learner out loud in your reply; this is the written record.",
+        description = "Record a correction the learner can review in the summary after the call (they only hear you during the call). Use it sparingly, only for the most useful points (a conversation usually has no more than 5-6): a fine answer that could have used a word from the material (missing_word), a wrong word or grammar point, a more natural expression, or something said in Chinese. Still correct the learner out loud in your reply; this is the written record.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     async fn give_feedback(
@@ -242,7 +306,7 @@ impl DialogueTools {
     }
 
     #[tool(
-        description = "Mark a new word or phrase (not one of today's target words) that the learner needed or asked about in this conversation and is worth remembering. After the practice the learner can choose to add it to a word book. At most 10.",
+        description = "Mark a new word or phrase (not in the material's vocabulary) that the learner needed or asked about in this conversation and is worth remembering. After the practice the learner can choose to add it to a word book. At most 10.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     async fn note_new_word(
@@ -267,7 +331,7 @@ impl DialogueTools {
     }
 
     #[tool(
-        description = "Wrap up the practice when its purpose is reached (or the learner is tired / stuck / the scene has ended): submit the summary shown to the learner after the call. Which target words were used and the sentence count are filled in by the app. When you decide to wrap up, say a short, warm goodbye first (the call ends after it), then call this; when the learner has hung up and asks for the summary, just call this without saying anything else.",
+        description = "Wrap up the practice when its purpose is reached (or the learner is tired / stuck / the scene has ended): submit the summary shown to the learner after the call. Which words were used and the sentence count are filled in by the app. When you decide to wrap up, say a short, warm goodbye first (the call ends after it), then call this; when the learner has hung up and asks for the summary, just call this without saying anything else.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     async fn finish_practice(
@@ -298,7 +362,7 @@ impl DialogueTools {
         match result {
             Ok((summary, session)) => done(
                 {
-                    // 收下了哪些亮点；没收下的告诉模型原因（不是目标词，或记录里没有学生用过它）
+                    // 收下了哪些亮点；没收下的告诉模型原因（不是素材里的词，或记录里没有学生用过它）
                     let ignored: Vec<Value> = args
                         .highlights
                         .iter()
@@ -308,7 +372,7 @@ impl DialogueTools {
                                 .iter()
                                 .any(|k| k.word.to_lowercase() == h.word.trim().to_lowercase())
                         })
-                        .map(|h| json!({ "word": h.word, "reason": "not a target word the learner used correctly in this practice (or a duplicate / over the limit)" }))
+                        .map(|h| json!({ "word": h.word, "reason": "not a vocabulary word the learner used correctly in this practice (or a duplicate / over the limit)" }))
                         .collect();
                     json!({
                         "used": summary.used,
@@ -366,7 +430,7 @@ impl ServerHandler for DialogueTools {
 
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_instructions(
-            "拼读的对话练习：记下 AI 老师对学生用词的评价、纠正卡片、值得记下的词与收尾总结（只写这次练习的记录，不改学生的素材）。",
+            "拼读的对话练习：记下 AI 老师对学生用词的评价、纠正卡片、值得记下的词与收尾总结，读、查这份素材的资料（只写这次练习的记录，不改学生的素材）。",
         )
     }
 }
@@ -375,7 +439,7 @@ impl ServerHandler for DialogueTools {
 mod tests {
     use super::*;
 
-    /// 参数里没有 `$ref`（pi 只认展开的 schema）；五个工具都在
+    /// 参数里没有 `$ref`（pi 只认展开的 schema）；七个工具都在（与 sidecar 的本地工具 `DIALOGUE_PRACTICE_TOOLS` 一一对应）
     #[tokio::test]
     async fn tools_are_listed_with_inlined_schemas() {
         let tools = DialogueTools {
@@ -393,7 +457,9 @@ mod tests {
                 "give_feedback",
                 "note_new_word",
                 "practice_status",
-                "review_word_use"
+                "read_material",
+                "review_word_use",
+                "search_material"
             ]
         );
         for tool in &tools {

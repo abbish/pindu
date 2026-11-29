@@ -11,14 +11,13 @@ import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useAudioPlayer } from '@/hooks/useAudioPlayer';
 import { useImeGuard } from '@/hooks/useImeGuard';
-import { usePronunciation } from '@/hooks/usePronunciation';
 import type { Take } from '@/hooks/useRecorder';
+import { apiClient } from '@/api/client';
 import { dialogueService } from '@/services/dialogueService';
 import { dictationService } from '@/services/dictationService';
 import type { NavigateFn, RouteParams } from '@/navigation';
 import type { DialogueSession } from '@/types/dialogue';
-import { readReply, readSentence } from '@/utils/dialogueTranscript';
-import { callLines, clock, durationText, isEcho, speechSentences } from '@/utils/callSpeech';
+import { bargeIn, callLines, clock, durationText, speechSentences } from '@/utils/callSpeech';
 import { recordingToPcmBase64 } from '@/utils/audioPcm';
 import { formatBytes } from '@/utils/fileSize';
 import { notifyGrowthChanged } from '@/utils/badges';
@@ -39,8 +38,9 @@ type Props = RouteParams['dialogue-practice'] & { onNavigate: NavigateFn };
 type Phase = 'call' | 'ended' | 'summary';
 
 /**
- * 对话练习（D92）：像跟 AI 老师打语音电话。进来就接通（练习词汇按学习情况自动挑，玩法由老师定）；
- * 学生直接说，停顿后自动发出（本机语音识别），老师的话一句句朗读、字幕显示在下面，学生可以打断老师。
+ * 对话练习（D92 / D95）：像跟 AI 老师打语音电话。进来就接通（素材的全部内容都给老师，优先练的词按学习情况挑，玩法由老师定）；
+ * 学生直接说，停顿后自动发出（本机语音识别），老师的话一句句朗读、字幕显示在下面。
+ * 学生可以打断老师：老师说话时听到声音先把老师的声音调小，识别出来确认是学生真的开口了才停下老师（回声、附和不算）。
  * 结束后问要不要让老师总结；不总结也照常记下时长与练习（徽章按记录算，不看小结）。
  * 带 `dialogueId` 时回看那一次（小结，没有时可以补一份）。
  */
@@ -50,7 +50,6 @@ export const DialoguePracticePage: React.FC<Props> = ({ kind, refId, dialogueId,
   const chat = useDialogue();
   const speech = useSpeechQueue(audio);
   const model = useDictationModel();
-  const pron = usePronunciation();
   const ime = useImeGuard();
 
   const [phase, setPhase] = useState<Phase>(dialogueId ? 'summary' : 'call');
@@ -74,12 +73,12 @@ export const DialoguePracticePage: React.FC<Props> = ({ kind, refId, dialogueId,
   const summaryAskedAt = useRef<number | null>(null);
   /** 这次通话已经提示过朗读不了（语音服务没配好时每句都会失败，只提示一次） */
   const ttsWarned = useRef(false);
+  /** 老师已经接起电话（第一句出了声，或朗读不了时第一段话写完）：之前显示「正在接通」，不显示「在想」 */
+  const [greeted, setGreeted] = useState(false);
 
   const record = chat.record;
   const running = chat.transcript.running;
   const turns = chat.turns;
-  const ask = chat.transcript.asks[0] ?? null;
-  const reading = ask ? readSentence(ask.title) : null;
   const lines = useMemo(() => callLines(turns), [turns]);
   const lastTurn = turns[turns.length - 1];
   const suggestions = lastTurn?.role === 'agent' && !lastTurn.running ? lastTurn.suggestions : [];
@@ -92,6 +91,7 @@ export const DialoguePracticePage: React.FC<Props> = ({ kind, refId, dialogueId,
     setCallMs(undefined);
     spoken.current = { key: null, count: 0 };
     ttsWarned.current = false;
+    setGreeted(false);
     const result = await chat.start({ kind, refId });
     if (!result.ok) {
       setStartError(result.error);
@@ -139,6 +139,13 @@ export const DialoguePracticePage: React.FC<Props> = ({ kind, refId, dialogueId,
     }
   }, [status]);
 
+  // 接通：老师第一句出了声；朗读不了（语音服务没配好）时，第一段话写完就算
+  useEffect(() => {
+    if (greeted || phase !== 'call') return;
+    const first = turns.find((t) => t.role === 'agent');
+    if (speech.sounding || (first?.role === 'agent' && !first.running && !speech.speaking && (ttsWarned.current || speechSentences(first).length === 0))) setGreeted(true);
+  }, [greeted, phase, turns, speech.sounding, speech.speaking, speech.error]);
+
   // 老师的话：写完一句读一句
   useEffect(() => {
     if (phase !== 'call' || reviewing || ending) return;
@@ -158,9 +165,8 @@ export const DialoguePracticePage: React.FC<Props> = ({ kind, refId, dialogueId,
   const inCall = phase === 'call' && Boolean(record) && !reviewing && !ending;
   const inCallRef = useRef(inCall);
   inCallRef.current = inCall;
-  // 有效时长：通话中老师在想、真的在出声，或学生最近在说时计时，计入学习时长。
-  // 等学生跟读（老师在等回答）、朗读停住时不算「老师在忙」，学生没动静就不再计时
-  const teacherBusy = (running && ask === null) || speech.sounding;
+  // 有效时长：通话中老师在想、真的在出声，或学生最近在说时计时，计入学习时长（学生没动静、老师也不在说时不再计时）
+  const teacherBusy = running || speech.sounding;
   const touch = useActiveTime(inCall ? (record?.id ?? null) : null, teacherBusy);
 
   /** 学生说的一句（说的或打的字）：停下老师，发出去 */
@@ -175,7 +181,7 @@ export const DialoguePracticePage: React.FC<Props> = ({ kind, refId, dialogueId,
     [speech.stop, chat.transcript.running, chat.stop, chat.send]
   );
 
-  /** 录音 → 文字；识别不了时提示并让老师接着说，返回 null */
+  /** 录音 → 文字；识别不了时提示并恢复老师的音量，返回 null */
   const transcribe = useCallback(
     async (take: Take): Promise<string | null> => {
       try {
@@ -183,17 +189,17 @@ export const DialoguePracticePage: React.FC<Props> = ({ kind, refId, dialogueId,
         if (!r.success) {
           if (r.code === 'NOT_FOUND') model.lost();
           setNote(r.error);
-          speech.resume();
+          speech.unduck();
           return null;
         }
         return r.data.trim();
       } catch {
         setNote('录音读不出来，再说一遍');
-        speech.resume();
+        speech.unduck();
         return null;
       }
     },
-    [model.lost, speech.resume]
+    [model.lost, speech.unduck]
   );
 
   /** 学生说完一段 */
@@ -202,60 +208,37 @@ export const DialoguePracticePage: React.FC<Props> = ({ kind, refId, dialogueId,
       // 已经挂断（结束时正好录完、或识别期间挂断）：丢掉
       if (!inCallRef.current) return;
       touch();
-      // 老师请他跟读：这段按要读的句子评分，结果交回给老师
-      if (ask && reading !== null) {
-        // 老师还没说完时录到的：可能是老师自己的声音（回声），是就让老师接着说
-        if (overlap) {
-          const heard = await transcribe(take);
-          if (heard === null) return;
-          if (!heard || isEcho(heard, speech.spokenText())) {
-            speech.resume();
-            return;
-          }
-        }
-        if (!inCallRef.current) return;
-        speech.stop();
-        let reply: string;
-        if (pron.enabled && pron.ready) {
-          const r = await pron.assess(take.url, reading);
-          reply = r ? readReply(r.score, r.words) : '学生读了，但这次没能评分（可能没听清）';
-        } else {
-          reply = '学生读了，这台电脑没有开发音评估，没有评分';
-        }
-        if (!inCallRef.current) return;
-        await chat.answer({ value: reply });
-        return;
-      }
       const text = await transcribe(take);
       if (text === null) return;
-      // 没听清，或录到的是老师自己的声音（回声）：老师接着说
-      if (!text || (overlap && isEcho(text, speech.spokenText()))) {
-        if (!text) setNote('没听清，再说一遍');
-        speech.resume();
+      if (overlap) {
+        // 老师还在说时录到的：只有学生真的开口了才停下老师；回声、环境声、一个词的附和，老师接着说（声音恢复）
+        const kind = bargeIn(text, speech.spokenText());
+        apiClient.log('DEBUG', 'dialogue', `老师说话时录到声音：${kind}`, `${Math.round(take.durationMs)}ms「${text.slice(0, 80)}」`);
+        if (kind !== 'interrupt') {
+          speech.unduck();
+          return;
+        }
+      } else if (!text) {
+        setNote('没听清，再说一遍');
         return;
       }
       await say(text);
     },
-    [touch, ask, reading, pron.enabled, pron.ready, pron.assess, chat.answer, transcribe, speech.stop, speech.resume, speech.spokenText, say]
+    [touch, transcribe, speech.unduck, speech.spokenText, say]
   );
-
-  /** 不读老师请他读的那句 */
-  const skipReading = () => {
-    touch();
-    void chat.answer({ cancelled: true });
-  };
 
   const mic = useCallMic({
     active: inCall && model.ready === true,
-    listen: record?.status !== 'completed' && (speech.speaking || !running || ask !== null),
+    listen: record?.status !== 'completed' && (speech.speaking || !running),
     mute: muted,
     speaking: speech.speaking,
+    // 老师说话时听到声音：先把老师的声音调小（不停下），等识别出来再判断
     onHeard: () => {
       touch();
-      speech.pause();
+      speech.duck();
     },
-    // 打断了老师、这段却没用上（太短、静音丢掉）：老师接着说
-    onDropped: () => speech.resume(),
+    // 这段没用上（太短、静音丢掉）：恢复老师的音量
+    onDropped: () => speech.unduck(),
     onTake,
   });
 
@@ -300,6 +283,9 @@ export const DialoguePracticePage: React.FC<Props> = ({ kind, refId, dialogueId,
     speech.stop();
     if (returnSummary) onNavigate('today-summary', returnSummary);
     else if (kind === 'word_book') onNavigate('wordbook-detail', { id: refId });
+    else if (kind === 'video') onNavigate('video-editor', { videoId: refId });
+    else if (kind === 'exam') onNavigate('exam-detail', { examId: refId });
+    else if (kind === 'plan') onNavigate('plan-detail', { planId: refId });
     else onNavigate('passage-detail', { passageId: refId });
   };
 
@@ -386,22 +372,18 @@ export const DialoguePracticePage: React.FC<Props> = ({ kind, refId, dialogueId,
     );
   }
 
-  const callStatus: CallStatus = !record
+  // 老师接起电话以前一直是「正在接通」（不显示「在想」）
+  const callStatus: CallStatus = !record || !greeted
     ? 'connecting'
     : speech.sounding
       ? 'speaking'
       : muted
         ? 'muted'
-        : reading !== null && !speech.speaking && !mic.busy
-          ? // 等学生跟读：老师在听，不是在想
-            mic.listening
+        : running || speech.speaking || mic.busy
+          ? 'thinking'
+          : mic.listening
             ? 'listening'
-            : 'idle'
-          : running || speech.speaking || mic.busy
-            ? 'thinking'
-            : mic.listening
-              ? 'listening'
-              : 'idle';
+            : 'idle';
 
   // 语音输入用不了（没下载模型 / 这台电脑不支持 / 麦克风打不开）：引导或改用打字
   const needModel = model.supported && model.ready === false;
@@ -418,8 +400,6 @@ export const DialoguePracticePage: React.FC<Props> = ({ kind, refId, dialogueId,
             lines={lines}
             uses={record?.uses ?? []}
             subtitles={subtitles}
-            reading={reading}
-            onSkipReading={skipReading}
             suggestions={suggestions}
             note={note}
           />

@@ -17,15 +17,37 @@ test("suggest_answers：交给界面并结束这一轮", async () => {
   assert.deepEqual(result.details, { redlark: { suggestions: ["I'd like to…"] } });
 });
 
-test("ask_to_read：把句子交给界面，学生的结果交回模型；跳过也说清楚", async () => {
-  const { askToReadTool, READ_MARKER } = await import("./dialogue.ts");
-  let asked = "";
-  const ctx = (answer: string | undefined) =>
-    ({ hasUI: true, ui: { input: async (title: string) => ((asked = title), answer) } }) as never;
-  const read = await askToReadTool.execute("1", { sentence: " I'd like to reserve a table. ", why: "读一遍" }, undefined, undefined, ctx("总分 82；读得不准的词：reserve 58"));
-  assert.equal(asked, `${READ_MARKER}I'd like to reserve a table.`);
-  assert.match((read.content[0] as { text: string }).text, /^Reading result: 总分 82/);
-  const skipped = await askToReadTool.execute("2", { sentence: "Hello." }, undefined, undefined, ctx(undefined));
-  assert.equal((skipped.content[0] as { text: string }).text, "The learner skipped reading it.");
-  await assert.rejects(() => askToReadTool.execute("3", { sentence: "Hi." }, undefined, undefined, { hasUI: false } as never));
+test("练习工具：转调练习服务；记下成功且这一轮已经开口时结束这一轮，退回时不结束", async () => {
+  const { reviewWordUseTool, readMaterialTool, setSpokenForTest } = await import("./dialogue.ts");
+  const calls: [string, unknown][] = [];
+  const ctx = (isError: boolean) =>
+    ({
+      executeTool: async (name: string, args: unknown) => {
+        calls.push([name, args]);
+        return {
+          isError,
+          result: {
+            content: [{ type: "text", text: isError ? "不是这份素材里的词" : "\"ok\"" }],
+            details: {},
+            structuredContent: { structuredContent: { data: "ok", redlark: { step: "评价了用词", dialogue: { id: "d1" } } } },
+          },
+        };
+      },
+    }) as never;
+  const args = { word: "visit", verdict: "good" };
+  setSpokenForTest(true);
+  const ok = await reviewWordUseTool.execute("1", args, undefined, undefined, ctx(false));
+  assert.deepEqual(calls[0], ["mcp__dialogue__review_word_use", args]);
+  assert.equal(ok.terminate, true);
+  assert.deepEqual(ok.details, { redlark: { step: "评价了用词", dialogue: { id: "d1" } } });
+  const rejected = await reviewWordUseTool.execute("2", args, undefined, undefined, ctx(true));
+  assert.equal(rejected.terminate, false, "退回时让老师改了再交");
+  assert.equal(rejected.isError, true);
+  setSpokenForTest(false);
+  const silent = await reviewWordUseTool.execute("3", args, undefined, undefined, ctx(false));
+  assert.equal(silent.terminate, false, "还没开口：接着说");
+  setSpokenForTest(true);
+  const read = await readMaterialTool.execute("4", { part: 2 }, undefined, undefined, ctx(false));
+  assert.equal(read.terminate, false, "读资料以后接着说");
+  assert.equal(calls[3][0], "mcp__dialogue__read_material");
 });

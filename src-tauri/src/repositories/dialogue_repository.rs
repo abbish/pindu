@@ -125,15 +125,26 @@ impl DialogueRepository {
         Ok(())
     }
 
-    /// 加上一段有效时长（毫秒）；返回练习还在不在
-    pub async fn add_time(&self, id: &str, ms: i64) -> AppResult<bool> {
+    /// 加上一段有效时长（毫秒，`at` 是交来的时刻）：总数加上，另记一行分段（学习时长按它的日期算，089）；返回练习还在不在
+    pub async fn add_time(&self, id: &str, ms: i64, at: &str) -> AppResult<bool> {
+        let mut tx = self.pool.begin().await?;
         let result =
             sqlx::query("UPDATE dialogue_sessions SET active_ms = active_ms + ? WHERE id = ?")
                 .bind(ms)
                 .bind(id)
-                .execute(self.pool.as_ref())
+                .execute(&mut *tx)
                 .await?;
-        Ok(result.rows_affected() > 0)
+        if result.rows_affected() == 0 {
+            return Ok(false);
+        }
+        sqlx::query("INSERT INTO dialogue_time (dialogue_id, at, active_ms) VALUES (?, ?, ?)")
+            .bind(id)
+            .bind(at)
+            .bind(ms)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(true)
     }
 
     /// 这份素材练过几次（学生说过话的；`except` 是这一次）

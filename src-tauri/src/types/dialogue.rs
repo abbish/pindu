@@ -20,6 +20,10 @@ pub struct DialogueTarget {
     /// 一句例句（给 AI 参考，可能为空）
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub example: String,
+    /// 这次优先练的（按学习情况挑的几个，或学生指定的）；素材里的其他词同样是练习范围（D95）。
+    /// 以前的练习没有这个标记：全部算优先练（`focus_of`）
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub focus: bool,
 }
 
 /// 学生用到一个目标词（代码匹配写入；verdict / note 由 AI 的用词评价补上）
@@ -83,17 +87,6 @@ pub struct DialoguePreparation {
     pub defaults: Vec<String>,
     /// 最近的练习（新的在前，最多 5 次）
     pub recent: Vec<DialogueSession>,
-}
-
-/// 回答 AI 老师的提问（ask_user 等，pi extension_ui_response）
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DialogueUiAnswer {
-    pub dialogue_id: String,
-    pub request_id: String,
-    pub value: Option<String>,
-    #[serde(default)]
-    pub cancelled: bool,
 }
 
 /// 一次对话练习（记录 + 用词情况）

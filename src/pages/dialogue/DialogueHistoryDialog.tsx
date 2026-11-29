@@ -4,7 +4,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { InlineError } from '@/components/InlineError';
 import { dialogueService } from '@/services/dialogueService';
 import type { DialogueKind, DialogueSession } from '@/types/dialogue';
-import { wordState } from '@/utils/dialogueTranscript';
+import { usedText } from '@/utils/dialogueTranscript';
 import { durationText } from '@/utils/callSpeech';
 import { formatDateTime } from '@/utils/datetime';
 
@@ -43,7 +43,7 @@ export const DialogueHistoryDialog: React.FC<{
         ) : (
           <ul className="-mx-2 flex max-h-96 flex-col overflow-y-auto">
             {records.map((r) => {
-              const used = r.targets.filter((t) => wordState(t.word, r.uses) !== 'unused').length;
+              const used = usedText(r.targets, r.uses);
               return (
                 <li key={r.id}>
                   <button
@@ -55,7 +55,7 @@ export const DialogueHistoryDialog: React.FC<{
                       <span className="block">{formatDateTime(r.startedAt)}</span>
                       <span className="block text-xs text-muted-foreground">
                         {r.activeMs > 0 && `${durationText(r.activeMs)} · `}
-                        {r.sentences} 句 · 用上 {used}/{r.targets.length} 个词{r.summary ? '' : ' · 没有小结'}
+                        {r.sentences} 句{used && ` · ${used}`}{r.summary ? '' : ' · 没有小结'}
                       </span>
                     </span>
                     <ChevronRight className="size-4 text-muted-foreground" />

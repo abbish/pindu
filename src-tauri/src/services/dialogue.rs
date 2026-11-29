@@ -1,8 +1,9 @@
 //! 对话练习（D92，`.claude/work/dialogue-practice/plan.md`）：学生用素材里的词跟 AI 老师对话。
 //!
 //! AI 老师主导整段对话（开场、追问、引导用词、纠正、收尾都由它判断，不限轮数），工作心智在
-//! `prompts/skills/dialogue-practice/SKILL.md`。这里只做确定性的事：挑目标词、整理素材上下文、
-//! 学生每说一句就按词形 / 词组算出用到了哪些目标词，记进 `dialogue_sessions`，并附在这句话后面交给 AI（「练习状态」）。
+//! `prompts/skills/dialogue-practice/SKILL.md`。这里只做确定性的事：整理素材上下文（`dialogue_material`，任何素材都行，
+//! 全部内容都给老师）、按学习情况标出几个优先练的词（只是建议，素材里的词都是练习范围）、
+//! 学生每说一句就按词形 / 词组算出用到了素材里的哪些词，记进 `dialogue_sessions`，并附在这句话后面交给 AI（「练习状态」）。
 //!
 //! 底层复用 AI 老师的 pi 持久会话（`agent::chat`），但用自己的会话表（`DialogueHub`）、会话目录与事件，
 //! 不进 AI 老师的对话列表和侧边栏标记。
@@ -15,12 +16,13 @@ use crate::logger::Logger;
 use crate::prompts::{MessageTemplate, PromptProfile};
 use crate::repositories::dialogue_repository::{DialogueRepository, NewDialogue};
 use crate::repositories::tutor_repository::WordLookupRow;
+use crate::services::dialogue_material::{Material, MaterialBuilder};
 use crate::services::dialogue_rules::{self, CardInput, HighlightInput};
 use crate::types::common::Id;
 use crate::types::dialogue::{
     DialogueCard, DialogueLine, DialogueNewWord, DialogueOpened, DialoguePreparation,
-    DialogueSendRequest, DialogueSession, DialogueSummary, DialogueTarget, DialogueUiAnswer,
-    DialogueUse, StartDialogueRequest,
+    DialogueSendRequest, DialogueSession, DialogueSummary, DialogueTarget, DialogueUse,
+    StartDialogueRequest,
 };
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
@@ -29,7 +31,12 @@ use std::sync::Arc;
 
 /// 对话练习的会话表：与 AI 老师的 `ChatHub` 分开（Tauri 状态按类型区分）
 #[derive(Clone, Default)]
-pub struct DialogueHub(pub ChatHub, HungUp);
+pub struct DialogueHub(pub ChatHub, HungUp, OpenThinking);
+
+/// 开场时临时关掉了思考的练习（只在内存）：开场是打招呼、开个话题，不用想，第一句话能更快说出来；
+/// 学生说第一句时恢复成原来的思考档（这里记着原来的档）
+#[derive(Clone, Default)]
+pub struct OpenThinking(Arc<std::sync::Mutex<std::collections::HashMap<String, String>>>);
 
 /// 学生已经挂断的练习（只在内存）：挂断后迟到的录音、提示不再发给 AI，只接受「总结一下」
 #[derive(Clone, Default)]
@@ -49,6 +56,34 @@ impl DialogueHub {
             .map(|set| set.contains(id))
             .unwrap_or(false)
     }
+
+    fn remember_thinking(&self, id: &str, level: String) {
+        if let Ok(mut map) = self.2 .0.lock() {
+            map.insert(id.to_string(), level);
+        }
+    }
+
+    fn take_thinking(&self, id: &str) -> Option<String> {
+        self.2 .0.lock().ok().and_then(|mut map| map.remove(id))
+    }
+}
+
+/// 开场用的思考档：只想一点点（完全不想时，模型常忘了写「中：」字幕行）
+const OPENING_THINKING: &str = "minimal";
+
+/// 开场前把思考调到最低（模型支持思考、现在开着时），返回原来的思考档；调不了就照常开场
+async fn quick_opening(session: &ChatSession) -> Option<String> {
+    let state = session.request("get_state", Value::Null).await.ok()?;
+    let level = state
+        .get("thinkingLevel")
+        .and_then(Value::as_str)
+        .filter(|l| *l != "off")?
+        .to_string();
+    session
+        .request("set_thinking_level", json!({ "level": OPENING_THINKING }))
+        .await
+        .ok()?;
+    Some(level)
 }
 
 impl std::ops::Deref for DialogueHub {
@@ -91,24 +126,20 @@ pub const MAX_TIME_PER_REPORT_MS: i64 = 5 * 60 * 1000;
 
 /// 学生一句话的长度上限（字符）
 pub const MAX_MESSAGE_CHARS: usize = 1000;
-/// 练习状态里「还没用上」最多列几个（选了很多词时，其余只报个数）
+/// 练习状态里「优先练、还没用上」最多列几个
 const MAX_LISTED_UNUSED: usize = 20;
-/// 开场消息里带释义、写法与例句的目标词个数（按学习情况优先）；其余只列词、释义与情况
-const MAX_DETAILED_TARGETS: usize = 30;
+/// 练习状态里「已经用上」最多列几个（用上很多时其余只报个数）
+const MAX_LISTED_USED: usize = 40;
 /// 对话记录最多列多少次
 const MAX_HISTORY: i64 = 50;
-/// 素材原文最多带多少句
-const MAX_LINES: usize = 60;
-/// 片段讲解最多带多少字
-const MAX_GUIDE_CHARS: usize = 3000;
 
-/// 按学习者挑几个目标词：小学 3、初中 4、高中 5、成人 6
+/// 按学习者标几个优先练的词：小学 5、初中 6、高中 8、成人 10（只是建议，素材里的词都可以练）
 pub fn target_count(learner: &str) -> usize {
     match learner {
-        "primary" => 3,
-        "junior" => 4,
-        "senior" => 5,
-        _ => 6,
+        "primary" => 5,
+        "junior" => 6,
+        "senior" => 8,
+        _ => 10,
     }
 }
 
@@ -129,15 +160,6 @@ pub fn word_status(rows: &[&WordLookupRow]) -> &'static str {
     }
 }
 
-fn status_label(status: &str) -> &'static str {
-    match status {
-        "trouble" => "拼写常错",
-        "weak" => "还没记牢",
-        "mastered" => "已经掌握",
-        _ => "没练过",
-    }
-}
-
 /// 挑词的先后：常错的、还没记牢的、没练过的、已经掌握的
 fn priority(status: &str) -> u8 {
     match status {
@@ -148,39 +170,58 @@ fn priority(status: &str) -> u8 {
     }
 }
 
-/// 选这次的目标词：学生指定了就按他指定的（只认候选里有的，按他的顺序）；否则按学习情况挑 `count` 个，同一档按素材里的顺序
-pub fn pick_targets(
+/// 这次的词汇：素材里的全部词，标出优先练的——学生指定了就是他指定的（只认素材里有的，按他的顺序）；
+/// 否则按学习情况挑 `count` 个（常错的、还没记牢的、没练过的、已经掌握的，同一档按素材里的顺序）。
+/// 不是优先练的词不带例句（练习记录里存全部的词，省地方）
+pub fn mark_focus(
     candidates: Vec<DialogueTarget>,
     chosen: &[String],
     count: usize,
 ) -> AppResult<Vec<DialogueTarget>> {
-    if candidates.is_empty() {
-        return Err(AppError::ValidationError("这份素材还没有词汇".to_string()));
-    }
-    if !chosen.is_empty() {
-        let mut out: Vec<DialogueTarget> = Vec::new();
-        for word in chosen.iter().map(|w| w.trim().to_lowercase()) {
-            if out.iter().any(|t| t.word.to_lowercase() == word) {
-                continue;
-            }
-            if let Some(t) = candidates.iter().find(|t| t.word.to_lowercase() == word) {
-                out.push(t.clone());
-            }
-        }
-        if out.is_empty() {
+    let chosen: Vec<String> = chosen
+        .iter()
+        .map(|w| w.trim().to_lowercase())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let focus: Vec<String> = if chosen.is_empty() {
+        let mut ranked: Vec<(usize, &DialogueTarget)> = candidates.iter().enumerate().collect();
+        ranked.sort_by_key(|(i, t)| (priority(&t.status), *i));
+        ranked
+            .into_iter()
+            .take(count.max(1))
+            .map(|(_, t)| t.word.to_lowercase())
+            .collect()
+    } else {
+        let found: Vec<String> = chosen
+            .into_iter()
+            .filter(|w| candidates.iter().any(|t| t.word.to_lowercase() == *w))
+            .collect();
+        if found.is_empty() {
             return Err(AppError::ValidationError(
                 "所选的词不在这份素材里，请重新选择".to_string(),
             ));
         }
-        return Ok(out);
-    }
-    let mut ranked: Vec<(usize, DialogueTarget)> = candidates.into_iter().enumerate().collect();
-    ranked.sort_by_key(|(i, t)| (priority(&t.status), *i));
-    Ok(ranked
+        found
+    };
+    Ok(candidates
         .into_iter()
-        .take(count.max(1))
-        .map(|(_, t)| t)
+        .map(|mut t| {
+            t.focus = focus.contains(&t.word.to_lowercase());
+            if !t.focus {
+                t.example.clear();
+            }
+            t
+        })
         .collect())
+}
+
+/// 优先练的词；以前的练习没有标记，全部算
+pub fn focus_of(targets: &[DialogueTarget]) -> Vec<&DialogueTarget> {
+    if targets.iter().any(|t| t.focus) {
+        targets.iter().filter(|t| t.focus).collect()
+    } else {
+        targets.iter().collect()
+    }
 }
 
 /// 目标词的写法：标成首字母大写（Elephant）而原文里有小写的，按小写交给 AI（否则它会去讲大小写）；专有名词保留
@@ -256,7 +297,7 @@ pub fn uses_in(
         .collect()
 }
 
-/// 附在学生这句话后面的练习状态（给 AI 看；界面去掉）
+/// 附在学生这句话后面的练习状态（给 AI 看；界面去掉）：这句用到的词、优先练还没用上的、已经用上的
 pub fn status_text(
     targets: &[DialogueTarget],
     this_turn: &[DialogueUse],
@@ -264,64 +305,81 @@ pub fn status_text(
     sentences: i64,
     minutes: Option<i64>,
 ) -> String {
-    let this = if this_turn.is_empty() {
-        "这句没用到目标词".to_string()
+    let mut lines = Vec::new();
+    if targets.is_empty() {
+        lines.push(format!(
+            "{STATUS_MARKER}这份素材没有词汇表：围绕内容聊，不用记用词。"
+        ));
     } else {
-        format!(
-            "这句用到：{}",
-            this_turn
-                .iter()
-                .map(|u| if u.form.to_lowercase() == u.word.to_lowercase() {
-                    u.word.clone()
-                } else {
-                    format!("{}（{}）", u.word, u.form)
-                })
-                .collect::<Vec<_>>()
-                .join("、")
-        )
-    };
-    let mut used = Vec::new();
-    let mut unused = Vec::new();
-    for t in targets {
-        let times: Vec<&DialogueUse> = all_uses.iter().filter(|u| u.word == t.word).collect();
-        if times.is_empty() {
-            unused.push(t.word.clone());
-            continue;
-        }
-        let verdicts: Vec<&str> = times.iter().filter_map(|u| u.verdict.as_deref()).collect();
-        let mut part = format!("{} {} 次", t.word, times.len());
-        if !verdicts.is_empty() {
-            let count = |v: &str| verdicts.iter().filter(|x| **x == v).count();
-            let labels: Vec<String> =
-                [("good", "用对"), ("awkward", "不太自然"), ("wrong", "用错")]
-                    .iter()
-                    .filter(|(v, _)| count(v) > 0)
-                    .map(|(v, label)| format!("{label} {}", count(v)))
-                    .collect();
-            part = format!("{part}（{}）", labels.join("，"));
-        }
-        used.push(part);
-    }
-    let mut lines = vec![format!("{STATUS_MARKER}{this}。")];
-    lines.push(format!(
-        "还没用上：{}；已经用上：{}",
-        if unused.is_empty() {
-            "（全都用上了）".to_string()
-        } else if unused.len() > MAX_LISTED_UNUSED {
+        let this = if this_turn.is_empty() {
+            "这句没用到素材里的词".to_string()
+        } else {
             format!(
-                "{} 等 {} 个",
-                unused[..MAX_LISTED_UNUSED].join("、"),
-                unused.len()
+                "这句用到：{}",
+                this_turn
+                    .iter()
+                    .map(|u| if u.form.to_lowercase() == u.word.to_lowercase() {
+                        u.word.clone()
+                    } else {
+                        format!("{}（{}）", u.word, u.form)
+                    })
+                    .collect::<Vec<_>>()
+                    .join("、")
             )
-        } else {
-            unused.join("、")
-        },
-        if used.is_empty() {
-            "（还没有）".to_string()
-        } else {
-            used.join("、")
+        };
+        lines.push(format!("{STATUS_MARKER}{this}。"));
+        let mut used = Vec::new();
+        for t in targets {
+            let times: Vec<&DialogueUse> = all_uses.iter().filter(|u| u.word == t.word).collect();
+            if times.is_empty() {
+                continue;
+            }
+            let verdicts: Vec<&str> = times.iter().filter_map(|u| u.verdict.as_deref()).collect();
+            let mut part = format!("{} {} 次", t.word, times.len());
+            if !verdicts.is_empty() {
+                let count = |v: &str| verdicts.iter().filter(|x| **x == v).count();
+                let labels: Vec<String> =
+                    [("good", "用对"), ("awkward", "不太自然"), ("wrong", "用错")]
+                        .iter()
+                        .filter(|(v, _)| count(v) > 0)
+                        .map(|(v, label)| format!("{label} {}", count(v)))
+                        .collect();
+                part = format!("{part}（{}）", labels.join("，"));
+            }
+            used.push(part);
         }
-    ));
+        let unused: Vec<&str> = focus_of(targets)
+            .into_iter()
+            .filter(|t| !all_uses.iter().any(|u| u.word == t.word))
+            .map(|t| t.word.as_str())
+            .collect();
+        lines.push(format!(
+            "优先练、还没用上：{}",
+            if unused.is_empty() {
+                "（都用上了，可以带上素材里别的词）".to_string()
+            } else if unused.len() > MAX_LISTED_UNUSED {
+                format!(
+                    "{} 等 {} 个",
+                    unused[..MAX_LISTED_UNUSED].join("、"),
+                    unused.len()
+                )
+            } else {
+                unused.join("、")
+            }
+        ));
+        lines.push(format!(
+            "素材里的 {} 个词已经用上 {} 个：{}",
+            targets.len(),
+            used.len(),
+            if used.is_empty() {
+                "（还没有）".to_string()
+            } else if used.len() > MAX_LISTED_USED {
+                format!("{} 等", used[..MAX_LISTED_USED].join("、"))
+            } else {
+                used.join("、")
+            }
+        ));
+    }
     lines.push(match minutes {
         Some(m) => format!("已经练了 {m} 分钟，学生说了 {sentences} 句"),
         None => format!("学生说了 {sentences} 句"),
@@ -337,28 +395,12 @@ fn mode_text(mode: &str) -> &'static str {
     }
 }
 
-fn target_line(t: &DialogueTarget) -> String {
-    let mut line = format!("- {}", t.word);
-    if !t.meaning.trim().is_empty() {
-        line.push_str(&format!("（{}）", t.meaning.trim()));
-    }
-    line.push_str(&format!("｜{}", status_label(&t.status)));
-    if !t.forms.is_empty() {
-        line.push_str(&format!("｜素材里的写法：{}", t.forms.join(" / ")));
-    }
+/// 优先练的词：释义、学习情况、素材里的写法、例句
+fn focus_line(t: &DialogueTarget) -> String {
+    let mut line = format!("- {}", crate::services::dialogue_material::vocab_line(t));
     if !t.example.trim().is_empty() {
         line.push_str(&format!("｜例句：{}", t.example.trim()));
     }
-    line
-}
-
-/// 只列词、释义与学习情况（目标词很多时，排在后面的那些）
-fn brief_target_line(t: &DialogueTarget) -> String {
-    let mut line = format!("- {}", t.word);
-    if !t.meaning.trim().is_empty() {
-        line.push_str(&format!("（{}）", t.meaning.trim()));
-    }
-    line.push_str(&format!("｜{}", status_label(&t.status)));
     line
 }
 
@@ -367,34 +409,19 @@ pub fn clean_student_text(text: &str) -> String {
     text.replace('〔', "(").replace('〕', ")")
 }
 
-/// 素材整理好的上下文（开场消息用）
-pub struct Material {
-    /// passage / word_book
-    pub kind: String,
-    pub ref_id: Id,
-    /// 短文 / 场景片段 / 词汇本
-    pub kind_label: &'static str,
-    pub title: String,
-    pub scene: String,
-    pub lines: Vec<(String, String)>,
-    pub guide: String,
-    pub candidates: Vec<DialogueTarget>,
-}
-
-/// 以前练过的情况：最近一次用上 / 没用上的词
+/// 以前练过的情况：最近一次用上的词、优先练却没用上的词
 fn before_text(previous: &[DialogueSession], times: i64) -> String {
     let Some(last) = previous.first() else {
         return String::new();
     };
-    let used: Vec<&str> = last
-        .targets
-        .iter()
-        .filter(|t| last.uses.iter().any(|u| u.word == t.word))
-        .map(|t| t.word.as_str())
-        .collect();
-    let unused: Vec<&str> = last
-        .targets
-        .iter()
+    let mut used: Vec<&str> = Vec::new();
+    for u in &last.uses {
+        if !used.contains(&u.word.as_str()) {
+            used.push(&u.word);
+        }
+    }
+    let unused: Vec<&str> = focus_of(&last.targets)
+        .into_iter()
         .filter(|t| !last.uses.iter().any(|u| u.word == t.word))
         .map(|t| t.word.as_str())
         .collect();
@@ -407,7 +434,7 @@ fn before_text(previous: &[DialogueSession], times: i64) -> String {
     }
     if !unused.is_empty() {
         text.push_str(&format!(
-            "{}没用上：{}",
+            "{}优先练却没用上：{}",
             if used.is_empty() { "" } else { "；" },
             unused.join("、")
         ));
@@ -415,7 +442,7 @@ fn before_text(previous: &[DialogueSession], times: i64) -> String {
     text
 }
 
-/// 开场消息：素材、目标词、以前练过的情况、玩法
+/// 开场消息：素材的全部资料（放不下的部分列出编号，老师用工具读）、优先练的词、以前练过的情况、玩法
 pub fn start_message(
     material: &Material,
     targets: &[DialogueTarget],
@@ -423,46 +450,21 @@ pub fn start_message(
     times: i64,
     mode: &str,
 ) -> String {
-    let lines: Vec<String> = material
-        .lines
-        .iter()
-        .take(MAX_LINES)
-        .map(|(en, zh)| {
-            if zh.trim().is_empty() {
-                en.clone()
-            } else {
-                format!("{}（{}）", en, zh.trim())
-            }
-        })
-        .collect();
-    let mut lines = lines.join("\n");
-    if material.lines.len() > MAX_LINES {
-        lines.push_str(&format!(
-            "\n……（后面还有 {} 句）",
-            material.lines.len() - MAX_LINES
-        ));
-    }
-    let guide: String = material.guide.chars().take(MAX_GUIDE_CHARS).collect();
-    // 选了很多词时：优先的那些写全（释义、写法、例句），其余只列词、释义与情况，开场消息不至于太长
-    let mut ranked: Vec<&DialogueTarget> = targets.iter().collect();
-    ranked.sort_by_key(|t| priority(&t.status));
-    let detailed: Vec<&str> = ranked
-        .iter()
-        .take(MAX_DETAILED_TARGETS)
-        .map(|t| t.word.as_str())
-        .collect();
-    let targets = targets
-        .iter()
-        .map(|t| {
-            if detailed.contains(&t.word.as_str()) {
-                target_line(t)
-            } else {
-                brief_target_line(t)
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
+    let focus = if targets.is_empty() {
+        String::new()
+    } else {
+        focus_of(targets)
+            .into_iter()
+            .map(focus_line)
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
     let before = before_text(previous, times);
+    let words = if targets.is_empty() {
+        String::new()
+    } else {
+        targets.len().to_string()
+    };
     crate::prompts::message(
         MessageTemplate::DialogueStart,
         &[
@@ -470,9 +472,12 @@ pub fn start_message(
             ("kind", material.kind_label),
             ("title", &material.title),
             ("scene", &material.scene),
-            ("lines", &lines),
-            ("guide", &guide),
-            ("targets", &targets),
+            (
+                "context",
+                &crate::services::dialogue_material::context_text(material),
+            ),
+            ("words", &words),
+            ("focus", &focus),
             ("before", &before),
             ("mode", mode_text(mode)),
         ],
@@ -519,167 +524,11 @@ impl DialogueService {
         DialogueRepository::new(self.pool.clone())
     }
 
-    /// 学习情况：按词查各词汇本里的记录
-    async fn lookups(&self, words: &[String]) -> AppResult<Vec<WordLookupRow>> {
-        crate::repositories::tutor_repository::lookup_words(&self.pool, words).await
-    }
-
-    /// 短文 / 场景片段：原文、场景、片段讲解、目标词（释义取短文里标的，没有时取词汇本或单词卡；例句取原文里用到它的那句）
-    async fn passage_material(&self, id: Id) -> AppResult<Material> {
-        let passage =
-            crate::services::passage::PassageService::new(self.pool.clone(), self.logger.clone())
-                .get(id)
-                .await?;
-        let texts: Vec<String> = passage
-            .target_words
-            .iter()
-            .map(|t| t.word.clone())
-            .collect();
-        let rows = self.lookups(&texts).await?;
-        let cards =
-            crate::repositories::word_card_repository::WordCardRepository::new(self.pool.clone())
-                .find_many(&texts)
-                .await?;
-        let sentence_words: Vec<Vec<String>> =
-            passage.sentences.iter().map(|s| words_of(&s.en)).collect();
-        let candidates = passage
-            .target_words
-            .iter()
-            .map(|t| {
-                let key = t.word.to_lowercase();
-                let mine: Vec<&WordLookupRow> = rows
-                    .iter()
-                    .filter(|r| match t.word_id {
-                        Some(id) => r.word_id == id,
-                        None => r.word.to_lowercase() == key,
-                    })
-                    .collect();
-                let meaning = t
-                    .meaning
-                    .clone()
-                    .filter(|m| !m.trim().is_empty())
-                    .or_else(|| mine.first().map(|r| r.meaning.clone()))
-                    .or_else(|| cards.get(&key).map(|c| c.meaning.clone()))
-                    .unwrap_or_default();
-                let mut target = DialogueTarget {
-                    word: display_word(&t.word, &sentence_words),
-                    meaning,
-                    forms: t.forms.clone(),
-                    status: word_status(&mine).to_string(),
-                    example: String::new(),
-                };
-                if let Some(i) = sentence_words
-                    .iter()
-                    .position(|w| find_use(w, &target).is_some())
-                {
-                    target.example = passage.sentences[i].en.clone();
-                }
-                target
-            })
-            .collect();
-        let guide = crate::services::clip_guide::ClipGuideService::new(
-            self.pool.clone(),
-            self.logger.clone(),
-        )
-        .cached(id)
-        .await?
-        .map(|g| g.content)
-        .unwrap_or_default();
-        Ok(Material {
-            kind: "passage".to_string(),
-            ref_id: id,
-            kind_label: if passage.origin == "video" {
-                "场景片段"
-            } else {
-                "短文"
-            },
-            title: passage.title,
-            scene: passage
-                .scene
-                .filter(|s| !s.trim().is_empty())
-                .map(|s| format!("场景：{}", s.trim()))
-                .unwrap_or_default(),
-            lines: passage
-                .sentences
-                .iter()
-                .map(|s| (s.en.clone(), s.zh.clone()))
-                .collect(),
-            guide,
-            candidates,
-        })
-    }
-
-    /// 词汇本：场景（标题 + 描述 + 标签）、词表（释义、学习情况、第一句例句）
-    async fn word_book_material(&self, id: Id) -> AppResult<Material> {
-        let book = crate::repositories::wordbook_repository::WordBookRepository::new(
-            self.pool.clone(),
-            self.logger.clone(),
-        )
-        .find_by_id(id)
-        .await?
-        .filter(|b| b.deleted_at.is_none())
-        .ok_or_else(|| AppError::NotFound("词汇本不存在，可能已被删除".to_string()))?;
-        let words = crate::repositories::word_repository::WordRepository::new(
-            self.pool.clone(),
-            self.logger.clone(),
-        )
-        .id_texts_by_book(id)
-        .await?;
-        let texts: Vec<String> = words.iter().map(|(_, w)| w.clone()).collect();
-        let rows = self.lookups(&texts).await?;
-        let ids: Vec<Id> = words.iter().map(|(id, _)| *id).collect();
-        let examples =
-            crate::repositories::word_repository::examples_by_word_ids(&self.pool, &ids).await?;
-        let candidates = words
-            .iter()
-            .map(|(word_id, word)| {
-                let mine: Vec<&WordLookupRow> = rows
-                    .iter()
-                    .filter(|r| r.word.to_lowercase() == word.to_lowercase())
-                    .collect();
-                DialogueTarget {
-                    word: book_word(word),
-                    meaning: rows
-                        .iter()
-                        .find(|r| r.word_id == *word_id)
-                        .map(|r| r.meaning.clone())
-                        .unwrap_or_default(),
-                    forms: Vec::new(),
-                    status: word_status(&mine).to_string(),
-                    example: examples
-                        .get(word_id)
-                        .and_then(|e| e.first())
-                        .map(|e| e.sentence.clone())
-                        .unwrap_or_default(),
-                }
-            })
-            .collect();
-        let scene = crate::services::prompt_profile::PromptProfileService::book_scene(
-            &self.pool,
-            &self.logger,
-            Some(id),
-        )
-        .await?;
-        Ok(Material {
-            kind: "word_book".to_string(),
-            ref_id: id,
-            kind_label: "词汇本",
-            title: book.title,
-            scene,
-            lines: Vec::new(),
-            guide: String::new(),
-            candidates,
-        })
-    }
-
-    async fn material(&self, kind: &str, ref_id: Id) -> AppResult<Material> {
-        match kind {
-            "passage" => self.passage_material(ref_id).await,
-            "word_book" => self.word_book_material(ref_id).await,
-            _ => Err(AppError::ValidationError(
-                "只能用短文、场景片段或词汇本做对话练习".to_string(),
-            )),
-        }
+    /// 整理素材（练习工具读资料时也用它）
+    pub async fn material(&self, kind: &str, ref_id: Id) -> AppResult<Material> {
+        MaterialBuilder::new(self.pool.clone(), self.logger.clone())
+            .build(kind, ref_id)
+            .await
     }
 
     /// 已有的练习进程，或按练习 id 启动（接着原来的 pi 会话）
@@ -745,18 +594,15 @@ impl DialogueService {
         let profile =
             crate::services::prompt_profile::PromptProfileService::load(&self.pool).await?;
         let material = self.material(kind, ref_id).await?;
-        let defaults = if material.candidates.is_empty() {
-            Vec::new()
-        } else {
-            pick_targets(
-                material.candidates.clone(),
-                &[],
-                target_count(&profile.learner),
-            )?
-            .into_iter()
-            .map(|t| t.word)
-            .collect()
-        };
+        let defaults = mark_focus(
+            material.candidates.clone(),
+            &[],
+            target_count(&profile.learner),
+        )?
+        .into_iter()
+        .filter(|t| t.focus)
+        .map(|t| t.word)
+        .collect();
         let recent = self
             .repository()
             .recent_for(&material.kind, material.ref_id, "", 5)
@@ -785,7 +631,7 @@ impl DialogueService {
         let profile =
             crate::services::prompt_profile::PromptProfileService::load(&self.pool).await?;
         let material = self.material(&request.kind, request.ref_id).await?;
-        let targets = pick_targets(
+        let targets = mark_focus(
             material.candidates.clone(),
             &request.words,
             target_count(&profile.learner),
@@ -812,6 +658,9 @@ impl DialogueService {
         // 开场没发出去：撤回刚记下的这次练习，不留空记录
         let opened = async {
             let session = self.session(env, &id, false, &profile).await?;
+            if let Some(level) = quick_opening(&session).await {
+                env.hub.remember_thinking(&id, level);
+            }
             session.send(&message, Vec::new()).await
         }
         .await;
@@ -828,10 +677,13 @@ impl DialogueService {
         self.logger.info(
             "DIALOGUE",
             &format!(
-                "开始对话练习：{}《{}》，目标词 {} 个，方式 {}",
+                "开始对话练习：{}《{}》，词汇 {} 个（优先练 {} 个），资料 {} 部分，开场消息 {} 字，方式 {}",
                 material.kind_label,
                 material.title,
                 targets.len(),
+                targets.iter().filter(|t| t.focus).count(),
+                crate::services::dialogue_material::all_sections(&material).len(),
+                message.chars().count(),
                 mode
             ),
         );
@@ -891,6 +743,7 @@ impl DialogueService {
             let profile =
                 crate::services::prompt_profile::PromptProfileService::load(&self.pool).await?;
             let session = self.session(env, &record.id, true, &profile).await?;
+            self.restore_thinking(env.hub, &session, &record.id).await;
             session.send(&text, Vec::new()).await?;
             return Ok(record);
         }
@@ -935,6 +788,7 @@ impl DialogueService {
         };
         let sent = async {
             let session = self.session(env, &record.id, true, &profile).await?;
+            self.restore_thinking(env.hub, &session, &record.id).await;
             session
                 .send(&format!("{message}\n\n{status}"), Vec::new())
                 .await
@@ -957,6 +811,23 @@ impl DialogueService {
             return Err(e);
         }
         Ok(record)
+    }
+
+    /// 开场时关掉了思考：恢复成原来的档（之后的每一轮照常思考）
+    async fn restore_thinking(&self, hub: &DialogueHub, session: &ChatSession, id: &str) {
+        let Some(level) = hub.take_thinking(id) else {
+            return;
+        };
+        if let Err(e) = session
+            .request("set_thinking_level", json!({ "level": level }))
+            .await
+        {
+            self.logger.warn(
+                "DIALOGUE",
+                "开场后没能恢复思考档，这次练习之后不再思考",
+                Some(&e.to_string()),
+            );
+        }
     }
 
     /// 读 → 改 → 存一次练习记录（练习工具用）；`change` 退回的原因交给模型
@@ -991,6 +862,22 @@ impl DialogueService {
             ));
         }
         Ok((text, record))
+    }
+
+    /// 读素材的第 `part` 部分资料（`read_material`）
+    pub async fn read_material(&self, id: &str, part: i64) -> AppResult<String> {
+        let record = self.record(id).await?;
+        let material = self.material(&record.kind, record.ref_id).await?;
+        crate::services::dialogue_material::read_part(&material, part.max(0) as usize)
+            .map_err(AppError::ValidationError)
+    }
+
+    /// 在素材的全部资料里找一个词或一句话（`search_material`）
+    pub async fn search_material(&self, id: &str, query: &str) -> AppResult<String> {
+        let record = self.record(id).await?;
+        let material = self.material(&record.kind, record.ref_id).await?;
+        crate::services::dialogue_material::search(&material, query)
+            .map_err(AppError::ValidationError)
     }
 
     /// 用词评价（`review_word_use`）
@@ -1117,7 +1004,11 @@ impl DialogueService {
         if ms == 0 {
             return Ok(());
         }
-        if self.repository().add_time(id, ms).await? {
+        if self
+            .repository()
+            .add_time(id, ms, &crate::time::now_utc())
+            .await?
+        {
             Ok(())
         } else {
             Err(AppError::NotFound("这次对话练习不存在".to_string()))
@@ -1144,22 +1035,6 @@ impl DialogueService {
         }
     }
 
-    /// 回答 AI 老师的提问
-    pub async fn answer(&self, hub: &DialogueHub, answer: &DialogueUiAnswer) -> AppResult<()> {
-        check_id(&answer.dialogue_id)?;
-        let session = hub
-            .get(&answer.dialogue_id)
-            .await
-            .ok_or_else(|| AppError::ValidationError("这次练习已经结束，请重新打开".to_string()))?;
-        let mut response = json!({ "type": "extension_ui_response", "id": answer.request_id });
-        if answer.cancelled {
-            response["cancelled"] = json!(true);
-        } else {
-            response["value"] = json!(answer.value.clone().unwrap_or_default());
-        }
-        session.respond_ui(response).await
-    }
-
     /// 清空全部数据时：删掉对话练习的会话文件（表由清库一起清掉）
     pub fn delete_all_files(paths: &AgentPaths) -> AppResult<()> {
         let root = paths.root.join("dialogue");
@@ -1174,6 +1049,7 @@ impl DialogueService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::dialogue_material::Section;
 
     fn target(word: &str, status: &str) -> DialogueTarget {
         DialogueTarget {
@@ -1182,6 +1058,26 @@ mod tests {
             forms: Vec::new(),
             status: status.to_string(),
             example: String::new(),
+            focus: false,
+        }
+    }
+
+    fn focused(word: &str, status: &str) -> DialogueTarget {
+        DialogueTarget {
+            focus: true,
+            ..target(word, status)
+        }
+    }
+
+    fn material(kind: &str, kind_label: &'static str, sections: Vec<Section>) -> Material {
+        Material {
+            kind: kind.into(),
+            ref_id: 1,
+            kind_label,
+            title: "At the Restaurant".into(),
+            scene: String::new(),
+            sections,
+            candidates: Vec::new(),
         }
     }
 
@@ -1214,29 +1110,45 @@ mod tests {
     }
 
     #[test]
-    fn picks_troubled_and_weak_words_first_keeping_material_order() {
+    fn marks_troubled_and_weak_words_as_focus_keeping_all_words() {
         let candidates = vec![
             target("menu", "mastered"),
-            target("reserve", "new"),
+            DialogueTarget {
+                example: "We reserved a table.".into(),
+                ..target("reserve", "new")
+            },
             target("available", "weak"),
             target("confirm", "trouble"),
             target("order", "weak"),
         ];
-        let picked = pick_targets(candidates.clone(), &[], 3).unwrap();
-        let words: Vec<&str> = picked.iter().map(|t| t.word.as_str()).collect();
-        assert_eq!(words, ["confirm", "available", "order"]);
-        // 学生自己选的：按他的顺序，不在素材里的忽略，重复的去掉
-        let chosen = [
-            "Reserve".to_string(),
-            "pizza".into(),
-            "menu".into(),
-            "reserve".into(),
-        ];
-        let picked = pick_targets(candidates, &chosen, 3).unwrap();
-        let words: Vec<&str> = picked.iter().map(|t| t.word.as_str()).collect();
-        assert_eq!(words, ["reserve", "menu"]);
-        assert!(pick_targets(Vec::new(), &[], 3).is_err());
-        assert!(pick_targets(vec![target("menu", "new")], &["pizza".into()], 3).is_err());
+        let focus_words = |t: &[DialogueTarget]| -> Vec<String> {
+            t.iter()
+                .filter(|t| t.focus)
+                .map(|t| t.word.clone())
+                .collect()
+        };
+        let marked = mark_focus(candidates.clone(), &[], 3).unwrap();
+        assert_eq!(marked.len(), 5, "素材里的词全都留着");
+        assert_eq!(
+            marked.iter().map(|t| t.word.as_str()).collect::<Vec<_>>(),
+            ["menu", "reserve", "available", "confirm", "order"],
+            "按素材里的顺序"
+        );
+        assert_eq!(focus_words(&marked), ["available", "confirm", "order"]);
+        assert!(marked[1].example.is_empty(), "不是优先练的不带例句");
+        // 学生自己选的：只认素材里有的
+        let chosen = ["Reserve".to_string(), "pizza".into(), "menu".into()];
+        let marked = mark_focus(candidates, &chosen, 3).unwrap();
+        assert_eq!(focus_words(&marked), ["menu", "reserve"]);
+        assert_eq!(marked[1].example, "We reserved a table.");
+        // 没有词汇的素材（试卷、没切片的视频）照样能练
+        assert!(mark_focus(Vec::new(), &[], 3).unwrap().is_empty());
+        assert!(mark_focus(vec![target("menu", "new")], &["pizza".into()], 3).is_err());
+        // 以前的练习没有标记：全部算优先练
+        let old = vec![target("a", "new"), target("b", "new")];
+        assert_eq!(focus_of(&old).len(), 2);
+        let new = vec![focused("a", "new"), target("b", "new")];
+        assert_eq!(focus_of(&new).len(), 1);
     }
 
     #[test]
@@ -1288,7 +1200,11 @@ mod tests {
     async fn tool_changes_are_saved_and_reloaded() {
         let pool = crate::test_support::memory_pool().await;
         let service = DialogueService::new(pool.clone(), crate::test_support::test_logger());
-        let targets = vec![target("reserve", "new"), target("menu", "weak")];
+        let targets = vec![
+            focused("reserve", "new"),
+            focused("menu", "weak"),
+            target("waiter", "new"),
+        ];
         service
             .repository()
             .insert(&NewDialogue {
@@ -1340,18 +1256,22 @@ mod tests {
             )
             .await
             .unwrap();
-        service
-            .note_word("d1", "waiter", "服务员", "")
-            .await
-            .unwrap();
+        assert!(
+            service
+                .note_word("d1", "waiter", "服务员", "")
+                .await
+                .is_err(),
+            "素材里的词不用另记"
+        );
+        service.note_word("d1", "napkin", "餐巾", "").await.unwrap();
         let (summary, _) = service
             .finish("d1", "说得很自然。", &[], &[], "下次用 menu")
             .await
             .unwrap();
         assert_eq!(summary.used, ["reserve"]);
-        assert_eq!(summary.unused, ["menu"]);
+        assert_eq!(summary.unused, ["menu"], "没用上的只列优先练的");
 
-        // 有效时长：每次最多记 5 分钟，计入学习时长（记在开始那天）
+        // 有效时长：每次最多记 5 分钟，计入学习时长（按交来的那天记）
         service.add_time("d1", 90_000).await.unwrap();
         service.add_time("d1", 60 * 60 * 1000).await.unwrap();
         service.add_time("d1", -5).await.unwrap();
@@ -1372,7 +1292,7 @@ mod tests {
         assert_eq!(saved.uses[0].verdict.as_deref(), Some("good"));
         assert_eq!(saved.lines.len(), 1);
         assert_eq!(saved.cards.len(), 1);
-        assert_eq!(saved.new_words[0].word, "waiter");
+        assert_eq!(saved.new_words[0].word, "napkin");
         assert_eq!(saved.summary.unwrap().used_well, ["reserve"]);
         let (status, _) = service.status("d1").await.unwrap();
         assert!(
@@ -1492,62 +1412,100 @@ mod tests {
     #[test]
     fn status_reports_this_sentence_and_progress() {
         let targets = vec![
-            target("reserve", "new"),
-            target("menu", "weak"),
-            target("confirm", "new"),
+            focused("reserve", "new"),
+            focused("menu", "weak"),
+            focused("confirm", "new"),
+            target("table", "new"),
         ];
         let at = "2026-11-28T01:00:00.000Z";
         let first = uses_in("Can I see the menu?", 1, &targets, at);
         assert_eq!(first.len(), 1);
         let status = status_text(&targets, &first, &first, 1, Some(2));
         assert!(status.starts_with(STATUS_MARKER));
-        assert!(status.contains("这句用到：menu"));
-        assert!(status.contains("还没用上：reserve、confirm"));
+        assert!(status.contains("这句用到：menu"), "{status}");
+        assert!(
+            status.contains("优先练、还没用上：reserve、confirm"),
+            "{status}"
+        );
+        assert!(
+            status.contains("素材里的 4 个词已经用上 1 个：menu 1 次"),
+            "{status}"
+        );
         assert!(status.contains("已经练了 2 分钟，学生说了 1 句"));
+        // 不是优先练的词（table）用上了一样记
         let mut second = uses_in("I reserved a table and checked the menu.", 2, &targets, at);
-        assert_eq!(second.len(), 2);
+        assert_eq!(second.len(), 3);
         second[0].verdict = Some("good".into());
         let mut all = first.clone();
         all.extend(second.iter().cloned());
         let status = status_text(&targets, &second, &all, 2, None);
-        assert!(status.contains("这句用到：reserve（reserved）、menu"));
+        assert!(
+            status.contains("这句用到：reserve（reserved）、menu、table"),
+            "{status}"
+        );
         assert!(status.contains("reserve 1 次（用对 1）"));
         assert!(status.contains("menu 2 次"));
-        assert!(status.contains("还没用上：confirm"));
+        assert!(status.contains("已经用上 3 个"));
+        assert!(status.contains("优先练、还没用上：confirm"));
         assert!(status.contains("学生说了 2 句") && !status.contains("分钟"));
         let none = status_text(&targets, &[], &all, 3, None);
-        assert!(none.contains("这句没用到目标词"));
+        assert!(none.contains("这句没用到素材里的词"));
+        // 没有词汇表的素材
+        let empty = status_text(&[], &[], &[], 1, None);
+        assert!(empty.contains("没有词汇表"), "{empty}");
     }
 
     #[test]
-    fn many_targets_are_all_kept_and_status_lists_only_some_unused() {
-        // 学生全选几十个词：不截断；练习状态里「还没用上」只列前 20 个，其余报个数
-        let candidates: Vec<DialogueTarget> = (0..30)
-            .map(|i| target(&format!("word{i}"), "new"))
-            .collect();
-        let chosen: Vec<String> = candidates.iter().map(|t| t.word.clone()).collect();
-        let picked = pick_targets(candidates, &chosen, 3).unwrap();
-        assert_eq!(picked.len(), 30);
-        let status = status_text(&picked, &[], &[], 0, None);
-        assert!(status.contains("word19 等 30 个"));
-        assert!(!status.contains("word20"));
-    }
-
-    #[test]
-    fn start_message_renders_material_targets_and_history() {
-        let material = Material {
-            kind: "passage".into(),
-            ref_id: 1,
-            kind_label: "场景片段",
-            title: "At the Restaurant".into(),
-            scene: "场景：餐厅".into(),
-            lines: vec![("Can I see the menu?".into(), "能看看菜单吗？".into())],
-            guide: String::new(),
-            candidates: Vec::new(),
+    fn many_words_are_all_tracked_and_status_stays_short() {
+        // 词汇本有 1000 个词：每个都算练习范围，练习状态只列优先练的前 20 个、用上的前 40 个
+        // 词里只认字母：编号写成字母（0 → a，26 → ba……）
+        let name = |mut i: usize| {
+            let mut s = String::new();
+            loop {
+                s.insert(0, (b'a' + (i % 26) as u8) as char);
+                i /= 26;
+                if i == 0 {
+                    break;
+                }
+            }
+            format!("zz{s}")
         };
-        let mut reserve = target("reserve", "trouble");
+        let candidates: Vec<DialogueTarget> = (0..1000).map(|i| target(&name(i), "new")).collect();
+        let chosen: Vec<String> = candidates.iter().take(30).map(|t| t.word.clone()).collect();
+        let marked = mark_focus(candidates, &chosen, 3).unwrap();
+        assert_eq!(marked.len(), 1000);
+        let sentence = format!("I like {} and {}.", name(500), name(999));
+        let uses = uses_in(&sentence, 1, &marked, "2026-11-28T01:00:00.000Z");
+        assert_eq!(
+            uses.iter().map(|u| u.word.clone()).collect::<Vec<_>>(),
+            [name(500), name(999)],
+            "后面的词也认得出"
+        );
+        let status = status_text(&marked, &uses, &uses, 1, None);
+        assert!(
+            status.contains(&format!("{} 等 30 个", name(19))),
+            "{status}"
+        );
+        assert!(!status.contains(&format!("{}、", name(20))));
+        assert!(status.contains("素材里的 1000 个词已经用上 2 个"));
+        assert!(status.chars().count() < 600, "{}", status.chars().count());
+    }
+
+    #[test]
+    fn start_message_renders_material_focus_and_history() {
+        let mut m = material(
+            "passage",
+            "场景片段",
+            vec![Section {
+                title: "台词（逐句，括号里是中文）".into(),
+                text: "Can I see the menu?（能看看菜单吗？）".into(),
+            }],
+        );
+        m.scene = "场景：餐厅".into();
+        let mut reserve = focused("reserve", "trouble");
         reserve.meaning = "v. 预订".into();
         reserve.example = "We reserved a table.".into();
+        m.candidates = vec![reserve.clone(), target("menu", "weak")];
         let previous = vec![DialogueSession {
             id: "a".into(),
             kind: "passage".into(),
@@ -1572,54 +1530,36 @@ mod tests {
             updated_at: "2026-11-27T01:00:00.000Z".into(),
             completed_at: None,
         }];
-        let text = start_message(&material, &[reserve], &previous, 7, "roleplay");
+        let targets = m.candidates.clone();
+        let text = start_message(&m, &targets, &previous, 7, "roleplay");
         assert!(text.contains("练过 7 次"), "次数按总数，不按取来的最近几次");
         assert!(text.starts_with(START_MARKER));
         assert!(text.contains("场景片段《At the Restaurant》"));
+        assert!(text.contains("场景：餐厅"));
+        assert!(text.contains("【第 1 部分】台词"));
         assert!(text.contains("Can I see the menu?（能看看菜单吗？）"));
+        assert!(text.contains("【第 2 部分】词汇表（2 个）"), "{text}");
+        assert!(text.contains("menu｜还没记牢"), "全部的词都在");
+        assert!(text.contains("素材的 2 个词里"));
         assert!(text.contains("- reserve（v. 预订）｜拼写常错｜例句：We reserved a table."));
-        assert!(text.contains("用上了：menu；没用上：reserve"));
+        assert!(text.contains("用上了：menu；优先练却没用上：reserve"));
         assert!(text.contains("情景对话"));
-        assert!(!text.contains("{{") && !text.contains("内容讲解"));
-        // 词汇本：没有原文、没有以前的练习
-        let book = Material {
-            kind: "word_book".into(),
-            kind_label: "词汇本",
-            lines: Vec::new(),
-            ..material
-        };
-        let text = start_message(&book, &[target("menu", "new")], &[], 0, "auto");
-        assert!(!text.contains("原文") && !text.contains("以前的对话练习") && !text.contains("{{"));
-    }
-
-    #[test]
-    fn many_targets_keep_details_for_the_priority_ones_only() {
-        let material = Material {
-            kind: "word_book".into(),
-            ref_id: 1,
-            kind_label: "词汇本",
-            title: "t".into(),
-            scene: String::new(),
-            lines: Vec::new(),
-            guide: String::new(),
-            candidates: Vec::new(),
-        };
-        let mut targets: Vec<DialogueTarget> = (0..40)
-            .map(|i| DialogueTarget {
-                example: format!("Example {i}."),
-                ..target(&format!("w{i}"), "new")
-            })
-            .collect();
-        targets[39].status = "trouble".into();
-        let text = start_message(&material, &targets, &[], 0, "auto");
-        assert!(
-            text.contains("- w39｜拼写常错｜例句：Example 39."),
-            "常错的排在前面，写全"
+        assert!(!text.contains("{{"), "{text}");
+        // 没有词汇的素材（试卷）：不列优先练，也没有以前的练习
+        let exam = material(
+            "exam",
+            "试卷",
+            vec![Section {
+                title: "Part A".into(),
+                text: "1. What is the man doing? → 答案：Reading".into(),
+            }],
         );
-        assert!(text.contains("- w0｜没练过｜例句：Example 0."));
+        let text = start_message(&exam, &[], &[], 0, "auto");
+        assert!(text.contains("试卷《At the Restaurant》"));
+        assert!(text.contains("What is the man doing?"));
         assert!(
-            text.contains("- w30｜没练过") && !text.contains("Example 30."),
-            "其余只列词与情况"
+            !text.contains("优先练") && !text.contains("以前的对话练习") && !text.contains("{{"),
+            "{text}"
         );
     }
 
@@ -1641,7 +1581,11 @@ mod tests {
             assert!(!task.system_prompt.contains("{{"), "{preset}: 残留占位符");
             assert!(!task.system_prompt.starts_with("---"));
             assert!(task.system_prompt.contains("什么时候收尾"));
-            assert!(task.system_prompt.contains("答得没问题，但没用上目标词"));
+            assert!(task
+                .system_prompt
+                .contains("答得没问题，但没用上素材里的词"));
+            assert!(task.system_prompt.contains("素材里的每个词都是练习范围"));
+            assert!(!task.system_prompt.contains("ask_to_read"), "不插跟读环节");
             assert!(!task.system_prompt.contains("name: dialogue-practice"));
         }
     }

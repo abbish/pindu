@@ -1,8 +1,8 @@
 //! 对话练习工具的校正规则（D92 B2，纯函数）：AI 老师经练习工具交来的判断，按代码记下的事实收下或退回。
 //!
-//! - 用词评价：只收代码在那一句里确实匹配到的目标词。
+//! - 用词评价：只收代码在那一句里确实匹配到的素材里的词（D95 起素材的全部词汇都是练习范围）。
 //! - 纠正卡片：针对的是学生真说过的一句；改的那一段必须出自原话（没用上目标词 / 用英语说两类可以针对整句）。
-//! - 值得记下的词：不是这次的目标词，去重，数量有上限。
+//! - 值得记下的词：不是这份素材词汇里的词，去重，数量有上限。
 //! - 收尾总结：AI 写评价与要记住的；「用得好的」只留记录里对得上的，用上 / 没用上的词与句数由代码填。
 //!
 //! 退回时返回给模型看的原因（`Err(String)`），模型改了再交。
@@ -53,6 +53,20 @@ fn target_of<'a>(session: &'a DialogueSession, word: &str) -> Option<&'a str> {
         .map(|t| t.word.as_str())
 }
 
+/// 退回时列出素材里的词（很多时只列前 20 个，提示用 search_material 查）
+fn listed(session: &DialogueSession) -> String {
+    let words: Vec<&str> = session.targets.iter().map(|t| t.word.as_str()).collect();
+    if words.len() > 20 {
+        format!(
+            "{} 等 {} 个，可以用 search_material 查",
+            words[..20].join("、"),
+            words.len()
+        )
+    } else {
+        words.join("、")
+    }
+}
+
 fn last_index(session: &DialogueSession) -> i64 {
     session.lines.last().map_or(0, |l| l.index)
 }
@@ -70,14 +84,9 @@ pub fn review(
     }
     let Some(target) = target_of(session, word).map(str::to_string) else {
         return Err(format!(
-            "「{}」不是这次的目标词（目标词：{}）",
+            "「{}」不是这份素材词汇里的词（素材的词：{}）",
             word.trim(),
-            session
-                .targets
-                .iter()
-                .map(|t| t.word.as_str())
-                .collect::<Vec<_>>()
-                .join("、")
+            listed(session)
         ));
     };
     let found = session
@@ -163,19 +172,14 @@ pub fn add_card(
             Some(t) => Some(t.to_string()),
             None if input.kind == "missing_word" => {
                 return Err(format!(
-                    "「{w}」不是这次的目标词。missing_word 卡片的 word 要写这次的目标词之一：{}",
-                    session
-                        .targets
-                        .iter()
-                        .map(|t| t.word.as_str())
-                        .collect::<Vec<_>>()
-                        .join("、")
-                ))
+                "「{w}」不是这份素材词汇里的词。missing_word 卡片的 word 要写素材里的词之一：{}",
+                listed(session)
+            ))
             }
             None => None,
         },
         None if input.kind == "missing_word" => {
-            return Err("missing_word 卡片要写 word：学生本可以用上的那个目标词".to_string())
+            return Err("missing_word 卡片要写 word：学生本可以用上的那个素材里的词".to_string())
         }
         None => None,
     };
@@ -213,7 +217,7 @@ pub fn note_word(
         return Err("word 要写英文单词或词组的原形".to_string());
     }
     if target_of(session, word).is_some() {
-        return Err(format!("{word} 已经是这次的目标词，不用再记"));
+        return Err(format!("{word} 已经是这份素材里的词，不用再记"));
     }
     let meaning = meaning.trim();
     if meaning.is_empty() || chars(meaning) > 40 {
@@ -318,9 +322,9 @@ pub fn summarize(
         remember,
         next_time: next_time.trim().chars().take(MAX_NOTE_CHARS).collect(),
         used_well: used_by(true),
-        unused: session
-            .targets
-            .iter()
+        // 没用上的只列优先练的（素材里的词可能很多）
+        unused: crate::services::dialogue::focus_of(&session.targets)
+            .into_iter()
             .filter(|t| !used.contains(&t.word))
             .map(|t| t.word.clone())
             .collect(),
@@ -347,6 +351,7 @@ mod missing_word_tests {
                 forms: Vec::new(),
                 status: "new".into(),
                 example: String::new(),
+                focus: false,
             }],
             uses: Vec::new(),
             sentences: 1,
@@ -384,7 +389,7 @@ mod missing_word_tests {
         assert!(err.contains("要写 word"), "{err}");
         let err = add_card(&mut s, &card(Some("book")), "t").unwrap_err();
         assert!(
-            err.contains("不是这次的目标词") && err.contains("reserve"),
+            err.contains("不是这份素材词汇里的词") && err.contains("reserve"),
             "{err}"
         );
         let ok = add_card(&mut s, &card(Some("Reserve")), "t").unwrap();
@@ -406,6 +411,7 @@ mod tests {
                 forms: Vec::new(),
                 status: "new".into(),
                 example: String::new(),
+                focus: false,
             })
             .collect();
         let at = "2026-11-28T01:00:00.000Z";
@@ -466,7 +472,7 @@ mod tests {
             .contains("还没有用到 confirm"));
         assert!(review(&mut s, "table", None, "good", "")
             .unwrap_err()
-            .contains("不是这次的目标词"));
+            .contains("不是这份素材词汇里的词"));
         assert!(review(&mut s, "menu", None, "great", "").is_err());
     }
 

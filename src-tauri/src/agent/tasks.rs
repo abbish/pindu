@@ -964,9 +964,22 @@ pub fn tutor_chat_task(profile: &PromptProfile, permission: &str, suggestions: b
     }
 }
 
-/// 对话练习可用的工具（D92）：给回答开头、请学生读一句（pi 扩展 UI），以及练习工具服务（`mcp::dialogue_tools`：练习进度、用词评价、
-/// 纠正卡片、值得记下的词、收尾总结）；不连 AI 老师的拼读工具。练习是语音通话，不用 ask_user 出选择题（口头问就好）
-pub const DIALOGUE_TOOLS: [&str; 3] = ["suggest_answers", "ask_to_read", "mcp__dialogue__*"];
+/// 对话练习可用的工具（D92 / D95）：给回答开头，以及练习工具服务（`mcp::dialogue_tools`：练习进度、用词评价、
+/// 纠正卡片、值得记下的词、收尾总结、读 / 查素材资料）；不连 AI 老师的拼读工具。练习是语音通话，不用 ask_user 出选择题（口头问就好），
+/// 也不插跟读之类的练习环节。对话练习的工具：回答开头 + 练习工具（sidecar 里的同名本地工具转调练习服务 `mcp__dialogue__*`，
+/// 记录成功、老师这一轮已经说过话时结束这一轮——通话里一轮只说一段话，D95）。
+/// `mcp__dialogue__*` 让 pi 开 MCP 并保留练习服务的工具；它们是 codemode（`agent/src/tools/dialogue.ts`），不声明给模型
+pub const DIALOGUE_TOOLS: [&str; 9] = [
+    "suggest_answers",
+    "review_word_use",
+    "give_feedback",
+    "note_new_word",
+    "finish_practice",
+    "practice_status",
+    "read_material",
+    "search_material",
+    "mcp__dialogue__*",
+];
 
 /// 对话练习：AI 老师主导的英语对话，工作心智放进系统提示词（`prompts::dialogue_mindset`）
 pub fn dialogue_task(profile: &PromptProfile) -> AgentTask {

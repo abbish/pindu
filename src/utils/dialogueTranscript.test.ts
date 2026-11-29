@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { actionNotice, dialogueMessages, dialogueTurns, latestRecord, readReply, readSentence, speakableText, studentText, wordState, wordsOf } from './dialogueTranscript.ts';
+import { actionNotice, dialogueMessages, dialogueTurns, focusOf, latestRecord, practiceWords, usedText, speakableText, studentText, wordState, wordsOf } from './dialogueTranscript.ts';
 import { emptyTranscript } from './tutorTranscript.ts';
 import type { PiMessage } from '../types/tutor.ts';
 import type { DialogueSession, DialogueUse } from '../types/dialogue.ts';
@@ -60,10 +60,12 @@ test('轮次：练习工具不显示成步骤，回答开头显示成按钮', ()
       said,
       teacher(4, 'Great! Can you say it again?', [
         { id: 't1', name: 'mcp__dialogue__review_word_use', arguments: { word: 'reserve', verdict: 'good' } },
+        { id: 't4', name: 'give_feedback', arguments: { kind: 'better', better: 'reserve a table' } },
         { id: 't3', name: 'ask_to_read', arguments: { sentence: "I'd like to reserve a table." } },
         { id: 't2', name: 'suggest_answers', arguments: { answers: ["I'd like to reserve…", 'Can I…'] } },
       ]),
       { role: 'toolResult', toolCallId: 't1', toolName: 'mcp__dialogue__review_word_use', content: [], isError: false, timestamp: 4 },
+      { role: 'toolResult', toolCallId: 't4', toolName: 'give_feedback', content: [], isError: false, timestamp: 4 },
       {
         role: 'toolResult',
         toolCallId: 't3',
@@ -85,8 +87,8 @@ test('轮次：练习工具不显示成步骤，回答开头显示成按钮', ()
   assert.ok(reply.role === 'agent');
   assert.equal(reply.steps.length, 0);
   assert.ok(reply.items.every((i) => i.kind === 'text'));
-  // 跟读留下一行（卡片收起后也看得到读了哪句）
-  assert.ok(reply.items.some((i) => i.kind === 'text' && i.text === "> 跟读：I'd like to reserve a table."));
+  // 以前的练习里的跟读（已经去掉的功能）也不显示
+  assert.ok(!reply.items.some((i) => i.kind === 'text' && i.text.includes('跟读')));
   assert.deepEqual(reply.suggestions, ["I'd like to reserve…", 'Can I…']);
   const notice = turns[3];
   assert.ok(notice.role === 'notice' && notice.text === '已请求提示');
@@ -135,16 +137,29 @@ test('朗读老师的话：只读英文', () => {
   assert.equal(speakableText('Say it with me (slowly): *a small toy elephant*.'), 'Say it with me (slowly): a small toy elephant.');
 });
 
-test('跟读：认出老师的请求，结果整理成交回给老师的一句', () => {
-  assert.equal(readSentence("〔跟读〕I'd like to reserve a table."), "I'd like to reserve a table.");
-  assert.equal(readSentence('想演店员还是顾客？'), null);
-  const words = [
-    { word: 'reserve', known: true, score: 52 },
-    { word: 'table', known: true, score: 91 },
-    { word: 'Pindu', known: false, score: null },
-    { word: 'like', known: true, score: 66 },
-  ];
-  assert.equal(readReply(78.4, words), '总分 78（满分 100）；读得不太准的词：reserve 52、like 66');
-  assert.equal(readReply(95, [{ word: 'table', known: true, score: 95 }]), '总分 95（满分 100）；每个词都读得不错');
-  assert.equal(readReply(null, [], '学生读了，评估模型还没下载，没有评分'), '学生读了，评估模型还没下载，没有评分');
+test('朗读：英文行里夹的中文、程序的标记不读', () => {
+  assert.equal(speakableText('Great job! 〔跟读〕Say it after me: I reserved a table.'), 'Great job! Say it after me: I reserved a table.');
+  assert.equal(speakableText('You can say reserve 预订 here.'), 'You can say reserve here.');
+  assert.equal(speakableText('Nice！ Next one？'), 'Nice! Next one?');
+  assert.equal(speakableText('跟读：I like apples.'), 'I like apples.');
+  assert.equal(speakableText('[Part 2] Let us read on.'), '[Part 2] Let us read on.', '英文的方括号照读');
+});
+
+test('优先练的词：以前的练习没有标记时全部算', () => {
+  const t = (word: string, focus?: boolean) => ({ word, meaning: '', status: 'new' as const, focus });
+  assert.deepEqual(focusOf([t('a'), t('b')]).map((x) => x.word), ['a', 'b']);
+  assert.deepEqual(focusOf([t('a', true), t('b')]).map((x) => x.word), ['a']);
+});
+
+test('小结里的词：优先练的都列，别的只列用上的；用上几个按全部的词算', () => {
+  const t = (word: string, focus?: boolean) => ({ word, meaning: '', status: 'new' as const, focus });
+  const use = (word: string) => ({ word, form: word, sentence: '', index: 1, at: '' });
+  const targets = [t('a', true), t('b', true), t('c'), t('d')];
+  const p = practiceWords(targets, [use('a'), use('d')]);
+  assert.deepEqual(p.words.map((w) => w.word), ['a', 'b', 'd']);
+  assert.deepEqual([p.used, p.focusUsed, p.focusTotal], [2, 1, 2]);
+  assert.equal(usedText(targets, [use('a'), use('d')]), '用上 2 个词（优先练的 1/2）');
+  // 以前的练习（全部算优先练）
+  assert.equal(usedText([t('a'), t('b')], [use('a')]), '用上 1/2 个词');
+  assert.equal(usedText([], []), '');
 });

@@ -9,11 +9,11 @@ import { submitSentenceAnalysisTool } from "./sentence.ts";
 import { submitPlanSuggestionsTool, submitSubtitlesTool, submitVideoPlanTool } from "./video.ts";
 import { submitLearningOrderTool } from "./planning.ts";
 import { askUserTool, registerPindu } from "./tutor.ts";
-import { askToReadTool, registerDialogue, suggestAnswersTool } from "./dialogue.ts";
+import { DIALOGUE_PRACTICE_TOOLS, registerDialogue, suggestAnswersTool } from "./dialogue.ts";
 import { registerSkillRead } from "./skillRead.ts";
 import { submitGeneratedWordsTool, submitTopicSuggestionsTool, submitWordsTool, tokenizeTextTool } from "./words.ts";
 
-export const REDLARK_TOOLS = [tokenizeTextTool, submitWordsTool, submitGeneratedWordsTool, submitPhonicsTool, submitLearningOrderTool, submitExamplesTool, submitPassagePlanTool, submitPassageTool, submitQuestionsTool, submitVocabQuestionsTool, submitGradeTool, submitTranslationTool, submitVideoPlanTool, submitPlanSuggestionsTool, submitSubtitlesTool, submitSentenceAnalysisTool, submitTopicSuggestionsTool, submitTargetWordsTool, ...MATERIAL_TOOLS, ...EXAM_TOOLS, askUserTool, suggestAnswersTool, askToReadTool];
+export const REDLARK_TOOLS = [tokenizeTextTool, submitWordsTool, submitGeneratedWordsTool, submitPhonicsTool, submitLearningOrderTool, submitExamplesTool, submitPassagePlanTool, submitPassageTool, submitQuestionsTool, submitVocabQuestionsTool, submitGradeTool, submitTranslationTool, submitVideoPlanTool, submitPlanSuggestionsTool, submitSubtitlesTool, submitSentenceAnalysisTool, submitTopicSuggestionsTool, submitTargetWordsTool, ...MATERIAL_TOOLS, ...EXAM_TOOLS, askUserTool, suggestAnswersTool, ...DIALOGUE_PRACTICE_TOOLS];
 
 export default function redlarkTools(pi: ExtensionAPI) {
   for (const tool of REDLARK_TOOLS) pi.registerTool(tool);

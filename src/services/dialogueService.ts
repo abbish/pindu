@@ -6,7 +6,6 @@ import type {
   DialoguePreparation,
   DialogueSendRequest,
   DialogueSession,
-  DialogueUiAnswer,
   StartDialogueRequest,
 } from '../types/dialogue';
 
@@ -54,11 +53,6 @@ export class DialogueService extends BaseService {
   /** 一份素材的对话练习记录（新的在前） */
   async history(kind: DialogueKind, refId: number): Promise<ApiResult<DialogueSession[]>> {
     return this.executeWithLoading(() => this.client.invoke<DialogueSession[]>('get_dialogues', { kind, refId }));
-  }
-
-  /** 回答 AI 老师的提问（请学生读一句） */
-  async answer(answer: DialogueUiAnswer): Promise<ApiResult<void>> {
-    return this.executeWithLoading(() => this.client.invoke<void>('answer_dialogue_question', { answer }));
   }
 }
 

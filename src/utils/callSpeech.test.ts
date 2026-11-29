@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { callLines, clock, durationText, isEcho, markUses, speechSentences, splitReply, spokenSentences, turnText } from './callSpeech.ts';
+import { bargeIn, callLines, clock, durationText, isEcho, markUses, speechSentences, splitReply, spokenSentences, turnText } from './callSpeech.ts';
 import type { DialogueUse } from '../types/dialogue.ts';
 
 test('老师的回答：英文朗读，「中：」一行做字幕', () => {
@@ -117,4 +117,18 @@ test('朗读：一段后面已经有工具调用或「中：」行，最后一�
   assert.deepEqual(later, ['Nice, okay.', 'Now tell me more.']);
   // 原样重复的一段不读
   assert.deepEqual(speechSentences(agent([{ kind: 'text', text: 'Say it again.' }, { kind: 'steps' }, { kind: 'text', text: 'Say it again.' }], false)), ['Say it again.']);
+});
+
+test('打断：老师还在说时，只有学生真的开口才停下老师', () => {
+  const spoken = 'Great job! Now tell me, what did you have for breakfast this morning?';
+  // 回声（扬声器外放、识别错了一两个词）、没识别出字、一个词的附和：老师接着说
+  assert.equal(bargeIn('now tell me what did you have for breakfast', spoken), 'echo');
+  assert.equal(bargeIn('', spoken), 'noise');
+  assert.equal(bargeIn('  .  ', spoken), 'noise');
+  assert.equal(bargeIn('Yeah.', spoken), 'backchannel');
+  assert.equal(bargeIn('OK', spoken), 'backchannel');
+  // 学生说了自己的话（哪怕用了问题里的词）、请老师停一下：打断
+  assert.equal(bargeIn('I had eggs and milk for breakfast.', spoken), 'interrupt');
+  assert.equal(bargeIn('Wait!', spoken), 'interrupt');
+  assert.equal(bargeIn('Sorry, what?', spoken), 'interrupt');
 });

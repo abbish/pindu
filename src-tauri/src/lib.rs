@@ -293,7 +293,6 @@ pub fn run() {
                 send_dialogue_message,
                 stop_dialogue,
                 add_dialogue_time,
-                answer_dialogue_question,
                 end_dialogue,
                 close_dialogue,
                 get_dialogues,

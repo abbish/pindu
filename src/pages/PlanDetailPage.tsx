@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { notifyGrowthChanged } from '@/utils/badges';
 import { DetailHeader } from '@/components/DetailHeader';
+import { useDialogueEntry } from './dialogue/useDialogueEntry';
 import { CalendarDays, CircleCheckBig, ClipboardCheck, Flame, Info, List, Loader2, MoreHorizontal, Pause, Play, RotateCw, Trash2 } from 'lucide-react';
 import {
   AlertDialog,
@@ -131,6 +132,8 @@ export const PlanDetailPage: React.FC<PlanDetailPageProps> = ({ planId, initialT
   const toast = useToast();
   const audioPlayer = useAudioPlayer();
   const today = useToday();
+  // 对话练习（D95）：计划里的全部单词、短文与模拟考试都给老师
+  const dialogue = useDialogueEntry('plan', planId, onNavigate);
 
   const [plan, setPlan] = useState<StudyPlanWithProgress | null>(null);
   const [statistics, setStatistics] = useState<StudyPlanStatistics | null>(null);
@@ -474,6 +477,7 @@ export const PlanDetailPage: React.FC<PlanDetailPageProps> = ({ planId, initialT
 
   return (
     <div className={container}>
+      {dialogue.dialog}
       {/* 页头：名称、状态与状态操作（练习入口在「今天」卡里） */}
       <DetailHeader
         title={plan.name}
@@ -482,6 +486,7 @@ export const PlanDetailPage: React.FC<PlanDetailPageProps> = ({ planId, initialT
         meta={meta}
         actions={
         <>
+          {dialogue.button}
           {primary.map((action) => (
             <Button key={action} onClick={() => handleAction(action)}>
               {getActionConfig(action, status).label}
@@ -495,6 +500,7 @@ export const PlanDetailPage: React.FC<PlanDetailPageProps> = ({ planId, initialT
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
+                {dialogue.menuItem}
                 {isOpenPlanStatus(status) && (
                   <DropdownMenuItem onSelect={() => setAddingExam(true)}>
                     <ClipboardCheck />

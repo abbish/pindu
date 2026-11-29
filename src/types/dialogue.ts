@@ -4,8 +4,8 @@
  */
 import type { PiEvent, PiMessage } from './tutor';
 
-/** 练习素材：passage 短文或场景片段 / word_book 词汇本 */
-export type DialogueKind = 'passage' | 'word_book';
+/** 练习素材：passage 短文或场景片段 / word_book 词汇本 / video 原始视频 / exam 试卷 / plan 学习计划（D95） */
+export type DialogueKind = 'passage' | 'word_book' | 'video' | 'exam' | 'plan';
 /** 玩法：auto 让老师决定 / roleplay 情景对话 / chat 聊聊内容 */
 export type DialogueMode = 'auto' | 'roleplay' | 'chat';
 /** 学生对一个词的情况：new 没练过 / weak 还没记牢 / trouble 拼写常错 / mastered 已经掌握 */
@@ -15,7 +15,7 @@ export type DialogueVerdict = 'good' | 'awkward' | 'wrong';
 /** 纠正卡片的种类 */
 export type DialogueCardKind = 'missing_word' | 'word_choice' | 'grammar' | 'better' | 'english';
 
-/** 这次练习的一个目标词 */
+/** 素材里的一个词（素材的全部词汇都是练习范围；`focus` 是这次优先练的） */
 export interface DialogueTarget {
   word: string;
   /** 中文释义（可能为空） */
@@ -23,8 +23,10 @@ export interface DialogueTarget {
   /** 词组在素材里的写法 */
   forms?: string[];
   status: DialogueWordStatus;
-  /** 一句例句（可能没有） */
+  /** 一句例句（可能没有；只有优先练的带） */
   example?: string;
+  /** 这次优先练的（以前的练习没有这个标记：全部算优先练，见 utils/dialogueTranscript.ts 的 focusOf） */
+  focus?: boolean;
 }
 
 /** 学生用到一个目标词（代码匹配；verdict / note 是 AI 老师的评价） */

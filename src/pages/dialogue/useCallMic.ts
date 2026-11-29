@@ -8,8 +8,8 @@ const MAX_MS = 60_000;
 
 /**
  * 通话的麦克风：`listen` 为真时一直听，学生说完（停顿）自动交出一段录音 `onTake`，处理完接着听；不用按键。
- * - 老师正在说时也在听（`speaking`）：听到声音先调 `onHeard`（页面先停一停朗读），录音交出时 `overlap` 为真，页面据此排除回声；
- *   这段最后没交出去（太短、静音时丢掉）时调 `onDropped`，页面让老师接着说；
+ * - 老师正在说时也在听（`speaking`）：听到声音先调 `onHeard`（页面把老师的声音调小，不停下），录音交出时 `overlap` 为真，
+ *   页面据此判断是不是学生真的开口了（回声、附和不算）；这段最后没交出去（太短、静音时丢掉）时调 `onDropped`，页面恢复老师的音量；
  * - `listen` 变假时：还没听到声音就停掉；已经在说的让他说完；
  * - `active` 为假（不在通话中：挂断、看小结）或 `mute` 为真时关掉麦克风（正在录的丢掉，系统的录音指示随之熄灭）。
  * 麦克风打不开时 `error` / `problem` 说明原因，`retry()` 再试。
@@ -35,7 +35,7 @@ export function useCallMic({
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
-  /** 这段录音期间老师在说、学生开了口（朗读已经停一停了） */
+  /** 这段录音期间老师在说、听到了声音（老师的声音已经调小） */
   const overlap = useRef(false);
   /** 这段录音交给了页面 */
   const handed = useRef(false);
@@ -65,7 +65,7 @@ export function useCallMic({
     });
   }, [take]);
 
-  // 一段录音结束：打断了老师、录音却没交出去（太短、静音、挂断）：让老师接着说
+  // 一段录音结束：老师说话时听到了声音、录音却没交出去（太短、静音、挂断）：恢复老师的音量
   useEffect(() => {
     if (ended === 0) return;
     if (overlap.current && !handed.current) handlers.current.onDropped();
@@ -73,7 +73,7 @@ export function useCallMic({
     handed.current = false;
   }, [ended]);
 
-  // 听到声音：老师正在说就先停一停
+  // 听到声音：老师正在说就先把他的声音调小
   useEffect(() => {
     if (!heard) return;
     if (speakingRef.current) {

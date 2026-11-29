@@ -93,6 +93,26 @@ export function isEcho(heard: string, spoken: string): boolean {
   return run >= Math.min(3, said.length) && run / said.length >= ECHO_RUN_SHARE;
 }
 
+/** 老师还在说时录到的一段：noise 没识别出字 / echo 老师自己的声音 / backchannel 一个词的附和（OK、yeah）/ interrupt 学生真的开口了 */
+export type BargeIn = 'noise' | 'echo' | 'backchannel' | 'interrupt';
+
+/** 一个词就算打断的说法（请老师停一下） */
+const STOP_WORDS = new Set(['wait', 'stop', 'sorry', 'pardon', 'excuse', 'hold', 'hang']);
+
+/**
+ * 老师还在说时录到一段话：只有学生真的开口说了话（两个词以上，不是老师的回声；或者一个词的「Wait / Sorry」）才算打断老师。
+ * 回声、环境声识别出的零星字、「OK / yeah」这样的附和都不算：老师接着说，这段不发出去。
+ * @param heard 识别出的文字
+ * @param spoken 老师这一轮读过 / 要读的话
+ */
+export function bargeIn(heard: string, spoken: string): BargeIn {
+  const words = wordsOf(heard.toLowerCase());
+  if (words.length === 0) return 'noise';
+  if (isEcho(heard, spoken)) return 'echo';
+  if (words.length === 1 && !STOP_WORDS.has(words[0])) return 'backchannel';
+  return 'interrupt';
+}
+
 /** 字幕的一段：普通文字，或学生用到的目标词（带老师的评价） */
 export type SubtitlePiece = { text: string; use?: DialogueVerdict | 'used' };
 

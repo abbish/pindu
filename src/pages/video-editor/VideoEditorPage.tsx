@@ -28,7 +28,9 @@ import {
   X,
   Pencil,
   RefreshCw,
+  History as HistoryIcon,
 } from 'lucide-react';
+import { useDialogueEntry } from '../dialogue/useDialogueEntry';
 import { open as openFileDialog } from '@tauri-apps/plugin-dialog';
 import {
   AlertDialog,
@@ -176,6 +178,8 @@ export const VideoEditorPage: React.FC<VideoEditorPageProps> = ({ videoId, clipI
   const locked = busyJob !== undefined;
   /** 字幕还没有或正在识别：不能规划、切分（片段仍可在时间轴上编辑） */
   const noPlanning = locked || recognizeJob !== undefined || (detail?.cues.length ?? 0) === 0;
+  // 对话练习（D95）：整部字幕给老师，聊这个视频；没有字幕时不能练
+  const dialogue = useDialogueEntry('video', videoId ?? 0, onNavigate, detail && detail.cues.length === 0 ? '先给视频补上字幕' : null, 'sm');
   const [tagNames, setTagNames] = useState<string[]>([]);
   /** 连续编辑同一字段只记一次撤销 */
   const lastEditKey = useRef<string | null>(null);
@@ -749,6 +753,16 @@ export const VideoEditorPage: React.FC<VideoEditorPageProps> = ({ videoId, clipI
           </span>
           <div className="ml-auto flex items-center gap-2">
             {onNavigate && <JobsButton onNavigate={onNavigate} />}
+            {dialogue.dialog}
+            {dialogue.button}
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button variant="ghost" size="icon" className="size-8" aria-label="对话练习记录" onClick={dialogue.openHistory}>
+                  <HistoryIcon />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>对话练习记录</TooltipContent>
+            </Tooltip>
             {/* 规划 → 生成场景片段 */}
             <PlanMenu
               plans={detail.plans}

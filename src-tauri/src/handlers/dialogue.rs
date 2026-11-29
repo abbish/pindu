@@ -7,8 +7,7 @@ use crate::handlers::{agent_paths, finish};
 use crate::logger::Logger;
 use crate::services::dialogue::{DialogueEnv, DialogueHub, DialogueService};
 use crate::types::dialogue::{
-    DialogueOpened, DialoguePreparation, DialogueSendRequest, DialogueSession, DialogueUiAnswer,
-    StartDialogueRequest,
+    DialogueOpened, DialoguePreparation, DialogueSendRequest, DialogueSession, StartDialogueRequest,
 };
 use serde_json::json;
 use sqlx::SqlitePool;
@@ -197,16 +196,4 @@ pub async fn get_dialogues(
     );
     let result = service(&app).history(&kind, ref_id).await;
     finish(&logger, "get_dialogues", result)
-}
-
-/// 回答 AI 老师的提问（请学生读一句）
-#[tauri::command]
-pub async fn answer_dialogue_question(app: AppHandle, answer: DialogueUiAnswer) -> AppResult<()> {
-    let logger = app.state::<Logger>();
-    logger.api_request(
-        "answer_dialogue_question",
-        Some(&format!("dialogue_id: {}", answer.dialogue_id)),
-    );
-    let result = service(&app).answer(&hub(&app), &answer).await;
-    finish(&logger, "answer_dialogue_question", result)
 }

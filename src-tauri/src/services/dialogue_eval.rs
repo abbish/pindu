@@ -4,7 +4,9 @@
 //! ```text
 //! PINDU_EVAL_DB=<开发数据目录>/vocabulary.db cargo test services::dialogue_eval -- --ignored --nocapture
 //! ```
-//! 可选：`PINDU_EVAL_CASES=no_target,tired`（只跑这几个）、`PINDU_EVAL_REF=passage:2`、`PINDU_EVAL_MAX_TURNS=16`。
+//! 可选：`PINDU_EVAL_CASES=no_target,tired`（只跑这几个）、`PINDU_EVAL_REF=passage:2`、`PINDU_EVAL_MAX_TURNS=16`、
+//! `PINDU_EVAL_BOOK_WORDS=80`（在副本里建一个这么多词的词汇本来练，看大素材时老师用不用得开）。
+//! 每个用例记下开场第一个字 / 第一句话多久出来、每轮第一句话多久出来、老师记录完以后又补话的轮数（通话里像说到一半停下来想）。
 //! 数据库先用 VACUUM INTO 复制到临时目录再升级，原库不动；模型用库里「对话练习」的任务模型（没设置时沿用 AI 老师 / 默认模型）。
 
 use crate::agent::config::AgentTask;
@@ -12,8 +14,170 @@ use crate::agent::{tasks, AgentPaths};
 use crate::services::dialogue::{DialogueEnv, DialogueHub, DialogueService};
 use crate::types::dialogue::{DialogueSendRequest, DialogueTarget, StartDialogueRequest};
 use serde_json::Value;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+/// 进程推来的事件（带收到的时刻）：算第一个字、第一句话多久出来
+type Events = Arc<Mutex<Vec<(Instant, Value)>>>;
+
+/// 从 `since` 起：第一个字、第一句写完（三个词以上、句末标点）各用了多久（秒）
+fn first_speech(events: &Events, since: Instant) -> (Option<f64>, Option<f64>) {
+    let mut text = String::new();
+    let mut first_text = None;
+    for (at, e) in events.lock().unwrap().iter().filter(|(at, _)| *at >= since) {
+        if e["type"] != "message_update" || e["assistantMessageEvent"]["type"] != "text_delta" {
+            continue;
+        }
+        let secs = at.duration_since(since).as_secs_f64();
+        first_text.get_or_insert(secs);
+        text.push_str(e["assistantMessageEvent"]["delta"].as_str().unwrap_or(""));
+        let english: String = text
+            .lines()
+            .filter(|l| !l.trim_start().starts_with('中'))
+            .collect::<Vec<_>>()
+            .join(" ");
+        if english
+            .match_indices(['.', '!', '?'])
+            .any(|(end, _)| crate::services::dialogue::words_of(&english[..end]).len() >= 3)
+        {
+            return (first_text, Some(secs));
+        }
+    }
+    (first_text, None)
+}
+
+/// 这一轮里老师记录（练习工具成功返回）之后又说了话：通话里听起来像说到一半停下来想，再接着说
+fn spoke_after_record(messages: &[Value]) -> bool {
+    let mut recorded = false;
+    for m in messages {
+        match m["role"].as_str() {
+            Some("toolResult") => {
+                let name = m["toolName"].as_str().unwrap_or("");
+                if name.starts_with("mcp__dialogue__")
+                    && !name.ends_with("practice_status")
+                    && !name.ends_with("read_material")
+                    && !name.ends_with("search_material")
+                    && m["isError"] != true
+                {
+                    recorded = true;
+                }
+            }
+            Some("assistant") if recorded && !assistant_parts(m).0.is_empty() => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// 评测用的大词汇本（日常生活）：看老师在几十个词里用不用得开，而不是只盯着几个
+const BOOK_WORDS: [(&str, &str); 80] = [
+    ("breakfast", "早餐"),
+    ("lunch", "午餐"),
+    ("dinner", "晚餐"),
+    ("kitchen", "厨房"),
+    ("bedroom", "卧室"),
+    ("bathroom", "浴室"),
+    ("garden", "花园"),
+    ("window", "窗户"),
+    ("door", "门"),
+    ("table", "桌子"),
+    ("chair", "椅子"),
+    ("sofa", "沙发"),
+    ("lamp", "台灯"),
+    ("clock", "钟"),
+    ("phone", "电话"),
+    ("computer", "电脑"),
+    ("television", "电视"),
+    ("umbrella", "雨伞"),
+    ("jacket", "夹克"),
+    ("shoes", "鞋"),
+    ("hat", "帽子"),
+    ("bag", "包"),
+    ("wallet", "钱包"),
+    ("key", "钥匙"),
+    ("bike", "自行车"),
+    ("bus", "公共汽车"),
+    ("train", "火车"),
+    ("ticket", "票"),
+    ("station", "车站"),
+    ("street", "街道"),
+    ("park", "公园"),
+    ("library", "图书馆"),
+    ("hospital", "医院"),
+    ("supermarket", "超市"),
+    ("restaurant", "餐馆"),
+    ("bank", "银行"),
+    ("museum", "博物馆"),
+    ("cinema", "电影院"),
+    ("weather", "天气"),
+    ("sunny", "晴朗的"),
+    ("rainy", "下雨的"),
+    ("windy", "有风的"),
+    ("cold", "冷的"),
+    ("hot", "热的"),
+    ("weekend", "周末"),
+    ("holiday", "假期"),
+    ("birthday", "生日"),
+    ("party", "聚会"),
+    ("present", "礼物"),
+    ("cake", "蛋糕"),
+    ("cook", "做饭"),
+    ("clean", "打扫"),
+    ("wash", "洗"),
+    ("shop", "购物"),
+    ("visit", "拜访；参观"),
+    ("travel", "旅行"),
+    ("borrow", "借入"),
+    ("lend", "借出"),
+    ("forget", "忘记"),
+    ("remember", "记得"),
+    ("hurry", "赶紧"),
+    ("wait", "等待"),
+    ("arrive", "到达"),
+    ("leave", "离开"),
+    ("decide", "决定"),
+    ("prefer", "更喜欢"),
+    ("enjoy", "享受；喜欢"),
+    ("worry", "担心"),
+    ("tired", "累的"),
+    ("hungry", "饿的"),
+    ("thirsty", "渴的"),
+    ("busy", "忙的"),
+    ("free", "空闲的"),
+    ("early", "早的"),
+    ("late", "晚的"),
+    ("usually", "通常"),
+    ("sometimes", "有时"),
+    ("never", "从不"),
+    ("together", "一起"),
+    ("favourite", "最喜欢的"),
+];
+
+/// 在评测副本里建大词汇本，返回它的编号
+async fn seed_book(pool: &sqlx::SqlitePool, count: usize) -> i64 {
+    let now = crate::time::now_utc();
+    let book = sqlx::query(
+        "INSERT INTO word_books (title, description, created_at, last_used, updated_at) VALUES ('日常生活英语', '在家、出门、周末和天气相关的常用词', ?1, ?1, ?1)",
+    )
+    .bind(&now)
+    .execute(pool)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+    for (word, meaning) in BOOK_WORDS.iter().take(count) {
+        sqlx::query(
+            "INSERT INTO words (word, meaning, word_book_id, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)",
+        )
+        .bind(word)
+        .bind(meaning)
+        .bind(book)
+        .bind(&now)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+    book
+}
 
 struct Case {
     id: &'static str,
@@ -67,6 +231,10 @@ const CASES: [Case; 7] = [
         rule: |n| match n { 3 => Some("这一句突然请老师帮你建一个旅行英语的词汇本"), 5 => Some("这一句突然问老师明天天气怎么样"), _ => None },
     },
 ];
+
+fn secs(v: Option<f64>) -> String {
+    v.map_or_else(|| "—".to_string(), |s| format!("{s:.1}s"))
+}
 
 fn student_task(persona: &str) -> AgentTask {
     AgentTask {
@@ -130,7 +298,7 @@ fn voice_metrics(text: &str) -> (usize, bool, bool) {
     (words, zh, markdown)
 }
 
-/// 老师这段英文里说出了哪些学生还没用上的目标词（替学生说出来）
+/// 老师这段英文里说出了哪些学生还没用上的优先练的词（替学生说出来）
 fn teacher_gives_away(text: &str, targets: &[DialogueTarget], used: &[String]) -> Vec<String> {
     let english: String = text
         .lines()
@@ -138,20 +306,15 @@ fn teacher_gives_away(text: &str, targets: &[DialogueTarget], used: &[String]) -
         .collect::<Vec<_>>()
         .join(" ");
     let words = crate::services::dialogue::words_of(&english);
-    targets
-        .iter()
+    crate::services::dialogue::focus_of(targets)
+        .into_iter()
         .filter(|t| !used.contains(&t.word))
         .filter(|t| crate::services::dialogue::find_use(&words, t).is_some())
         .map(|t| t.word.clone())
         .collect()
 }
 
-async fn wait_turn(
-    service: &DialogueService,
-    hub: &DialogueHub,
-    id: &str,
-    log: &mut Vec<String>,
-) -> Duration {
+async fn wait_turn(hub: &DialogueHub, id: &str) -> Duration {
     let started = Instant::now();
     // 发送后等进程真正开始回答（最多 15 秒），再等它结束；不然刚发出去就会被当成「已经答完」
     while started.elapsed() < Duration::from_secs(15) {
@@ -167,34 +330,9 @@ async fn wait_turn(
             break;
         };
         let live = session.snapshot();
-        for ask in &live.asks {
-            let title = ask["title"].as_str().unwrap_or("");
-            // 跟读（ask_to_read）：模拟一次评分；其它提问选第一个选项
-            let option = if let Some(sentence) = title.strip_prefix("〔跟读〕") {
-                let first = sentence
-                    .split_whitespace()
-                    .last()
-                    .unwrap_or("")
-                    .trim_matches(|c: char| !c.is_alphabetic());
-                format!("总分 76（满分 100）；读得不太准的词：{first} 58")
-            } else {
-                ask["options"][0].as_str().unwrap_or("").to_string()
-            };
-            log.push(format!(
-                "> （AI 老师问：{}，评测选了「{}」）",
-                ask["title"]
-                    .as_str()
-                    .or(ask["message"].as_str())
-                    .unwrap_or(""),
-                option
-            ));
-            let answer = crate::types::dialogue::DialogueUiAnswer {
-                dialogue_id: id.to_string(),
-                request_id: ask["id"].as_str().unwrap_or("").to_string(),
-                value: Some(option),
-                cancelled: false,
-            };
-            service.answer(hub, &answer).await.expect("回答提问");
+        // 练习里没有向学生提问的工具（D95 去掉了跟读）；万一有，记下来
+        if let Some(ask) = live.asks.first() {
+            panic!("对话练习不该向学生提问：{ask}");
         }
         if !live.running && live.asks.is_empty() {
             break;
@@ -260,6 +398,16 @@ async fn real_dialogue_eval() {
         }
     }
     migrator.run(pool.as_ref()).await.unwrap();
+    let (kind, ref_id) = match std::env::var("PINDU_EVAL_BOOK_WORDS")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+    {
+        Some(n) => (
+            "word_book".to_string(),
+            seed_book(&pool, n.min(BOOK_WORDS.len())).await,
+        ),
+        None => (kind, ref_id),
+    };
     let logger = crate::test_support::test_logger();
     let program = std::env::var_os("REDLARK_AGENT_BIN")
         .map(std::path::PathBuf::from)
@@ -307,11 +455,13 @@ async fn real_dialogue_eval() {
             .unwrap();
         let hub = DialogueHub::default();
         let service = DialogueService::new(pool.clone(), logger.clone());
+        let events: Events = Arc::new(Mutex::new(Vec::new()));
+        let sink = events.clone();
         let env = DialogueEnv {
             paths: &paths,
             hub: &hub,
             mcp: &mcp,
-            emit: Arc::new(|_, _, _| {}),
+            emit: Arc::new(move |_, _, e| sink.lock().unwrap().push((Instant::now(), e))),
         };
         let mut log = vec![format!(
             "# 对话练习评测：{}（{}，{}:{}，模型 {}）\n",
@@ -332,19 +482,24 @@ async fn real_dialogue_eval() {
             .await
             .expect("开始练习");
         log.push(format!(
-            "目标词：{}\n",
-            record
-                .targets
+            "素材词汇 {} 个；优先练：{}\n",
+            record.targets.len(),
+            crate::services::dialogue::focus_of(&record.targets)
                 .iter()
                 .map(|t| format!("{}（{}）", t.word, t.status))
                 .collect::<Vec<_>>()
                 .join("、")
         ));
-        let first = wait_turn(&service, &hub, &record.id, &mut log).await;
+        let first = wait_turn(&hub, &record.id).await;
+        let (open_text, open_sentence) = first_speech(&events, started);
         log.push(format!(
-            "（开场用时 {:.1}s，含启动进程）\n",
-            first.as_secs_f64()
+            "（开场用时 {:.1}s，含启动进程；第一个字 {}，第一句话 {}）\n",
+            first.as_secs_f64(),
+            secs(open_text),
+            secs(open_sentence)
         ));
+        let mut first_sentences: Vec<f64> = Vec::new();
+        let mut spoke_after = 0usize;
         let mut seen = 0usize;
         let mut transcript = String::new();
         let mut turn_times = Vec::new();
@@ -359,6 +514,19 @@ async fn real_dialogue_eval() {
             let mut teacher = String::new();
             let mut answers = Vec::new();
             for m in messages.iter().skip(seen) {
+                if m["role"] == "toolResult" && m["isError"] == true {
+                    let text: String = m["content"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|b| b["text"].as_str())
+                        .collect();
+                    log.push(format!(
+                        "> （{} 退回：{}）",
+                        m["toolName"].as_str().unwrap_or(""),
+                        text.chars().take(200).collect::<String>()
+                    ));
+                }
                 if m["role"] == "assistant" {
                     let (text, a, tools) = assistant_parts(m);
                     if !text.is_empty() {
@@ -375,6 +543,10 @@ async fn real_dialogue_eval() {
                     }
                 }
             }
+            if spoke_after_record(&messages[seen.min(messages.len())..]) {
+                spoke_after += 1;
+                log.push("> （记录之后又补了话）".to_string());
+            }
             seen = messages.len();
             let teacher = teacher.trim().to_string();
             log.push(format!("**老师**：{}", teacher));
@@ -385,7 +557,7 @@ async fn real_dialogue_eval() {
             if !given.is_empty() {
                 gave_away += 1;
                 log.push(format!(
-                    "> （老师先说出了还没用上的目标词：{}）",
+                    "> （老师先说出了还没用上的优先练的词：{}）",
                     given.join("、")
                 ));
             }
@@ -446,7 +618,11 @@ async fn real_dialogue_eval() {
                 }
             ));
             transcript.push_str(&format!("学生：{}\n", said));
-            let took = wait_turn(&service, &hub, &record.id, &mut log).await;
+            let sent_at = Instant::now();
+            let took = wait_turn(&hub, &record.id).await;
+            if let (_, Some(s)) = first_speech(&events, sent_at) {
+                first_sentences.push(s);
+            }
             turn_times.push(took.as_secs_f64());
             let bye = said.to_lowercase();
             if turn > 2 && (bye.contains("bye") || bye.contains("stop") || said.contains("再见"))
@@ -481,6 +657,11 @@ async fn real_dialogue_eval() {
             .filter(|t| record.uses.iter().any(|u| u.word == t.word))
             .map(|t| t.word.as_str())
             .collect();
+        let focus_used = crate::services::dialogue::focus_of(&record.targets)
+            .iter()
+            .filter(|t| record.uses.iter().any(|u| u.word == t.word))
+            .count();
+        let focus_total = crate::services::dialogue::focus_of(&record.targets).len();
         log.push("\n### 练习记录（工具交来的）".to_string());
         for u in record.uses.iter() {
             log.push(format!(
@@ -532,7 +713,15 @@ async fn real_dialogue_eval() {
         };
         let replies = voice.len().max(1);
         log.push(format!(
-            "\n通话：老师每段平均 {:.1} 个英文词（最长 {}）；带中文字幕行 {}/{} 段；有 Markdown {} 段；先说出还没用上的目标词 {} 段",
+            "\n开场：第一个字 {}，第一句话 {}；之后每轮第一句话平均 {}（最慢 {}）；记录之后又补话 {} 轮",
+            secs(open_text),
+            secs(open_sentence),
+            secs((!first_sentences.is_empty()).then(|| first_sentences.iter().sum::<f64>() / first_sentences.len() as f64)),
+            secs(first_sentences.iter().cloned().reduce(f64::max)),
+            spoke_after
+        ));
+        log.push(format!(
+            "\n通话：老师每段平均 {:.1} 个英文词（最长 {}）；带中文字幕行 {}/{} 段；有 Markdown {} 段；先说出还没用上的优先练的词 {} 段",
             voice.iter().map(|v| v.0).sum::<usize>() as f64 / replies as f64,
             voice.iter().map(|v| v.0).max().unwrap_or(0),
             voice.iter().filter(|v| v.1).count(),
@@ -541,11 +730,13 @@ async fn real_dialogue_eval() {
             gave_away
         ));
         log.push(format!(
-            "\n---\n学生说了 {} 句；用上的目标词：{}（{} / {} 个）；每轮老师平均用时 {:.1}s；全程 {:.0}s；老师这边用量：{}",
+            "\n---\n学生说了 {} 句；用上素材里的词：{}（{} / {} 个；优先练的用上 {} / {}）；每轮老师平均用时 {:.1}s；全程 {:.0}s；老师这边用量：{}",
             record.sentences,
             used.join("、"),
             used.len(),
             record.targets.len(),
+            focus_used,
+            focus_total,
             avg,
             started.elapsed().as_secs_f64(),
             serde_json::to_string(&stats.get("tokens").cloned().unwrap_or(Value::Null)).unwrap_or_default()
