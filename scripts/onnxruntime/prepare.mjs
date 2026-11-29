@@ -1,5 +1,5 @@
 // 准备随应用分发的 ONNX Runtime（发音评估、语音输入；程序运行时加载，见 src-tauri/src/onnx_runtime.rs）：
-// 按 sources.json 下载微软官方预编译包（校验 sha256）→ 取出库文件放到 src-tauri/resources/onnxruntime/（不入库）。
+// 按 sources.json 下载微软在 NuGet 上发布的官方包（校验 sha256）→ 取出库文件放到 src-tauri/resources/onnxruntime/（不入库）。
 // 打包时 macOS 放进 Contents/Frameworks（tauri.macos.conf.json），Windows 放进资源目录（tauri.windows.conf.json）。
 // 已有、且本目录的配置没变就跳过。
 // 用法：node scripts/onnxruntime/prepare.mjs [target-triple]   （默认：rustc 的 host triple；Mac 的三种 triple 都出同一个通用库）
@@ -50,8 +50,8 @@ async function fetchLib(key) {
   const extracted = join(WORK, `extract-${key}`);
   rmSync(extracted, { recursive: true, force: true });
   mkdirSync(extracted, { recursive: true });
-  // tar 能解 .tgz，也能解 .zip（macOS 的 bsdtar、Windows 10 起自带的 tar.exe）
-  execFileSync('tar', ['-xf', archive, '-C', extracted], { stdio: 'inherit' });
+  // tar 能解 .tgz，也能解 .zip / .nupkg（macOS 的 bsdtar、Windows 10 起自带的 tar.exe）；只取库文件这一项
+  execFileSync('tar', ['-xf', archive, '-C', extracted, pkg.lib], { stdio: 'inherit' });
   const lib = join(extracted, pkg.lib);
   if (!existsSync(lib)) throw new Error(`官方包里没有找到 ${pkg.lib}`);
   if (!pkg.arch) return lib;

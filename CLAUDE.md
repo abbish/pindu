@@ -19,7 +19,7 @@
 | 后端 | Rust 2021 · tokio · sqlx 0.8 (sqlite, migrate, WAL) · reqwest · thiserror |
 | AI | 内置 agent harness：pi（`@earendil-works/pi-coding-agent`，RPC sidecar `redlark-agent`，bun 单文件） |
 | 数据库 | SQLite，文件 `<数据目录>/vocabulary.db`（数据目录见 §4.3），启动时先备份再跑 `src-tauri/migrations/` |
-| 外部服务 | OpenAI 兼容接口（AI 分析/规划；种子提供商 OpenRouter / MiniMax / 月之暗面 / DeepSeek，均可「同步模型」读取 `/models`）· 火山引擎豆包语音合成（TTS，V3 HTTP 单向流式，带 SHA256 音频缓存）· ffmpeg / ffprobe（视频库：转码、精确切分、波形与缩略图；最小 LGPL 版随应用分发（externalBin，`scripts/ffmpeg/` 从固定版本源码编译），查找顺序见 `media.rs`）· whisper.cpp（视频没有字幕时在本机识别英文语音，`whisper-cli` externalBin，`scripts/whisper/` 用 cmake 从固定版本源码编译；模型（默认 small.en，设置里可选 base.en / medium.en）第一次识别时下载到 `<数据目录>/models/`，D61）· ONNX Runtime（发音评估与语音输入的推理库：`scripts/onnxruntime/` 准备微软官方预编译库，Apple 芯片与 Windows 用 1.28.3，Intel Mac 用 1.23.2，Mac 合成一个通用库；不链接进程序，运行时加载，`src-tauri/src/onnx_runtime.rs`；macOS 打进 Contents/Frameworks（`tauri.macos.conf.json`；正式包开着 hardened runtime，`Entitlements.plist` 要带 disable-library-validation 才加载得了，另带录音权限，`check-release-invariants.py` 强制），Windows 放资源目录（`tauri.windows.conf.json`）） |
+| 外部服务 | OpenAI 兼容接口（AI 分析/规划；种子提供商 OpenRouter / MiniMax / 月之暗面 / DeepSeek，均可「同步模型」读取 `/models`）· 火山引擎豆包语音合成（TTS，V3 HTTP 单向流式，带 SHA256 音频缓存）· ffmpeg / ffprobe（视频库：转码、精确切分、波形与缩略图；最小 LGPL 版随应用分发（externalBin，`scripts/ffmpeg/` 从固定版本源码编译），查找顺序见 `media.rs`）· whisper.cpp（视频没有字幕时在本机识别英文语音，`whisper-cli` externalBin，`scripts/whisper/` 用 cmake 从固定版本源码编译；模型（默认 small.en，设置里可选 base.en / medium.en）第一次识别时下载到 `<数据目录>/models/`，D61）· ONNX Runtime（发音评估与语音输入的推理库：`scripts/onnxruntime/` 准备微软在 NuGet 上发布的官方包 Microsoft.ML.OnnxRuntime（GitHub 上的仓库 2026-11 起消失，D94），Apple 芯片与 Windows 用 1.28.0，Intel Mac 用 1.23.2，Mac 合成一个通用库；不链接进程序，运行时加载，`src-tauri/src/onnx_runtime.rs`；macOS 打进 Contents/Frameworks（`tauri.macos.conf.json`；正式包开着 hardened runtime，`Entitlements.plist` 要带 disable-library-validation 才加载得了，另带录音权限，`check-release-invariants.py` 强制），Windows 放资源目录（`tauri.windows.conf.json`）） |
 | 包管理 | npm（有 package-lock.json）+ Cargo；工具链版本本地与 CI 一致：Rust 见 `rust-toolchain.toml`，Node 见 `.nvmrc`，升级只改这两处 |
 
 **无路由库、无状态管理库**；UI 组件库唯一选择是 shadcn/ui（源码在 `src/components/ui/`，不引入其它 UI 库）。页面切换靠 `App.tsx` 里的 `currentPage` 字符串 + `pageParams`。
@@ -106,7 +106,7 @@ src-tauri/
 
 scripts/ffmpeg/                随应用分发的 ffmpeg：sources.json（版本 + sha256）、build.sh（LGPL 最小配置，含文字字幕解码 / srt、wav 输出）、prepare.mjs（→ src-tauri/binaries/ffmpeg-<triple>，`.ffmpeg-<triple>.recipe` 记编译配置指纹）；许可证随包分发在 src-tauri/licenses/
 scripts/whisper/               随应用分发的 whisper-cli：sources.json（whisper.cpp 版本 + sha256）、prepare.mjs（cmake；macOS Metal，其余 CPU → src-tauri/binaries/whisper-cli-<triple>）
-scripts/onnxruntime/           随应用分发的 ONNX Runtime：sources.json（微软官方预编译包版本 + sha256；Apple 芯片与 Windows 1.28.3，Intel Mac 1.23.2）、prepare.mjs（下载、校验，Mac 两个架构合成通用库 → src-tauri/resources/onnxruntime/，不入库）；运行时由 src-tauri/src/onnx_runtime.rs 加载
+scripts/onnxruntime/           随应用分发的 ONNX Runtime：sources.json（NuGet 官方包版本 + sha256 + 包内库路径；Apple 芯片与 Windows 1.28.0，Intel Mac 1.23.2）、prepare.mjs（下载、校验，Mac 两个架构合成通用库 → src-tauri/resources/onnxruntime/，不入库）；运行时由 src-tauri/src/onnx_runtime.rs 加载
 shared/lemma/                 词形库（前端与 sidecar 共用）：wordnet.json（scripts/lemma/build.mjs 从官方 WordNet 3.0 生成，入库；许可证随包分发在 src-tauri/licenses/）、morphy.ts（词形还原）、phrase.ts（词组位置）、cases.json（与 Rust 端共用的用例）
 agent/                        agent sidecar 的 TS 工程（pi RPC + RedLark 工具）；npm run agent:build → src-tauri/binaries/redlark-agent-<triple>（不入库）
 docs/agent-harness/           agent harness 设计（DESIGN.md）与决策记录（DECISIONS.md，追加式）

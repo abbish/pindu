@@ -1,31 +1,30 @@
 {
-  "_comment": "随应用分发的 ONNX Runtime（发音评估、语音输入）：微软官方预编译库（固定版本 + sha256）。发音评分按 1.28 的计算结果校准（与 1.23 的 int8 结果有差别），所以 Apple 芯片与 Windows 用 1.28.3；微软从 1.24 起不再发布 Intel Mac 版，Intel 只能用 1.23.2。Mac 把两个架构合成一个通用库。Cargo.toml 的 ort 用 api-23（两个版本都支持）。",
+  "_comment": "随应用分发的 ONNX Runtime（发音评估、语音输入）：微软在 NuGet 上发布的官方包 Microsoft.ML.OnnxRuntime（固定版本 + sha256，包是 zip，库在 runtimes/<平台>/native/）。原先从 GitHub Releases 下载，2026-11 起 microsoft/onnxruntime 仓库在 GitHub 上消失，改用 NuGet（D94）。发音评分按 1.28 的计算结果校准，Apple 芯片与 Windows 用 1.28.0（NuGet 上 1.28 只有这一版；与之前用的 1.28.3 在发音评估与语音输入上的输出逐值一致）；微软从 1.24 起不再发布 Intel Mac 版，Intel 用 1.23.2（NuGet 的 osx-x64 本来就是单架构）。Mac 把两个架构合成一个通用库。Cargo.toml 的 ort 用 api-23（两个版本都支持）。",
   "license": "MIT",
   "packages": {
     "macos-arm64": {
-      "version": "1.28.3",
-      "url": "https://github.com/microsoft/onnxruntime/releases/download/v1.28.3/onnxruntime-osx-arm64-1.28.3.tgz",
-      "sha256": "c436bd9f47dbce6f6311ccc21de97f829b3c862c09d24aa321958cb72f0a1d32",
-      "lib": "onnxruntime-osx-arm64-1.28.3/lib/libonnxruntime.1.28.3.dylib"
+      "version": "1.28.0",
+      "url": "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.28.0/microsoft.ml.onnxruntime.1.28.0.nupkg",
+      "sha256": "769d1d3ea8ab6cd69f737c9dd4d4462aa4ad0ccfa106eaf506efc40d7bead5db",
+      "lib": "runtimes/osx-arm64/native/libonnxruntime.dylib"
     },
     "macos-x86_64": {
       "version": "1.23.2",
-      "url": "https://github.com/microsoft/onnxruntime/releases/download/v1.23.2/onnxruntime-osx-universal2-1.23.2.tgz",
-      "sha256": "49ae8e3a66ccb18d98ad3fe7f5906b6d7887df8a5edd40f49eb2b14e20885809",
-      "lib": "onnxruntime-osx-universal2-1.23.2/lib/libonnxruntime.1.23.2.dylib",
-      "arch": "x86_64"
+      "url": "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.23.2/microsoft.ml.onnxruntime.1.23.2.nupkg",
+      "sha256": "25fe172f7fcdf34f2b5b02c8b997f6b88abc282956849d4af4335af23d0c4e4a",
+      "lib": "runtimes/osx-x64/native/libonnxruntime.dylib"
     },
     "windows-x86_64": {
-      "version": "1.28.3",
-      "url": "https://github.com/microsoft/onnxruntime/releases/download/v1.28.3/onnxruntime-win-x64-1.28.3.zip",
-      "sha256": "1d6fab48e85f948436af7c8c971d2c145cf224e2c444755dec894f8b0de11a83",
-      "lib": "onnxruntime-win-x64-1.28.3/lib/onnxruntime.dll"
+      "version": "1.28.0",
+      "url": "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.28.0/microsoft.ml.onnxruntime.1.28.0.nupkg",
+      "sha256": "769d1d3ea8ab6cd69f737c9dd4d4462aa4ad0ccfa106eaf506efc40d7bead5db",
+      "lib": "runtimes/win-x64/native/onnxruntime.dll"
     },
     "windows-aarch64": {
-      "version": "1.28.3",
-      "url": "https://github.com/microsoft/onnxruntime/releases/download/v1.28.3/onnxruntime-win-arm64-1.28.3.zip",
-      "sha256": "76d5e5a23fb7fdbc2ca0c3214bad1b58b2a41016c7052e74e60ed8004bea71b1",
-      "lib": "onnxruntime-win-arm64-1.28.3/lib/onnxruntime.dll"
+      "version": "1.28.0",
+      "url": "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.28.0/microsoft.ml.onnxruntime.1.28.0.nupkg",
+      "sha256": "769d1d3ea8ab6cd69f737c9dd4d4462aa4ad0ccfa106eaf506efc40d7bead5db",
+      "lib": "runtimes/win-arm64/native/onnxruntime.dll"
     }
   }
 }
