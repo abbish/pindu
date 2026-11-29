@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { actionNotice, dialogueMessages, dialogueTurns, focusOf, latestRecord, practiceWords, usedText, speakableText, studentText, wordState, wordsOf } from './dialogueTranscript.ts';
 import { emptyTranscript } from './tutorTranscript.ts';
+import { speechSentences } from './callSpeech.ts';
 import type { PiMessage } from '../types/tutor.ts';
 import type { DialogueSession, DialogueUse } from '../types/dialogue.ts';
 
@@ -86,7 +87,8 @@ test('轮次：练习工具不显示成步骤，回答开头显示成按钮', ()
   const reply = turns[2];
   assert.ok(reply.role === 'agent');
   assert.equal(reply.steps.length, 0);
-  assert.ok(reply.items.every((i) => i.kind === 'text'));
+  // 练习工具的步骤不显示：只留下空的位置（朗读据此知道前面那段说完了）
+  assert.ok(reply.items.every((i) => i.kind === 'text' || i.steps.length === 0));
   // 以前的练习里的跟读（已经去掉的功能）也不显示
   assert.ok(!reply.items.some((i) => i.kind === 'text' && i.text.includes('跟读')));
   assert.deepEqual(reply.suggestions, ["I'd like to reserve…", 'Can I…']);
@@ -162,4 +164,22 @@ test('小结里的词：优先练的都列，别的只列用上的；用上几�
   // 以前的练习（全部算优先练）
   assert.equal(usedText([t('a'), t('b')], [use('a')]), '用上 1/2 个词');
   assert.equal(usedText([], []), '');
+});
+
+test('一轮里调用工具后接着说：还是同一轮（同一个 key），朗读接着往后读，不重读、不清掉', () => {
+  // 真实的一轮：第一条回答说完调用工具（stopReason toolUse），工具结果回来后接着写第二条（还在写，是 partial）
+  const spoke = { ...teacher(4, 'Nice! You used reserve.', [{ id: 'r1', name: 'review_word_use', arguments: {} }]), stopReason: 'toolUse' } as PiMessage;
+  const toolResult: PiMessage = { role: 'toolResult', toolCallId: 'r1', toolName: 'review_word_use', content: [], isError: false, timestamp: 5 };
+  const writing = { role: 'assistant', content: [{ type: 'text', text: 'What did you order? Tell' }], timestamp: 6 } as never;
+  const first = dialogueTurns({ ...emptyTranscript([start, said, spoke], true) });
+  const second = dialogueTurns({ ...emptyTranscript([start, said, spoke, toolResult], true), partial: writing });
+  const a = first[first.length - 1];
+  const b = second[second.length - 1];
+  assert.ok(a.role === 'agent' && b.role === 'agent');
+  assert.equal(a.key, b.key, '同一轮');
+  assert.equal(second.filter((t) => t.role === 'agent').length, first.filter((t) => t.role === 'agent').length, '没有另起一轮');
+  const before = speechSentences(a);
+  const after = speechSentences(b);
+  assert.deepEqual(before, ['Nice! You used reserve.']);
+  assert.deepEqual(after, ['Nice! You used reserve.', 'What did you order?'], '前面读过的不变，接着往后读');
 });

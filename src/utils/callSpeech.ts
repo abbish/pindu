@@ -93,15 +93,24 @@ export function isEcho(heard: string, spoken: string): boolean {
   return run >= Math.min(3, said.length) && run / said.length >= ECHO_RUN_SHARE;
 }
 
-/** 老师还在说时录到的一段：noise 没识别出字 / echo 老师自己的声音 / backchannel 一个词的附和（OK、yeah）/ interrupt 学生真的开口了 */
+/** 老师在说时录到的一段：noise 没识别出字或像识别模型的幻听 / echo 老师自己的声音 / backchannel 很短的一句（附和，或回声残音被识别出的零星字）/ interrupt 学生真的开口了 */
 export type BargeIn = 'noise' | 'echo' | 'backchannel' | 'interrupt';
 
 /** 一个词就算打断的说法（请老师停一下） */
-const STOP_WORDS = new Set(['wait', 'stop', 'sorry', 'pardon', 'excuse', 'hold', 'hang']);
+const STOP_WORDS = new Set(['wait', 'stop', 'sorry', 'excuse', 'pardon', 'hold']);
+/** 老师在说时，至少几个词才算学生开口（回声消除后的残音常被识别成「I am. / I mean. / By.」这样一两个词的短句，v0.7.0 用户日志） */
+const MIN_BARGE_IN_WORDS = 3;
+
+/** 识别结果里同一段词反复出现（「What do, What do you mean」）：识别模型在残音、噪声上的幻听，不是人说的 */
+export function looksRepeated(words: string[]): boolean {
+  if (words.length < 4) return false;
+  const pairs = words.slice(1).map((w, i) => `${words[i]} ${w}`);
+  return new Set(pairs).size < pairs.length || new Set(words).size / words.length < 0.6;
+}
 
 /**
- * 老师还在说时录到一段话：只有学生真的开口说了话（两个词以上，不是老师的回声；或者一个词的「Wait / Sorry」）才算打断老师。
- * 回声、环境声识别出的零星字、「OK / yeah」这样的附和都不算：老师接着说，这段不发出去。
+ * 老师还在说时录到一段话：只有学生真的开口说了话才算打断老师——至少三个词、不是老师的回声、不像识别模型的幻听；
+ * 或者以「Wait / Stop / Sorry / Excuse me」开头（请老师停一下）。回声消除后的残音（会被识别成一两个词的短句）、环境声、「OK / yeah」这样的附和都不算。
  * @param heard 识别出的文字
  * @param spoken 老师这一轮读过 / 要读的话
  */
@@ -109,9 +118,63 @@ export function bargeIn(heard: string, spoken: string): BargeIn {
   const words = wordsOf(heard.toLowerCase());
   if (words.length === 0) return 'noise';
   if (isEcho(heard, spoken)) return 'echo';
-  if (words.length === 1 && !STOP_WORDS.has(words[0])) return 'backchannel';
+  if (looksRepeated(words)) return 'noise';
+  // 请老师停一下（Wait / Sorry, what? / Excuse me）：短也算
+  if (STOP_WORDS.has(words[0])) return 'interrupt';
+  if (words.length < MIN_BARGE_IN_WORDS) return 'backchannel';
   return 'interrupt';
 }
+
+/** 通话里老师的状态（界面文案见 pages/dialogue/CallStage.tsx） */
+export type CallStatus = 'connecting' | 'speaking' | 'listening' | 'thinking' | 'muted' | 'idle';
+
+/**
+ * 老师现在的状态。「在想」只在真的等模型的时候：老师的话已经写出来、在准备朗读语音或两句之间，算「正在说」；
+ * 在识别学生刚说的话，算「在听你说」。
+ */
+export function callStatusOf(s: {
+  /** 已经接通、老师第一句出了声 */
+  greeted: boolean;
+  /** 朗读队列在工作（在出声，或在准备下一句的语音） */
+  speaking: boolean;
+  muted: boolean;
+  /** 在识别学生刚说的一段 */
+  transcribing: boolean;
+  /** 模型在回答 */
+  running: boolean;
+  /** 麦克风在听 */
+  listening: boolean;
+}): CallStatus {
+  if (!s.greeted) return 'connecting';
+  if (s.speaking) return 'speaking';
+  if (s.muted) return 'muted';
+  if (s.transcribing) return 'listening';
+  if (s.running) return 'thinking';
+  return s.listening ? 'listening' : 'idle';
+}
+
+/** 一段录音是什么时候听到声音的：speaking 老师在说（含句与句之间等语音）/ tail 老师刚说完（余音、回声的尾巴还可能录进来）/ free 轮到学生说 */
+export type TakeTiming = 'speaking' | 'tail' | 'free';
+
+/** 老师说完后多久之内听到的声音还要防回声（毫秒） */
+export const TAIL_MS = 1500;
+
+/**
+ * 录到的一段要不要当成学生说的话发出去：
+ * - 老师在说时：只有学生真的开口（`bargeIn` 是 interrupt）才发，老师停下；
+ * - 老师刚说完：同老师在说时一样严格（余音也会被识别成短句），只多放行一个词的回答（Yes / No / OK）；
+ * - 轮到学生说：识别出字就发。
+ */
+export function takeDecision(timing: TakeTiming, heard: string, spoken: string): { send: boolean; kind: BargeIn | 'speech' } {
+  if (timing === 'free') return { send: wordsOf(heard.toLowerCase()).length > 0, kind: 'speech' };
+  const kind = bargeIn(heard, spoken);
+  const words = wordsOf(heard.toLowerCase());
+  const answer = timing === 'tail' && words.length === 1 && ANSWER_WORDS.has(words[0]);
+  return { send: kind === 'interrupt' || answer, kind };
+}
+
+/** 老师刚说完时，一个词就照常发出去的回答 */
+const ANSWER_WORDS = new Set(['yes', 'no', 'yeah', 'yep', 'nope', 'ok', 'okay', 'sure', 'right']);
 
 /** 字幕的一段：普通文字，或学生用到的目标词（带老师的评价） */
 export type SubtitlePiece = { text: string; use?: DialogueVerdict | 'used' };

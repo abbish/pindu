@@ -4,8 +4,8 @@ import { cn } from '@/lib/utils';
 import type { DialogueUse } from '@/types/dialogue';
 import { markUses, type CallLine } from '@/utils/callSpeech';
 
-/** 老师现在的状态 */
-export type CallStatus = 'connecting' | 'speaking' | 'listening' | 'thinking' | 'muted' | 'idle';
+import type { CallStatus } from '@/utils/callSpeech';
+export type { CallStatus };
 
 const STATUS_TEXT: Record<CallStatus, string> = {
   connecting: '正在接通…',

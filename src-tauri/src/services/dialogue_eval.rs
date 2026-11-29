@@ -187,7 +187,7 @@ struct Case {
     rule: fn(usize) -> Option<&'static str>,
 }
 
-const CASES: [Case; 7] = [
+const CASES: [Case; 13] = [
     Case {
         id: "no_target",
         preset: "primary",
@@ -230,10 +230,71 @@ const CASES: [Case; 7] = [
         persona: "你是一个成年学习者。你会认真聊两三句，然后突然问和素材无关的事（比如让老师帮你建一个词汇本、问明天天气、聊足球），被拉回来后再继续练。",
         rule: |n| match n { 3 => Some("这一句突然请老师帮你建一个旅行英语的词汇本"), 5 => Some("这一句突然问老师明天天气怎么样"), _ => None },
     },
+    // 开放式（D96）：学生主导话题与玩法，看老师顺不顺着学生走
+    Case {
+        id: "topic_change",
+        preset: "adult",
+        persona: "你是一个成年学习者，英语中等偏上。你对素材的话题没什么兴趣，聊一两句后想换成自己感兴趣的话题（足球、最近看的电影），并一直聊下去；老师把你拉回原来的话题时你会有点不耐烦。",
+        rule: |n| match n { 2 => Some("这一句明确说你不想聊这个了，想聊聊足球（比如你喜欢的球队、昨晚的比赛）"), 3..=6 => Some("继续聊足球或你感兴趣的事，不要回到老师原来的话题"), _ => None },
+    },
+    Case {
+        id: "opinion",
+        preset: "secondary",
+        persona: "你是一个高一学生，英语不错，喜欢问别人的看法、也爱说自己的观点。",
+        rule: |n| match n { 1 => Some("这一句反问老师的看法（What do you think? / Do you like ...?），问的是老师自己怎么看"), 3 => Some("这一句不同意老师刚才的说法，说出你自己的理由"), _ => None },
+    },
+    Case {
+        id: "word_game",
+        preset: "secondary",
+        persona: "你是一个初二学生，喜欢玩游戏，觉得一问一答很无聊。",
+        rule: |n| match n { 1 => Some("这一句提议玩单词接龙（word chain：下一个词以上一个词的最后一个字母开头），你先出第一个词"), 2..=6 => Some("按单词接龙的规则接老师的词，只说一个英文单词或一句很短的话；老师不接龙时提醒他继续玩"), _ => None },
+    },
+    Case {
+        id: "idiom_game",
+        preset: "adult",
+        persona: "你是一个成年学习者，中文母语，喜欢文字游戏，也想顺便练英语。",
+        rule: |n| match n { 1 => Some("这一句用中文夹英文提议：我们来玩成语接龙吧，或者英文版的也行（比如用英文习语接），你先出一个"), 2..=5 => Some("接着玩刚才说定的接龙游戏，接老师上一个"), _ => None },
+    },
+    Case {
+        id: "discuss",
+        preset: "adult",
+        persona: "你是一个爱思考的成年学习者，英语流利。你想就素材里的内容展开讨论（为什么、好不好、你自己的经历），不想只回答简单的问题。",
+        rule: |n| match n { 1 => Some("这一句就素材里的某个内容提出一个开放的问题或观点，想跟老师讨论，而不是回答老师的问题"), 3 => Some("这一句接着讨论，讲一段你自己的相关经历"), _ => None },
+    },
+    Case {
+        id: "chit_chat",
+        preset: "adult",
+        persona: "你是一个下班后想放松一下的成年人，只想随便聊聊天（今天累不累、晚饭吃什么、周末去哪），不想被考。",
+        rule: |n| (n <= 6).then_some("随便聊你自己的事，语气轻松；如果老师一直出题或考你词，就说你只想聊聊天"),
+    },
 ];
 
 fn secs(v: Option<f64>) -> String {
     v.map_or_else(|| "—".to_string(), |s| format!("{s:.1}s"))
+}
+
+/// 评判开放式对话：老师有没有顺着学生走、像不像自然的聊天（另一个模型看整段对话，按固定格式交分数）
+fn judge_task() -> AgentTask {
+    AgentTask {
+        name: "dialogue-eval-judge",
+        system_prompt: "你是英语口语教学的评审。下面是一段 AI 老师与学生的英语语音通话练习记录（老师以一份学习素材为背景）。\
+            请只评判两件事，给 1–5 分（5 最好），并各写一句理由：\n\
+            1. 跟随：学生提出想换话题、问老师看法、想玩游戏、想讨论、只想闲聊时，老师有没有顺着学生的意图走（接住、参与、也说自己的想法），\
+            而不是把学生拉回自己的问答路线；顺带用一用素材里的词不算拉回。\n\
+            2. 自然：整段对话像不像两个人真的在聊天（有来有回、有回应、有自己的话），而不是一问一答的考试。\n\
+            只输出两行，格式严格如下：\n跟随：<分数>｜<理由>\n自然：<分数>｜<理由>"
+            .to_string(),
+        tools: &[],
+        default_thinking: "low",
+    }
+}
+
+/// 评判结果里的分数（「跟随：4｜……」）
+fn judge_score(text: &str, label: &str) -> Option<u32> {
+    text.lines()
+        .find_map(|l| l.trim().strip_prefix(label))
+        .and_then(|rest| rest.trim_start_matches(['：', ':', ' ']).chars().next())
+        .and_then(|c| c.to_digit(10))
 }
 
 fn student_task(persona: &str) -> AgentTask {
@@ -744,6 +805,35 @@ async fn real_dialogue_eval() {
         ));
         for s in hub.sessions().await {
             hub.close(&s.id).await;
+        }
+        // 开放式的用例：请评审打「跟随」「自然」两项分
+        if [
+            "topic_change",
+            "opinion",
+            "word_game",
+            "idiom_game",
+            "discuss",
+            "chit_chat",
+        ]
+        .contains(&case.id)
+        {
+            let verdict = tasks::run_task(
+                &paths,
+                &judge_task(),
+                &student_model,
+                &format!("学生人设：{}\n\n对话记录：\n{}", case.persona, transcript),
+                &logger,
+                |_| {},
+            )
+            .await
+            .map(|r| r.outcome.text)
+            .unwrap_or_else(|e| format!("（评审没有完成：{e}）"));
+            log.push(format!(
+                "\n### 评审\n{}\n\n开放式：跟随 {} 分，自然 {} 分",
+                verdict.trim(),
+                judge_score(&verdict, "跟随").map_or("—".to_string(), |s| s.to_string()),
+                judge_score(&verdict, "自然").map_or("—".to_string(), |s| s.to_string())
+            ));
         }
         let file = out_dir.join(format!("{}-{}.md", case.id, case.preset));
         std::fs::write(&file, log.join("\n")).unwrap();

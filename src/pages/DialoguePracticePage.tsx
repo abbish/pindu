@@ -17,7 +17,7 @@ import { dialogueService } from '@/services/dialogueService';
 import { dictationService } from '@/services/dictationService';
 import type { NavigateFn, RouteParams } from '@/navigation';
 import type { DialogueSession } from '@/types/dialogue';
-import { bargeIn, callLines, clock, durationText, speechSentences } from '@/utils/callSpeech';
+import { callLines, callStatusOf, clock, durationText, speechSentences, takeDecision, type TakeTiming } from '@/utils/callSpeech';
 import { recordingToPcmBase64 } from '@/utils/audioPcm';
 import { formatBytes } from '@/utils/fileSize';
 import { notifyGrowthChanged } from '@/utils/badges';
@@ -189,42 +189,36 @@ export const DialoguePracticePage: React.FC<Props> = ({ kind, refId, dialogueId,
         if (!r.success) {
           if (r.code === 'NOT_FOUND') model.lost();
           setNote(r.error);
-          speech.unduck();
           return null;
         }
         return r.data.trim();
       } catch {
         setNote('录音读不出来，再说一遍');
-        speech.unduck();
         return null;
       }
     },
-    [model.lost, speech.unduck]
+    [model.lost]
   );
 
   /** 学生说完一段 */
   const onTake = useCallback(
-    async (take: Take, overlap: boolean) => {
+    async (take: Take, timing: TakeTiming) => {
       // 已经挂断（结束时正好录完、或识别期间挂断）：丢掉
       if (!inCallRef.current) return;
       touch();
       const text = await transcribe(take);
       if (text === null) return;
-      if (overlap) {
-        // 老师还在说时录到的：只有学生真的开口了才停下老师；回声、环境声、一个词的附和，老师接着说（声音恢复）
-        const kind = bargeIn(text, speech.spokenText());
-        apiClient.log('DEBUG', 'dialogue', `老师说话时录到声音：${kind}`, `${Math.round(take.durationMs)}ms「${text.slice(0, 80)}」`);
-        if (kind !== 'interrupt') {
-          speech.unduck();
-          return;
-        }
-      } else if (!text) {
-        setNote('没听清，再说一遍');
+      // 老师在说、刚说完时录到的：只有学生真的开口了才发（回声、环境声、余音不发）；老师在说时一个词的附和也不发
+      const decision = takeDecision(timing, text, speech.spokenText());
+      apiClient.log('DEBUG', 'dialogue', `录到一段（${timing}）：${decision.send ? '发出' : '不发'}（${decision.kind}）`, `${Math.round(take.durationMs)}ms「${text.slice(0, 80)}」`);
+      if (!decision.send) {
+        // 轮到学生时没识别出字、老师刚说完时的短句：请他再说一遍（老师在说时录到的不提示，老师接着说）
+        if (timing === 'free' || (timing === 'tail' && decision.kind === 'backchannel')) setNote('没听清，再说一遍');
         return;
       }
       await say(text);
     },
-    [touch, transcribe, speech.unduck, speech.spokenText, say]
+    [touch, transcribe, speech.spokenText, say]
   );
 
   const mic = useCallMic({
@@ -232,13 +226,10 @@ export const DialoguePracticePage: React.FC<Props> = ({ kind, refId, dialogueId,
     listen: record?.status !== 'completed' && (speech.speaking || !running),
     mute: muted,
     speaking: speech.speaking,
-    // 老师说话时听到声音：先把老师的声音调小（不停下），等识别出来再判断
-    onHeard: () => {
-      touch();
-      speech.duck();
-    },
-    // 这段没用上（太短、静音丢掉）：恢复老师的音量
-    onDropped: () => speech.unduck(),
+    // 老师说话时听到声音：老师照常说（不调小、不停下），等识别出来确认是学生开口了再停（回声残音会一直触发「听到声音」，
+    // 调小音量会让老师的声音忽高忽低，v0.7.0 用户反馈）
+    onHeard: touch,
+    onDropped: () => {},
     onTake,
   });
 
@@ -373,17 +364,15 @@ export const DialoguePracticePage: React.FC<Props> = ({ kind, refId, dialogueId,
   }
 
   // 老师接起电话以前一直是「正在接通」（不显示「在想」）
-  const callStatus: CallStatus = !record || !greeted
-    ? 'connecting'
-    : speech.sounding
-      ? 'speaking'
-      : muted
-        ? 'muted'
-        : running || speech.speaking || mic.busy
-          ? 'thinking'
-          : mic.listening
-            ? 'listening'
-            : 'idle';
+  // 老师接起电话以前一直是「正在接通」；「在想」只在真的等模型的时候
+  const callStatus: CallStatus = callStatusOf({
+    greeted: Boolean(record) && greeted,
+    speaking: speech.speaking,
+    muted,
+    transcribing: mic.busy,
+    running,
+    listening: mic.listening,
+  });
 
   // 语音输入用不了（没下载模型 / 这台电脑不支持 / 麦克风打不开）：引导或改用打字
   const needModel = model.supported && model.ready === false;

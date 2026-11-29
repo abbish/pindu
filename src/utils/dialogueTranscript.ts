@@ -76,9 +76,8 @@ export function dialogueTurns(state: TranscriptState): ViewTurn[] {
     return {
       ...turn,
       steps: turn.steps.filter((s) => keep(s.tool)),
-      items: turn.items
-        .map((item) => (item.kind === 'steps' ? { ...item, steps: item.steps.filter((s) => keep(s.tool)) } : item))
-        .filter((item) => item.kind !== 'steps' || item.steps.length > 0),
+      // 工具调用的位置留着（步骤可以是空的）：朗读据此知道前面那段话已经说完（`callSpeech::speechSentences`）
+      items: turn.items.map((item) => (item.kind === 'steps' ? { ...item, steps: item.steps.filter((s) => keep(s.tool)) } : item)),
     };
   });
 }

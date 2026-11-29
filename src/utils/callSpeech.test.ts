@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bargeIn, callLines, clock, durationText, isEcho, markUses, speechSentences, splitReply, spokenSentences, turnText } from './callSpeech.ts';
+import { bargeIn, callLines, callStatusOf, looksRepeated, takeDecision, clock, durationText, isEcho, markUses, speechSentences, splitReply, spokenSentences, turnText } from './callSpeech.ts';
 import type { DialogueUse } from '../types/dialogue.ts';
 
 test('老师的回答：英文朗读，「中：」一行做字幕', () => {
@@ -131,4 +131,51 @@ test('打断：老师还在说时，只有学生真的开口才停下老师', ()
   assert.equal(bargeIn('I had eggs and milk for breakfast.', spoken), 'interrupt');
   assert.equal(bargeIn('Wait!', spoken), 'interrupt');
   assert.equal(bargeIn('Sorry, what?', spoken), 'interrupt');
+  assert.equal(bargeIn('I am.', spoken), 'backchannel', '两个词：可能是残音，不算打断');
+});
+
+test('录到的一段发不发：老师在说、刚说完时防回声；轮到学生时识别出字就发', () => {
+  const spoken = 'Ah, so you are hungry now! What food do you want to eat?';
+  // 老师在说：附和不发，学生开口才发
+  assert.deepEqual(takeDecision('speaking', 'Yeah.', spoken), { send: false, kind: 'backchannel' });
+  assert.deepEqual(takeDecision('speaking', 'I want some noodles.', spoken), { send: true, kind: 'interrupt' });
+  // 老师刚说完（余音、回声的尾巴）：回声、没字的不发；一个词的回答照常发
+  assert.deepEqual(takeDecision('tail', 'what food do you want to eat', spoken), { send: false, kind: 'echo' });
+  assert.deepEqual(takeDecision('tail', '', spoken), { send: false, kind: 'noise' });
+  assert.deepEqual(takeDecision('tail', 'Noodles.', spoken), { send: false, kind: 'backchannel' });
+  assert.deepEqual(takeDecision('tail', 'Okay.', spoken), { send: true, kind: 'backchannel' });
+  // 轮到学生：识别出字就发（学生复述老师的话也发）
+  assert.equal(takeDecision('free', 'What food do you want to eat?', spoken).send, true);
+  assert.equal(takeDecision('free', ' ', spoken).send, false);
+});
+
+test('老师的状态：「在想」只在等模型的时候', () => {
+  const base = { greeted: true, speaking: false, muted: false, transcribing: false, running: false, listening: true };
+  assert.equal(callStatusOf({ ...base, greeted: false, running: true }), 'connecting');
+  // 话已经写出来、在准备语音或两句之间：正在说，不是在想
+  assert.equal(callStatusOf({ ...base, speaking: true, running: true }), 'speaking');
+  // 在识别学生的话：在听，不是在想
+  assert.equal(callStatusOf({ ...base, transcribing: true, running: false }), 'listening');
+  // 真的在等模型
+  assert.equal(callStatusOf({ ...base, running: true, listening: false }), 'thinking');
+  assert.equal(callStatusOf({ ...base }), 'listening');
+  assert.equal(callStatusOf({ ...base, muted: true }), 'muted');
+});
+
+test('老师在说时：回声消除后的残音被识别成的短句不算打断（v0.7.0 用户日志里的几段）', () => {
+  const spoken = 'Mango is my favourite tropical fruit. It is sweet and juicy. Which fruit do you like best?';
+  // 日志 21:06–21:07：老师在说，学生没开口，录到 5–10 秒，识别成这些
+  for (const heard of ['I.', 'I am.', 'I mean.', 'By.']) assert.equal(bargeIn(heard, spoken), 'backchannel', heard);
+  assert.equal(bargeIn('What that mean, What do, What do you mean.', spoken), 'noise');
+  for (const heard of ['I.', 'I am.', 'I mean.', 'By.', 'What that mean, What do, What do you mean.']) {
+    assert.equal(takeDecision('speaking', heard, spoken).send, false, heard);
+    assert.equal(takeDecision('tail', heard, spoken).send, false, heard);
+  }
+  // 学生真的开口：三个词以上，或者请老师停一下
+  assert.equal(bargeIn('I like pineapple more.', spoken), 'interrupt');
+  assert.equal(bargeIn('Wait, what?', spoken), 'interrupt');
+  // 老师刚说完：一个词的回答照常发
+  assert.equal(takeDecision('tail', 'Yes.', spoken).send, true);
+  assert.equal(looksRepeated(['what', 'do', 'what', 'do', 'you', 'mean']), true);
+  assert.equal(looksRepeated(['i', 'like', 'mango', 'and', 'pineapple']), false);
 });

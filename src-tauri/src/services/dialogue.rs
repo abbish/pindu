@@ -384,14 +384,19 @@ pub fn status_text(
         Some(m) => format!("已经练了 {m} 分钟，学生说了 {sentences} 句"),
         None => format!("学生说了 {sentences} 句"),
     });
+    // 格式提醒：话题跑远了（换话题、玩游戏）以后模型容易忘了字幕行（D96 评测）
+    lines.push(FORMAT_REMINDER.to_string());
     lines.join("\n")
 }
+
+/// 练习状态最后一行的格式提醒（每次回答最后一行「中：」写中文字幕）
+pub const FORMAT_REMINDER: &str = "（回答照常简短口语，最后一行「中：」写中文字幕）";
 
 fn mode_text(mode: &str) -> &'static str {
     match mode {
         "roleplay" => "情景对话：你在素材的场景里扮演另一方（或素材里的一个角色），学生扮演自己或另一个角色，一起完成一件事",
-        "chat" => "聊聊内容：像课后聊天一样聊这份素材，问他内容、请他用自己的话复述一两句、说说自己的看法",
-        _ => "由你决定：根据素材选情景对话（有场景、有角色时）或聊聊内容（文章类素材），也可以中途自然地换",
+        "chat" => "聊聊内容：像课后聊天一样聊这份素材，聊里面的事、你们各自的看法和经历",
+        _ => "跟着学生走：开场可以从素材里一个好接的话题或情景说起；之后学生想聊别的、想讨论、想玩游戏、想闲聊都可以，你跟着他",
     }
 }
 
@@ -847,7 +852,7 @@ impl DialogueService {
     pub async fn status(&self, id: &str) -> AppResult<(String, DialogueSession)> {
         let record = self.record(id).await?;
         let mut text = status_text(&record.targets, &[], &record.uses, record.sentences, None)
-            .replacen("这句没用到目标词。", "", 1);
+            .replacen("这句没用到素材里的词。", "", 1);
         for u in record.uses.iter().filter(|u| u.verdict.is_some()) {
             text.push_str(&format!(
                 "\n- 第 {} 句 {}（{}）：{}{}",
@@ -1320,6 +1325,10 @@ mod tests {
             status.contains("第 1 句 reserve（reserved）：good，过去式对"),
             "{status}"
         );
+        assert!(
+            !status.contains("这句没用到"),
+            "看进度时不说「这句」：{status}"
+        );
         // 不存在的练习
         assert!(service.status("nope").await.is_err());
     }
@@ -1602,9 +1611,7 @@ mod tests {
             assert!(!task.system_prompt.contains("{{"), "{preset}: 残留占位符");
             assert!(!task.system_prompt.starts_with("---"));
             assert!(task.system_prompt.contains("什么时候收尾"));
-            assert!(task
-                .system_prompt
-                .contains("答得没问题，但没用上素材里的词"));
+            assert!(task.system_prompt.contains("学生主导，你跟着走"));
             assert!(task.system_prompt.contains("素材里的每个词都是练习范围"));
             assert!(!task.system_prompt.contains("ask_to_read"), "不插跟读环节");
             assert!(!task.system_prompt.contains("name: dialogue-practice"));
