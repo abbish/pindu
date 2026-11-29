@@ -66,7 +66,7 @@ The whole paper is answered on one page, with an answer sheet for jumping betwee
 
 ### Speaking practice
 
-Tap Speaking practice in a passage, scene clip, vocabulary book or the daily summary to talk with the AI tutor in English, like a voice call. The tutor asks questions set in the material's context that invite you to use the words you're practising. Pause after speaking and your reply is sent automatically; you can also interrupt the tutor. Both sides appear as subtitles, the tutor's lines with a Chinese translation, and correctly used words are highlighted. The tutor points out word choice and phrasing as you talk and sometimes asks you to repeat a sentence, then comments on your pronunciation. Afterwards, ask the tutor to summarize the conversation and add new words to a vocabulary book. Speaking practice needs the voice input model; you can also type when speaking isn't convenient.
+Tap Speaking practice in a vocabulary book, passage, scene clip, video, exam, study plan or the daily summary to talk with the AI tutor in English, like a voice call. The whole material is the background of the conversation, and the tutor asks questions set in its context that invite you to use its words. Pause after speaking and your reply is sent automatically; you can also interrupt the tutor. Both sides appear as subtitles, the tutor's lines with a Chinese translation, and correctly used words are highlighted. The tutor points out word choice and phrasing naturally as you talk. Afterwards, ask the tutor to summarize the conversation and add new words to a vocabulary book. Speaking practice needs the voice input model; you can also type when speaking isn't convenient.
 
 ### Study plans and review
 
