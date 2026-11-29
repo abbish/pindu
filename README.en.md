@@ -10,7 +10,7 @@ Available for macOS and Windows. No account is required. See [usage costs](#usag
 
 > The user interface is currently available in Simplified Chinese only.
 
-The home page brings together daily tasks, study plans and learning progress, with a shortcut to resume unfinished practice.
+The home page brings together daily tasks, study plans and learning progress, with a shortcut to resume unfinished practice. It also shows how many words you know, weekly study time and vocabulary growth, this week's goal, your badges, and the AI tutor's observations and suggestions based on your learning record.
 
 ![Home](docs/screenshots/home.png)
 
@@ -56,6 +56,18 @@ Scene clips offer four practice modes: understand (an AI teacher walks through t
 
 ![Scene clip study](docs/screenshots/clip-study.png)
 
+### Mock exams
+
+Create a mock exam in the exam library: name the exam to model (such as IELTS Academic, CET-4 or the zhongkao), the skills to test, difficulty, topics and other requirements, and optionally include your own passages, scene clips and vocabulary books. The AI first describes how it understands the exam (sections, question types, number of questions, timing and scoring); confirm or correct it before questions are generated. Upload a sample paper (PDF, scan, photo or Word) to follow its structure, copy the structure of an existing exam, or add existing question sets.
+
+To take a paper exam on your computer, choose to enter it from the original: upload photos, scans or a PDF, and question numbers, questions, options, passages, word banks and illustrations are entered as printed, using the paper's own answers when it has them. When it doesn't, the AI fills in the answers. Compare with the original afterwards; unclear spots are flagged under the question and can be edited directly. This requires an image-capable model for exams in Settings → AI tasks.
+
+The whole paper is answered on one page, with an answer sheet for jumping between questions. An exam can have a time limit and is handed in when time runs out; answers stay hidden until you hand in, and you can leave and resume later. Objective questions are scored immediately; writing is scored by the AI against rubrics, and speaking is transcribed and scored locally, with read-aloud tasks assessed for pronunciation on your computer. With writing or speaking, the score appears once grading is done. The report shows a score out of 100, section scores and explanations for every question, and you can compare attempts. Questions and answers can be edited at any time, and earlier scores are recalculated when an answer changes. Exams can be tagged, added to study plans and sent to other computers.
+
+### Speaking practice
+
+Tap Speaking practice in a passage, scene clip, vocabulary book or the daily summary to talk with the AI tutor in English, like a voice call. The tutor asks questions set in the material's context that invite you to use the words you're practising. Pause after speaking and your reply is sent automatically; you can also interrupt the tutor. Both sides appear as subtitles, the tutor's lines with a Chinese translation, and correctly used words are highlighted. The tutor points out word choice and phrasing as you talk and sometimes asks you to repeat a sentence, then comments on your pronunciation. Afterwards, ask the tutor to summarize the conversation and add new words to a vocabulary book. Speaking practice needs the voice input model; you can also type when speaking isn't convenient.
+
 ### Study plans and review
 
 Add vocabulary books, passages and scene clips to study plans by choosing practice types, materials and dates. Create a plan without leaving the current page. Materials without question sets can be included; their questions are generated after creation.
@@ -74,7 +86,7 @@ Complete the day's activities in sequence, then review a daily summary of words 
 
 ![Daily learning summary](docs/screenshots/daily-summary.png)
 
-Learning statistics show words studied and mastered, first-attempt accuracy, study time and your learning streak. Each plan has separate results for spelling, pronunciation, reading, listening and vocabulary comprehension.
+Learning statistics show words studied and mastered, first-attempt accuracy, study time and your learning streak. Each plan has separate results for spelling, pronunciation, reading, listening and vocabulary comprehension. Every attempt at a question set is recorded, so you can review past answers and explanations and see score trends, accuracy by question type and frequently missed words. Seven badges — habit, effort, vocabulary, reading, high score, pronunciation and conversation — level up as you learn.
 
 ![Learning statistics](docs/screenshots/statistics.png)
 
@@ -86,7 +98,7 @@ Get explanations of words, usage and sentences based on your materials and progr
 
 ### Transfer between computers
 
-Pair computers on the same network to send vocabulary books, passages, videos, scene clips and study plans. Plans can include learning progress so you can continue studying on another computer.
+Pair computers on the same network to send vocabulary books, passages, videos, scene clips, exams and study plans. Plans can include learning progress so you can continue studying on another computer.
 
 ![Send a study plan with learning progress](docs/screenshots/devices.png)
 
@@ -110,7 +122,7 @@ Download the installer for your system from [Releases](https://github.com/abbish
 | macOS | `.dmg` |
 | Windows | `-setup.exe` |
 
-Requires macOS 10.15 or later, or Windows 10 or later. Pronunciation scoring and voice input need macOS 13.4 or later (macOS 14 or later on Apple silicon Macs); Windows is not affected.
+Requires macOS 10.15 or later, or Windows 10 or later. Pronunciation scoring, voice input and speaking practice need macOS 13.4 or later (macOS 14 or later on Apple silicon Macs); Windows is not affected.
 
 Your system may ask for confirmation the first time you open the app; see the [installation guide](./INSTALL.md#1-下载安装包) (Chinese) for the steps. You can install later versions through in-app updates.
 
@@ -127,7 +139,7 @@ Subtitle transcription, pronunciation scoring and voice input require local mode
 
 - Your learning materials and records, including AI tutor conversations, are stored on your computer. There is no usage tracking.
 - When you use AI or text-to-speech, the relevant content is sent directly to the provider you configured.
-- Subtitle transcription, pronunciation scoring and voice input run locally. Video audio and recordings are not sent to those providers.
+- Subtitle transcription, pronunciation scoring, voice input and speech recognition in speaking practice run locally. Video audio and recordings are not sent to those providers; speaking practice sends only the recognized text to your AI provider.
 - Local model downloads and update checks require a network connection. You can turn off automatic update checks in Settings.
 - Transfers take place on the same local network. Materials and any learning progress you choose to include are sent only to the selected paired computer.
 - Service keys (API keys) are stored on your computer without encryption and are never written to logs.
