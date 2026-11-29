@@ -537,6 +537,8 @@ export interface ExamAnswerView {
 export interface ExamAttempt extends ExamAttemptBrief {
   /** 各部分已用时间（部分编号 → 毫秒） */
   sectionElapsed: Record<string, number>;
+  /** 听力材料已经播了几遍（材料的短文编号 → 遍数），随作答存库 */
+  listenPlays: Record<number, number>;
   currentSection: Id | null;
   gradingError: string | null;
   responses: ExamResponseView[];
@@ -553,6 +555,8 @@ export interface SaveExamResponsesRequest {
   attemptId: Id;
   responses: ResponseInput[];
   sectionElapsed: Record<string, number>;
+  /** 听力材料已经播了几遍（短文编号 → 遍数）；后端只收这份卷子的听力材料，只增不减，不超过播放上限 */
+  listenPlays: Record<number, number>;
   currentSection: Id | null;
 }
 

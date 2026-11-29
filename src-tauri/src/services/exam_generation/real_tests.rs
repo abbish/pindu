@@ -175,6 +175,7 @@ async fn real_exam_plan_generate_and_grade() {
             attempt_id: attempt.brief.id,
             responses,
             section_elapsed: Default::default(),
+            listen_plays: Default::default(),
             current_section: None,
         })
         .await

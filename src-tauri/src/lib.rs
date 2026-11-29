@@ -111,10 +111,12 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(handlers::PendingUpdate::default())
+        .manage(handlers::QuitGuard::default())
         .manage(agent::chat::ChatHub::new())
         .manage(services::dialogue::DialogueHub::default())
         .plugin(tauri_plugin_process::init())
-        // 有后台任务在跑时，关窗先请用户确认（前端确认后调用 quit_app）
+        // 关窗（Windows 的关闭按钮 / Alt+F4、macOS 的红色按钮 / ⌘W）：有后台任务在跑时先请用户确认，
+        // 有没存的内容时先请前端保存（前端确认或存完后调用 quit_app，见 handlers/jobs.rs）
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if handlers::intercept_quit(window.app_handle()) {
@@ -534,6 +536,7 @@ pub fn run() {
                 remove_job,
                 clear_finished_jobs,
                 quit_app,
+                set_quit_guard,
                 get_pronunciation_status,
                 update_pronunciation_settings,
                 start_pronunciation_model_download,
@@ -598,6 +601,17 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
         .run(|app, event| {
+            // macOS 从程序坞「退出」等系统发起的退出（code 为空；app.exit 发起的带 code，不拦）：
+            // 窗口还在时同关窗一样拦一次（handlers/jobs.rs::intercept_quit）
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::ExitRequested {
+                code: None, api, ..
+            } = &event
+            {
+                if app.get_webview_window("main").is_some() && handlers::intercept_quit(app) {
+                    api.prevent_exit();
+                }
+            }
             // 退出时告诉附近的设备本机下线（设备互传开启时）
             if let tauri::RunEvent::Exit = event {
                 if let Some(lan) = app.try_state::<lan::LanNode>() {

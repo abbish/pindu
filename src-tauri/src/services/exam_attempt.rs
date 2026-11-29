@@ -11,7 +11,7 @@ use crate::types::common::Id;
 use crate::types::exam::{
     ExamAnswerView, ExamAttempt, ExamAttemptBrief, ExamDetail, ExamPaper, ExamResponseView,
     GroupMaterial, ItemContent, ItemResponse, PaperGroup, PaperItem, PaperPassage, PaperSection,
-    SaveExamResponsesRequest, SectionScore,
+    SaveExamResponsesRequest, SectionScore, Skill,
 };
 use sqlx::SqlitePool;
 use std::collections::HashMap;
@@ -19,6 +19,49 @@ use std::sync::Arc;
 
 /// 一部分已用时间的上限（防止前端算错写进离谱的值）：24 小时
 const MAX_ELAPSED_MS: i64 = 24 * 3600 * 1000;
+
+/// 不限播放次数的听力材料，存下的遍数上限（防止前端算错写进离谱的值）
+const MAX_UNLIMITED_PLAYS: u32 = 999;
+
+/// 这份卷子的听力材料（听力部分里以短文为材料的题组）→ 最多播几遍；None 不限。
+/// 同一篇材料被几组共用时取各组上限里最大的（作答页同一篇只显示一个播放条，取的是其中设了上限的一组）
+pub fn listen_caps(exam: &ExamDetail) -> HashMap<Id, Option<u32>> {
+    let mut caps: HashMap<Id, Option<u32>> = HashMap::new();
+    for s in exam.sections.iter().filter(|s| s.skill == Skill::Listening) {
+        for g in &s.groups {
+            let GroupMaterial::Passage { passage_id } = &g.group.material else {
+                continue;
+            };
+            let cap = caps.entry(*passage_id).or_insert(None);
+            if let Some(p) = g.group.plays {
+                *cap = Some(cap.map_or(p, |c| c.max(p)));
+            }
+        }
+    }
+    caps
+}
+
+/// 合并前端报来的听力已播遍数：只收这份卷子的听力材料，遍数只增不减、不超过上限。
+/// 返回合并后的结果与不属于这份卷子、没有收下的编号
+pub fn merge_listen_plays(
+    stored: &HashMap<Id, u32>,
+    incoming: &HashMap<Id, u32>,
+    caps: &HashMap<Id, Option<u32>>,
+) -> (HashMap<Id, u32>, Vec<Id>) {
+    let mut merged = stored.clone();
+    let mut rejected = Vec::new();
+    for (id, plays) in incoming {
+        let Some(cap) = caps.get(id) else {
+            rejected.push(*id);
+            continue;
+        };
+        let value = (*plays).min(cap.unwrap_or(MAX_UNLIMITED_PLAYS));
+        let entry = merged.entry(*id).or_insert(0);
+        *entry = (*entry).max(value);
+    }
+    rejected.sort_unstable();
+    (merged, rejected)
+}
 
 /// 各部分成绩：原始分、满分、换算；没作答 / 没评分的题按 0
 pub fn section_scores(exam: &ExamDetail, scores: &HashMap<Id, f64>) -> Vec<SectionScore> {
@@ -233,8 +276,25 @@ impl ExamAttemptService {
             .current_section
             .filter(|id| section_ids.contains(&id.to_string()))
             .or(attempt.current_section);
-        ExamAttemptRepository::update_progress_conn(&mut tx, attempt.id, &elapsed, current).await?;
+        let (plays, rejected_plays) = merge_listen_plays(
+            &attempt.listen_plays,
+            &request.listen_plays,
+            &listen_caps(&exam),
+        );
+        ExamAttemptRepository::update_progress_conn(&mut tx, attempt.id, &elapsed, &plays, current)
+            .await?;
         tx.commit().await?;
+        if !rejected_plays.is_empty() {
+            self.logger.warn(
+                "EXAM",
+                &format!(
+                    "作答 {} 报来的听力播放遍数里有 {} 篇材料不在这份卷子的听力部分，没有保存",
+                    attempt.id,
+                    rejected_plays.len()
+                ),
+                Some(&format!("passage_ids: {rejected_plays:?}")),
+            );
+        }
         if !skipped.is_empty() {
             self.logger.warn(
                 "EXAM",
@@ -515,6 +575,7 @@ impl ExamAttemptService {
         Ok(ExamAttempt {
             brief: Self::brief(&row, sections),
             section_elapsed: row.section_elapsed.clone(),
+            listen_plays: row.listen_plays.clone(),
             current_section: row.current_section,
             grading_error: row.grading_error.clone(),
             responses: responses

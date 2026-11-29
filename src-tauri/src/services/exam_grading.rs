@@ -125,6 +125,7 @@ pub async fn save_recording(
                 }),
             }],
             section_elapsed: Default::default(),
+            listen_plays: Default::default(),
             current_section: None,
         })
         .await?;

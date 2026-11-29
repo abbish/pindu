@@ -1,34 +1,37 @@
 /**
- * 听力材料已经播了几遍（短文编号 → 遍数），按作答存在本机（localStorage），离开再进来、重启应用都接着算。
- * 作答本身还没有存这一项的字段，先存在本机；读不到（存储被清、不可用）时从 0 算。
+ * 听力材料已经播了几遍（短文编号 → 遍数）：随作答存库（`ExamAttempt.listenPlays`，保存作答时一起报给后端，
+ * 后端只增不减、不超过播放上限）。早先的版本存在本机（localStorage，键 `pindu:exam-plays:<作答编号>`），
+ * 打开旧作答时取两者中较大的合进作答，存上后删掉本机的键。
  */
-const key = (attemptId: number) => `pindu:exam-plays:${attemptId}`;
+const legacyKey = (attemptId: number) => `pindu:exam-plays:${attemptId}`;
 
-export function loadListenPlays(attemptId: number): Record<number, number> {
+/** 读早先存在本机的遍数；没有（或存储不可用）时为 null */
+export function loadLegacyListenPlays(attemptId: number): Record<number, number> | null {
   try {
-    const raw = window.localStorage.getItem(key(attemptId));
-    if (!raw) return {};
-    return parseListenPlays(raw);
+    const raw = window.localStorage.getItem(legacyKey(attemptId));
+    return raw ? parseListenPlays(raw) : null;
   } catch {
-    return {};
+    return null;
   }
 }
 
-export function saveListenPlays(attemptId: number, plays: Record<number, number>): void {
+/** 本机的遍数已经合进作答并存上：删掉 */
+export function clearLegacyListenPlays(attemptId: number): void {
   try {
-    window.localStorage.setItem(key(attemptId), JSON.stringify(plays));
+    window.localStorage.removeItem(legacyKey(attemptId));
   } catch {
-    // 存不上只影响离开再进来时的遍数
+    // 删不掉也没关系：下次打开再取较大的合进去，结果一样
   }
 }
 
-/** 交卷后不再需要 */
-export function clearListenPlays(attemptId: number): void {
-  try {
-    window.localStorage.removeItem(key(attemptId));
-  } catch {
-    // 忽略
+/** 两份遍数合在一起：每篇取较大的 */
+export function mergeListenPlays(a: Record<number, number>, b: Record<number, number>): Record<number, number> {
+  const out: Record<number, number> = { ...a };
+  for (const [k, v] of Object.entries(b)) {
+    const id = Number(k);
+    out[id] = Math.max(out[id] ?? 0, v);
   }
+  return out;
 }
 
 /** 解析存下的遍数：只留「正整数编号 → 非负整数」 */
@@ -39,11 +42,27 @@ export function parseListenPlays(raw: string): Record<number, number> {
   } catch {
     return {};
   }
+  return sanitizeListenPlays(data);
+}
+
+/** 只留「正整数编号 → 非负整数」（作答里带回来的也过一遍，读到不合规的值不至于算错） */
+export function sanitizeListenPlays(data: unknown): Record<number, number> {
   if (!data || typeof data !== 'object' || Array.isArray(data)) return {};
   const out: Record<number, number> = {};
   for (const [k, v] of Object.entries(data as Record<string, unknown>)) {
     const id = Number(k);
     if (Number.isInteger(id) && id > 0 && typeof v === 'number' && Number.isFinite(v) && v >= 0) out[id] = Math.floor(v);
+  }
+  return out;
+}
+
+/** 要报给后端的遍数：去掉还没确认播出来的那一遍（第一句还没播完，播不出来会退回，不能先存上） */
+export function committedListenPlays(used: Record<number, number>, pending: Record<number, number>): Record<number, number> {
+  const out: Record<number, number> = {};
+  for (const [k, v] of Object.entries(used)) {
+    const id = Number(k);
+    const n = v - (pending[id] ?? 0);
+    if (n > 0) out[id] = n;
   }
   return out;
 }

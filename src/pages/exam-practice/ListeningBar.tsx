@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Headphones, Loader2, Pause, Play, RotateCcw, Volume2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useClipTiming } from '@/hooks/useClipTimes';
@@ -15,7 +15,10 @@ export interface ListeningBarProps {
   plays: number | null;
   /** 已经播了几遍（离开这一部分、退出再回来也接着算） */
   used: number;
+  /** 点了播放（这一遍先记上） */
   onUse: () => void;
+  /** 这一遍算数了：第一句播出来了，或第一句没播完就被停下 */
+  onHeard: () => void;
   /** 这一遍没播出来（第一句就失败），退回一次 */
   onRefund: () => void;
   /** 时间到 / 正在交卷：停止播放，不能再播 */
@@ -57,11 +60,25 @@ function useClipVoiceSource(passage: PaperPassage): { source: ClipSource | null;
  * 不限次数时可以暂停、接着播；有次数上限时和真实考试一样一遍播到底，不能暂停（不然能反复重听同一句），
  * 显示「还能播 N 遍」，用完不能再播；第一句就没播出来的不算一遍。时间到了停止播放。
  */
-export const ListeningBar: React.FC<ListeningBarProps> = ({ passage, plays, used, onUse, onRefund, disabled = false }) => {
+export const ListeningBar: React.FC<ListeningBarProps> = ({ passage, plays, used, onUse, onHeard, onRefund, disabled = false }) => {
   // 这一遍还没播完（暂停后可以接着播）
   const [inPass, setInPass] = useState(false);
+  /** 刚点了播放、第一句还没播完：播出来就告诉上面这一遍算数 */
+  const awaitingFirst = useRef(false);
+  const heard = () => {
+    if (!awaitingFirst.current) return;
+    awaitingFirst.current = false;
+    onHeard();
+  };
   const voice = useClipVoiceSource(passage);
-  const player = useSentencePlayer(passage.sentences, { pauseMs: 400, onFinish: () => setInPass(false), clip: voice.source });
+  const player = useSentencePlayer(passage.sentences, {
+    pauseMs: 400,
+    onFinish: () => setInPass(false),
+    clip: voice.source,
+    afterSentence: (i) => {
+      if (i === 0) heard();
+    },
+  });
   const limited = plays != null;
   const left = plays == null ? null : Math.max(0, plays - used);
   const total = passage.sentences.length;
@@ -77,13 +94,18 @@ export const ListeningBar: React.FC<ListeningBarProps> = ({ passage, plays, used
   const playFromStart = async () => {
     if (left === 0 || disabled) return;
     onUse();
+    awaitingFirst.current = true;
     setInPass(true);
     const result = await player.play(0);
     // 第一句就没播出来（没配语音服务、网络不通）：这一遍不算，退回次数
     if (result.failedAt === 0) {
+      awaitingFirst.current = false;
       onRefund();
       setInPass(false);
+      return;
     }
+    // 第一句没播完就停下了（时间到、离开）：也算这一遍
+    heard();
   };
 
   const circle = 'size-10 rounded-full';

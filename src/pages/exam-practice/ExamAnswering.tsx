@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { listen } from '@tauri-apps/api/event';
 import { Loader2 } from 'lucide-react';
 import { PracticeFrame } from '@/components/PracticeFrame';
 import { InlineError } from '@/components/InlineError';
@@ -27,7 +26,8 @@ import { itemDomId } from './ItemViews';
 import { ListeningBar } from './ListeningBar';
 import { useExamTimer } from './useExamTimer';
 import { ExamClock } from './ExamClock';
-import { clearListenPlays, loadListenPlays, saveListenPlays } from './listenPlays';
+import { clearLegacyListenPlays, committedListenPlays, loadLegacyListenPlays, mergeListenPlays, sanitizeListenPlays } from './listenPlays';
+import { useQuitGuard } from '@/hooks/useQuitGuard';
 import { clusterGroups, isAnswered, numberItems, sectionInView } from './paper';
 
 /** 作答变化后多久保存 */
@@ -50,7 +50,9 @@ export interface ExamAnsweringProps {
 /**
  * 模拟考试的作答：一张卷子从头滚到尾（各部分标题与说明 → 各组题），右边答题卡（点题号跳过去，正在看的部分加粗），
  * 卷子末尾和答题卡上都能交卷。计时按试卷的考试时长倒数（没设时长显示已用时间）；用时记在正在看的部分名下（存法不变）。
- * 作答变化 1.5 秒后保存，另外每 15 秒、退出时、窗口藏起来 / 关窗 / 退出应用前保存用时，退出不丢东西。
+ * 作答变化 1.5 秒后保存，另外每 15 秒、退出时、窗口藏起来 / 关窗 / 退出应用前保存用时，退出不丢东西
+ * （打开期间登记了退出前保存，关窗 / 退出应用时后端先请这里存完再退出，useQuitGuard）。
+ * 听力材料播了几遍随作答一起保存。
  * 时间到了停止作答，弹出关不掉的提示，只能交卷。
  */
 export const ExamAnswering: React.FC<ExamAnsweringProps> = ({ paper, attempt, onSubmitted, onExit, exitLabel }) => {
@@ -70,6 +72,15 @@ export const ExamAnswering: React.FC<ExamAnsweringProps> = ({ paper, attempt, on
   // elapsedOf / snapshot 引用稳定，可以放进依赖
   const { elapsedOf, snapshot } = useExamTimer(attempt.sectionElapsed, section?.id ?? null);
 
+  // ---------- 听力播放次数（随作答存库，离开再进来、换电脑都接着算） ----------
+  // 早先的版本存在本机：取两者中较大的合进来，存上之后删掉本机的
+  const legacyPlays = useRef(loadLegacyListenPlays(attempt.id));
+  const [playsUsed, setPlaysUsed] = useState<Record<number, number>>(() => mergeListenPlays(sanitizeListenPlays(attempt.listenPlays), legacyPlays.current ?? {}));
+  const playsRef = useRef(playsUsed);
+  playsRef.current = playsUsed;
+  /** 已经点了播放、第一句还没播完的那一遍（播不出来会退回，先不报给后端；后端只增不减） */
+  const pendingPlays = useRef<Record<number, number>>({});
+
   // ---------- 保存 ----------
   const dirty = useRef(new Set<number>());
   /** 交卷后 / 退出后不再保存 */
@@ -84,12 +95,17 @@ export const ExamAnswering: React.FC<ExamAnsweringProps> = ({ paper, attempt, on
         attemptId: attempt.id,
         responses: ids.map((itemId) => ({ itemId, response: responsesRef.current[itemId] ?? null })),
         sectionElapsed: snapshot(),
+        listenPlays: committedListenPlays(playsRef.current, pendingPlays.current),
         currentSection: sectionIdRef.current,
       });
       if (!r.success) {
         ids.forEach((id) => dirty.current.add(id));
         toast.showToast({ type: 'error', title: '无法保存作答', message: r.error, id: 'exam-save' });
         return false;
+      }
+      if (legacyPlays.current) {
+        legacyPlays.current = null;
+        clearLegacyListenPlays(attempt.id);
       }
       return true;
     };
@@ -120,22 +136,28 @@ export const ExamAnswering: React.FC<ExamAnsweringProps> = ({ paper, attempt, on
     };
   }, [save]);
 
-  // 要退出应用（有后台任务时先弹确认：quit-requested）、窗口藏起来、页面要关：马上存一次，不等防抖
+  // 本机还留着早先存的播放遍数：打开时就存一次，合进作答
   useEffect(() => {
-    const flush = () => {
-      window.clearTimeout(debounce.current);
-      void save();
-    };
+    if (legacyPlays.current) void save();
+  }, [save]);
+
+  // 窗口藏起来、页面要关：马上存一次，不等防抖
+  const flushNow = useCallback(() => {
+    window.clearTimeout(debounce.current);
+    return save();
+  }, [save]);
+  useEffect(() => {
+    const flush = () => void flushNow();
     const onVisibility = () => document.visibilityState === 'hidden' && flush();
-    const unlisten = listen('quit-requested', flush);
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('pagehide', flush);
     return () => {
-      void unlisten.then((off) => off());
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('pagehide', flush);
     };
-  }, [save]);
+  }, [flushNow]);
+  // 关窗 / 退出应用（⌘Q、程序坞退出、Windows 关闭按钮）：后端先请这里存完再退出，没有后台任务时也拦
+  useQuitGuard(`exam-attempt:${attempt.id}`, true, flushNow);
 
   // ---------- 滚动：正在看哪一部分 ----------
   const mainRef = useRef<HTMLElement>(null);
@@ -180,17 +202,26 @@ export const ExamAnswering: React.FC<ExamAnsweringProps> = ({ paper, attempt, on
     return () => window.clearTimeout(t);
   }, [limitMs, timeUp, totalElapsed, markTimeUp]);
 
-  // ---------- 听力播放次数（按作答存在本机，离开再进来接着算） ----------
-  const [playsUsed, setPlaysUsed] = useState<Record<number, number>>(() => loadListenPlays(attempt.id));
-  const changePlays = useCallback(
-    (passageId: number, delta: number) =>
-      setPlaysUsed((prev) => {
-        const next = { ...prev, [passageId]: Math.max(0, (prev[passageId] ?? 0) + delta) };
-        saveListenPlays(attempt.id, next);
-        return next;
-      }),
-    [attempt.id],
+  // ---------- 听力播放次数 ----------
+  const bump = (map: Record<number, number>, id: number, delta: number) => ({ ...map, [id]: Math.max(0, (map[id] ?? 0) + delta) });
+  /** 点了播放：先记上，等第一句播出来再报给后端 */
+  const startPlay = useCallback((passageId: number) => {
+    pendingPlays.current = bump(pendingPlays.current, passageId, 1);
+    setPlaysUsed((prev) => bump(prev, passageId, 1));
+  }, []);
+  /** 第一句播出来了（或这一遍中途停下）：这一遍算数，马上存 */
+  const confirmPlay = useCallback(
+    (passageId: number) => {
+      pendingPlays.current = bump(pendingPlays.current, passageId, -1);
+      void save();
+    },
+    [save],
   );
+  /** 第一句就没播出来：这一遍不算 */
+  const refundPlay = useCallback((passageId: number) => {
+    pendingPlays.current = bump(pendingPlays.current, passageId, -1);
+    setPlaysUsed((prev) => bump(prev, passageId, -1));
+  }, []);
 
   // ---------- 交卷 ----------
   const answered = allItems.filter((id) => isAnswered(responses[id])).length;
@@ -203,7 +234,7 @@ export const ExamAnswering: React.FC<ExamAnsweringProps> = ({ paper, attempt, on
     const latest = await examService.getAttempt(attempt.id);
     if (latest.success && latest.data.status !== 'in_progress') {
       closed.current = true;
-      clearListenPlays(attempt.id);
+      clearLegacyListenPlays(attempt.id);
       onSubmitted(latest.data);
       return true;
     }
@@ -229,7 +260,7 @@ export const ExamAnswering: React.FC<ExamAnsweringProps> = ({ paper, attempt, on
       setSubmitError({ title: '无法交卷', message: r.error });
       return;
     }
-    clearListenPlays(attempt.id);
+    clearLegacyListenPlays(attempt.id);
     onSubmitted(r.data);
   };
   const requestSubmit = () => (answered < total ? setConfirmSubmit(true) : void submit());
@@ -309,8 +340,9 @@ export const ExamAnswering: React.FC<ExamAnsweringProps> = ({ paper, attempt, on
                     passage={passage}
                     plays={plays}
                     used={playsUsed[passage.id] ?? 0}
-                    onUse={() => changePlays(passage.id, 1)}
-                    onRefund={() => changePlays(passage.id, -1)}
+                    onUse={() => startPlay(passage.id)}
+                    onHeard={() => confirmPlay(passage.id)}
+                    onRefund={() => refundPlay(passage.id)}
                     disabled={locked}
                   />
                 </div>

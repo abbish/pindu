@@ -1007,6 +1007,8 @@ pub struct ExamAttempt {
     pub brief: ExamAttemptBrief,
     /// 各部分已用时间（部分编号 → 毫秒）
     pub section_elapsed: std::collections::HashMap<String, i64>,
+    /// 听力材料已经播了几遍（材料的短文编号 → 遍数），随作答存库
+    pub listen_plays: std::collections::HashMap<Id, u32>,
     pub current_section: Option<Id>,
     pub grading_error: Option<String>,
     pub responses: Vec<ExamResponseView>,
@@ -1034,6 +1036,9 @@ pub struct SaveExamResponsesRequest {
     pub responses: Vec<ResponseInput>,
     #[serde(default)]
     pub section_elapsed: std::collections::HashMap<String, i64>,
+    /// 听力材料已经播了几遍（短文编号 → 遍数）：只收这份卷子听力部分的材料，只增不减，不超过该组的播放上限
+    #[serde(default)]
+    pub listen_plays: std::collections::HashMap<Id, u32>,
     #[serde(default)]
     pub current_section: Option<Id>,
 }

@@ -28,6 +28,8 @@ pub struct AttemptRow {
     pub plan_id: Option<Id>,
     pub status: String,
     pub section_elapsed: HashMap<String, i64>,
+    /// 听力材料已播遍数（短文编号 → 遍数，迁移 088）
+    pub listen_plays: HashMap<Id, u32>,
     pub current_section: Option<Id>,
     pub score: Option<f64>,
     pub total: Option<f64>,
@@ -57,7 +59,7 @@ pub struct PassageBrief {
 }
 
 const ATTEMPT_SELECT: &str =
-    "SELECT id, exam_id, plan_id, status, section_elapsed, current_section, score,
+    "SELECT id, exam_id, plan_id, status, section_elapsed, listen_plays, current_section, score,
         total, reported, grading_error, started_at, submitted_at, graded_at FROM exam_attempts";
 
 fn row_to_attempt(r: &SqliteRow) -> AppResult<AttemptRow> {
@@ -68,6 +70,7 @@ fn row_to_attempt(r: &SqliteRow) -> AppResult<AttemptRow> {
         plan_id: r.get("plan_id"),
         status: r.get("status"),
         section_elapsed: from_json(&r.get::<String, _>("section_elapsed"), "各部分用时")?,
+        listen_plays: from_json(&r.get::<String, _>("listen_plays"), "听力播放遍数")?,
         current_section: r.get("current_section"),
         score: r.get("score"),
         total: r.get("total"),
@@ -204,12 +207,15 @@ impl ExamAttemptRepository {
         conn: &mut SqliteConnection,
         attempt_id: Id,
         section_elapsed: &HashMap<String, i64>,
+        listen_plays: &HashMap<Id, u32>,
         current_section: Option<Id>,
     ) -> AppResult<()> {
         sqlx::query(
-            "UPDATE exam_attempts SET section_elapsed = ?, current_section = ? WHERE id = ?",
+            "UPDATE exam_attempts SET section_elapsed = ?, listen_plays = ?, current_section = ?
+             WHERE id = ?",
         )
         .bind(json(section_elapsed)?)
+        .bind(json(listen_plays)?)
         .bind(current_section)
         .bind(attempt_id)
         .execute(&mut *conn)

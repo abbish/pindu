@@ -161,6 +161,7 @@ async fn resume_keeps_answers_and_time_then_submit_grades_objective_items() {
             },
         ],
         section_elapsed: [(section.to_string(), 125_000)].into_iter().collect(),
+        listen_plays: Default::default(),
         current_section: Some(section),
     })
     .await
@@ -174,6 +175,7 @@ async fn resume_keeps_answers_and_time_then_submit_grades_objective_items() {
                 response: Some(ItemResponse::Select { chosen: vec![0] }),
             }],
             section_elapsed: Default::default(),
+            listen_plays: Default::default(),
             current_section: None,
         })
         .await
@@ -200,6 +202,7 @@ async fn resume_keeps_answers_and_time_then_submit_grades_objective_items() {
             }),
         }],
         section_elapsed: Default::default(),
+        listen_plays: Default::default(),
         current_section: None,
     })
     .await
@@ -216,6 +219,7 @@ async fn resume_keeps_answers_and_time_then_submit_grades_objective_items() {
             attempt_id: attempt.brief.id,
             responses: vec![],
             section_elapsed: Default::default(),
+            listen_plays: Default::default(),
             current_section: None,
         })
         .await
@@ -263,6 +267,7 @@ async fn submitting_without_subjective_answers_grades_at_once() {
             response: Some(ItemResponse::Select { chosen: vec![0] }),
         }],
         section_elapsed: Default::default(),
+        listen_plays: Default::default(),
         current_section: None,
     })
     .await
@@ -316,6 +321,7 @@ async fn unfinished_attempts_do_not_lock_the_questions() {
             response: Some(ItemResponse::Select { chosen: vec![1] }),
         }],
         section_elapsed: Default::default(),
+        listen_plays: Default::default(),
         current_section: None,
     })
     .await
@@ -365,6 +371,7 @@ async fn answered_groups_cannot_be_replaced_until_the_attempt_is_deleted() {
             response: Some(ItemResponse::Select { chosen: vec![0] }),
         }],
         section_elapsed: Default::default(),
+        listen_plays: Default::default(),
         current_section: None,
     })
     .await
@@ -489,6 +496,7 @@ async fn submitted_attempt(pool: &Arc<SqlitePool>, exam: &ExamDetail) -> Id {
             response: Some(ItemResponse::Select { chosen: vec![0] }),
         }],
         section_elapsed: Default::default(),
+        listen_plays: Default::default(),
         current_section: None,
     })
     .await
@@ -570,6 +578,7 @@ async fn saving_skips_questions_that_are_no_longer_in_the_exam() {
             },
         ],
         section_elapsed: Default::default(),
+        listen_plays: Default::default(),
         current_section: None,
     })
     .await
@@ -606,4 +615,113 @@ async fn an_attempt_is_submitted_only_once_and_regrading_needs_a_submitted_attem
     assert!(!newly);
     assert_eq!(again.brief.status, "graded", "没有书面作答：交卷就出成绩");
     assert!(svc.ensure_submitted(attempt.brief.id).await.is_ok());
+}
+
+/// 听力两组（短文 A 最多播 2 遍、短文 B 不限）+ 阅读一组（短文 C），返回 (试卷, A, B, C)
+async fn listening_exam(pool: &Arc<SqlitePool>) -> (ExamDetail, Id, Id, Id) {
+    let mut passages = Vec::new();
+    for title in ["A", "B", "C"] {
+        let id: Id = sqlx::query_scalar(
+            "INSERT INTO passages (title, sentences, target_words, level, word_count, created_at, updated_at)
+             VALUES (?, '[{\"en\":\"Hi.\",\"zh\":\"你好。\"}]', '[]', 'a2', 1, ?, ?) RETURNING id",
+        )
+        .bind(title)
+        .bind(crate::time::now_utc())
+        .bind(crate::time::now_utc())
+        .fetch_one(pool.as_ref())
+        .await
+        .unwrap();
+        passages.push(id);
+    }
+    let (a, b, c) = (passages[0], passages[1], passages[2]);
+    let exams = ExamService::new(pool.clone(), test_logger());
+    let exam = exams
+        .create(&CreateExamRequest {
+            title: Some("听力".into()),
+            direction: ExamDirection {
+                skills: vec![Skill::Listening, Skill::Reading],
+                ..Default::default()
+            },
+            copy_from_exam_id: None,
+        })
+        .await
+        .unwrap();
+    let group = |passage: Id, plays: Option<u32>| {
+        json!({ "typeName": "选择", "params": { "prototype": "select" }, "count": 1, "points": 1,
+                "material": { "source": "passage", "passageId": passage }, "plays": plays })
+    };
+    let outline: ExamOutline = serde_json::from_value(json!({
+        "sections": [
+            { "skill": "listening", "title": "Listening",
+              "groups": [group(a, Some(2)), group(b, None)] },
+            { "skill": "reading", "title": "Reading", "groups": [group(c, None)] }
+        ]
+    }))
+    .unwrap();
+    let exam = exams
+        .save_outline(&SaveExamOutlineRequest {
+            exam_id: exam.summary.id,
+            outline,
+        })
+        .await
+        .unwrap();
+    (exam, a, b, c)
+}
+
+#[tokio::test]
+async fn listen_plays_are_saved_with_the_attempt_only_grow_and_respect_the_limit() {
+    let pool = memory_pool().await;
+    let (exam, a, b, c) = listening_exam(&pool).await;
+    let caps = listen_caps(&exam);
+    assert_eq!(caps.get(&a), Some(&Some(2)));
+    assert_eq!(caps.get(&b), Some(&None));
+    assert!(!caps.contains_key(&c), "阅读部分的短文不是听力材料");
+
+    // 题目还没出（试卷不能考），直接建一次作答测保存
+    let repo = ExamAttemptRepository::new(pool.clone());
+    let attempt_id = repo.insert(exam.summary.id, None).await.unwrap();
+    let svc = ExamAttemptService::new(pool.clone(), test_logger());
+    let save = |plays: Vec<(Id, u32)>| SaveExamResponsesRequest {
+        attempt_id,
+        responses: vec![],
+        section_elapsed: Default::default(),
+        listen_plays: plays.into_iter().collect(),
+        current_section: None,
+    };
+    assert!(svc.get(attempt_id).await.unwrap().listen_plays.is_empty());
+
+    // 不属于这份卷子听力部分的编号（阅读材料、别的短文）不收
+    svc.save(&save(vec![(a, 1), (c, 3), (99_999, 1)]))
+        .await
+        .unwrap();
+    let got = svc.get(attempt_id).await.unwrap().listen_plays;
+    assert_eq!(got, [(a, 1)].into_iter().collect());
+
+    // 只增不减：报来更少的遍数（另一台电脑、旧页面）不会把已播的退回去
+    svc.save(&save(vec![(a, 0), (b, 4)])).await.unwrap();
+    let got = svc.get(attempt_id).await.unwrap().listen_plays;
+    assert_eq!(got, [(a, 1), (b, 4)].into_iter().collect());
+
+    // 不超过该组的播放上限；不限次数的照存
+    svc.save(&save(vec![(a, 7), (b, 5)])).await.unwrap();
+    let got = svc.get(attempt_id).await.unwrap().listen_plays;
+    assert_eq!(got, [(a, 2), (b, 5)].into_iter().collect());
+
+    // 不带遍数的保存（只存作答与用时）不动已存的遍数
+    svc.save(&save(vec![])).await.unwrap();
+    let got = svc.get(attempt_id).await.unwrap().listen_plays;
+    assert_eq!(got, [(a, 2), (b, 5)].into_iter().collect());
+}
+
+#[test]
+fn merging_listen_plays_reports_rejected_ids() {
+    let caps: HashMap<Id, Option<u32>> = [(1, Some(3)), (2, None)].into_iter().collect();
+    let stored: HashMap<Id, u32> = [(1, 2)].into_iter().collect();
+    let incoming: HashMap<Id, u32> = [(1, 1), (2, 5_000), (8, 1), (3, 2)].into_iter().collect();
+    let (merged, rejected) = merge_listen_plays(&stored, &incoming, &caps);
+    assert_eq!(
+        merged,
+        [(1, 2), (2, MAX_UNLIMITED_PLAYS)].into_iter().collect()
+    );
+    assert_eq!(rejected, vec![3, 8]);
 }
