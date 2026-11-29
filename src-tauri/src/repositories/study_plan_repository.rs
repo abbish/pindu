@@ -877,7 +877,8 @@ impl StudyPlanRepository {
         Ok(from)
     }
 
-    /// 清空计划的练习数据（会话及其作答、学习记录、计时记录、「我已掌握」的跳过标记），日程回到未开始；保留日程与单词
+    /// 清空计划的练习数据（会话及其作答、学习记录、计时记录、「我已掌握」的跳过标记），日程回到未开始；保留日程与单词。
+    /// 删掉的会话、清零的只朗读任务、删掉的跟读由触发器在同一事务里归档进 `growth_archive`（087，D93），首页累计数不倒退
     pub async fn clear_practice_data_conn(
         &self,
         conn: &mut SqliteConnection,

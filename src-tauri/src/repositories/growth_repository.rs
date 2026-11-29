@@ -82,6 +82,45 @@ impl GrowthRepository {
         Ok(())
     }
 
+    /// 按一个计划现有的学习进度补上成长记录（局域网导入带进度的计划，D93），只增不减：
+    /// 学过取计划里最早一次完成的练习（没有时取最后练习日、跳过的日期、今天），学会取已到掌握且不是跳过的词的最后练习日；
+    /// 已有的记录只会把日期往前提，学会过的不会去掉
+    pub async fn record_plan_conn(
+        conn: &mut SqliteConnection,
+        plan_id: Id,
+        today: &str,
+    ) -> AppResult<()> {
+        sqlx::query(
+            "INSERT INTO word_progress (word_key, learned_date, mastered_date)
+             SELECT word_key, MIN(learned), MIN(mastered) FROM (
+                 SELECT LOWER(TRIM(w.word)) AS word_key,
+                        COALESCE(
+                            (SELECT MIN(DATE(r.created_at, 'localtime'))
+                             FROM word_practice_records r
+                             JOIN practice_sessions ps ON ps.id = r.session_id
+                             WHERE r.word_id = spw.word_id AND ps.plan_id = spw.plan_id AND ps.completed = 1),
+                            spw.srs_last, DATE(spw.known_at, 'localtime'), ?2) AS learned,
+                        CASE WHEN spw.srs_box >= 4 AND spw.known_at IS NULL
+                             THEN COALESCE(spw.srs_last, ?2) END AS mastered
+                 FROM study_plan_words spw
+                 JOIN words w ON w.id = spw.word_id
+                 WHERE spw.plan_id = ?1 AND (spw.srs_box >= 1 OR spw.known_at IS NOT NULL) AND TRIM(w.word) != ''
+             )
+             GROUP BY word_key
+             ON CONFLICT(word_key) DO UPDATE SET
+                 learned_date = MIN(word_progress.learned_date, excluded.learned_date),
+                 mastered_date = CASE
+                     WHEN word_progress.mastered_date IS NULL THEN excluded.mastered_date
+                     WHEN excluded.mastered_date IS NULL THEN word_progress.mastered_date
+                     ELSE MIN(word_progress.mastered_date, excluded.mastered_date) END",
+        )
+        .bind(plan_id)
+        .bind(today)
+        .execute(&mut *conn)
+        .await?;
+        Ok(())
+    }
+
     /// 每个词第一次学过（拼写练过 / 点了「我已掌握」）与第一次学会的本地日期
     pub async fn word_progress(&self) -> AppResult<Vec<(String, String, Option<String>)>> {
         let rows = sqlx::query("SELECT word_key, learned_date, mastered_date FROM word_progress")
@@ -99,7 +138,7 @@ impl GrowthRepository {
             .collect())
     }
 
-    /// 每天的学习时长（毫秒）：学习活动（计划里的单词拼读、短文、只朗读、模拟考试）、素材上自由做的题组与模拟考试（交了卷的）、
+    /// 每天的学习时长（毫秒），只增不减（删掉、清零的记录从 `growth_archive` 补上）：学习活动（计划里的单词拼读、短文、只朗读、模拟考试）、素材上自由做的题组与模拟考试（交了卷的）、
     /// 对话练习（有效时长记在开始那天，D92）。
     /// 有时长记录的日期就是学过的日子（连续学习、学了几天都按它）
     pub async fn daily_time(&self) -> AppResult<Vec<(String, i64)>> {
@@ -119,6 +158,9 @@ impl GrowthRepository {
                  WHERE ea.status != 'in_progress' AND ea.plan_id IS NULL AND ea.submitted_at IS NOT NULL
                  UNION ALL
                  SELECT started_at, active_ms FROM dialogue_sessions WHERE active_ms > 0
+                 UNION ALL
+                 -- 已删除 / 清零的记录留下的时长（087，D93）：原记录已经不在，不会重复
+                 SELECT at, active_ms FROM growth_archive WHERE active_ms > 0
              )
              SELECT DATE(at, 'localtime') AS d, COALESCE(SUM(active_ms), 0) AS ms
              FROM all_time WHERE at IS NOT NULL GROUP BY d ORDER BY d",
@@ -129,13 +171,18 @@ impl GrowthRepository {
         Ok(rows.iter().map(|r| (r.get("d"), r.get("ms"))).collect())
     }
 
-    /// 读完 / 听完的短文与场景片段（阅读、听力题组做完，或只朗读的任务读完）：每一次 (本地日期, 短文, 词数)
+    /// 读完 / 听完的短文与场景片段（阅读、听力题组做完，或只朗读的任务读完）：每一次 (本地日期, 短文, 词数)；
+    /// 记录删掉以后从 `growth_archive` 补上（D93）
     pub async fn reading_completions(&self) -> AppResult<Vec<(String, Id, i64)>> {
         let rows = sqlx::query(&format!(
-            "WITH {}
-             SELECT DATE(d.at, 'localtime') AS d, d.passage_id, p.word_count
-             FROM done d JOIN passages p ON p.id = d.passage_id
-             ORDER BY d.at",
+            "WITH {},
+             all_done AS (
+                 SELECT d.at, d.passage_id, p.word_count FROM done d JOIN passages p ON p.id = d.passage_id
+                 UNION ALL
+                 SELECT at, passage_id, word_count FROM growth_archive WHERE passage_id IS NOT NULL
+             )
+             SELECT DATE(at, 'localtime') AS d, passage_id, word_count FROM all_done
+             ORDER BY at",
             READING_DONE_CTE
         ))
         .fetch_all(self.pool.as_ref())
@@ -194,25 +241,51 @@ impl GrowthRepository {
             .collect())
     }
 
-    /// 曾经写错（某次首次作答写错）、现在已经学会的词数
+    /// 已删除的题组作答的成绩（D93）：(题组, 百分比, 完成时刻 UTC)；开放题还没评出分数的不在里面
+    pub async fn archived_scores(&self) -> AppResult<Vec<(Id, f64, String)>> {
+        let rows = sqlx::query(
+            "SELECT set_id, score_pct, at FROM growth_archive
+             WHERE source = 'passage_attempt' AND set_id IS NOT NULL AND score_pct IS NOT NULL
+             ORDER BY at",
+        )
+        .fetch_all(self.pool.as_ref())
+        .await?;
+        Ok(rows
+            .iter()
+            .map(|r| (r.get("set_id"), r.get("score_pct"), r.get("at")))
+            .collect())
+    }
+
+    /// 曾经写错（某次首次作答写错）、现在已经学会的词数。
+    /// 先按单词 id 收出写错过的词，再换成单词（小写）去重，最后与 word_progress 按主键关联（不逐行做相关子查询）
     pub async fn corrected_words(&self) -> AppResult<i64> {
         Ok(sqlx::query_scalar(
-            "SELECT COUNT(*) FROM word_progress wp
-             WHERE wp.mastered_date IS NOT NULL
-               AND EXISTS (SELECT 1 FROM word_practice_records r JOIN words w ON w.id = r.word_id
-                           WHERE LOWER(TRIM(w.word)) = wp.word_key
-                             AND r.kind = 'learn' AND r.is_correct = 0)",
+            "WITH wrong AS (
+                 SELECT DISTINCT LOWER(TRIM(w.word)) AS word_key
+                 FROM (SELECT DISTINCT word_id FROM word_practice_records
+                       WHERE kind = 'learn' AND is_correct = 0) r
+                 JOIN words w ON w.id = r.word_id
+             )
+             SELECT COUNT(*) FROM wrong
+             JOIN word_progress wp ON wp.word_key = wrong.word_key
+             WHERE wp.mastered_date IS NOT NULL",
         )
         .fetch_one(self.pool.as_ref())
         .await?)
     }
 
-    /// 读得好的跟读：`min_score` 分以上，同一句同一天只算一次；每一条的本地日期（先后排好）
+    /// 读得好的跟读：`min_score` 分以上，同一句同一天只算一次；每一条的本地日期（先后排好）。
+    /// 重新学习、删计划时删掉的跟读从 `growth_archive` 补上（D93）
     pub async fn good_readings(&self, min_score: i64) -> AppResult<Vec<String>> {
         Ok(sqlx::query_scalar(
             "SELECT d FROM (
-                 SELECT DATE(created_at, 'localtime') AS d, LOWER(TRIM(text)) AS t
-                 FROM pronunciation_attempts WHERE score >= ?
+                 SELECT DATE(at, 'localtime') AS d, t FROM (
+                     SELECT created_at AS at, LOWER(TRIM(text)) AS t
+                     FROM pronunciation_attempts WHERE score >= ?1
+                     UNION ALL
+                     SELECT at, reading_text FROM growth_archive
+                     WHERE source = 'pronunciation' AND reading_score >= ?1
+                 )
                  GROUP BY d, t
              ) ORDER BY d",
         )
@@ -225,10 +298,16 @@ impl GrowthRepository {
     pub async fn counted_dialogues(&self, min_sentences: i64) -> AppResult<Vec<String>> {
         Ok(sqlx::query_scalar(
             "SELECT d FROM (
-                 SELECT DATE(started_at, 'localtime') AS d, kind, ref_id
-                 FROM dialogue_sessions
-                 WHERE sentences >= ? AND json_array_length(uses) > 0
-                 GROUP BY d, kind, ref_id
+                 SELECT DATE(at, 'localtime') AS d, material FROM (
+                     SELECT started_at AS at, kind || ':' || ref_id AS material
+                     FROM dialogue_sessions
+                     WHERE sentences >= ?1 AND json_array_length(uses) > 0
+                     UNION ALL
+                     -- 删掉的对话练习（D93）
+                     SELECT at, dialogue_ref FROM growth_archive
+                     WHERE source = 'dialogue' AND dialogue_sentences >= ?1 AND dialogue_uses > 0
+                 )
+                 GROUP BY d, material
              ) ORDER BY d",
         )
         .bind(min_sentences)
@@ -284,6 +363,234 @@ impl GrowthRepository {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 累计数（首页与徽章）：(学习时长, 学过的天数, 读过的英文, 读完的篇数, 认识的词, 跟读徽章, 高分徽章)
+    async fn totals(pool: &Arc<SqlitePool>) -> (i64, i64, i64, i64, i64, i64, i64) {
+        use crate::services::badges::{series, GOOD_READING};
+        use crate::services::growth::{build, GrowthService};
+        let input = GrowthService::new(pool.clone()).input().await.unwrap();
+        let g = build(&input, crate::time::parse_date("2026-11-27").unwrap());
+        let readings = GrowthRepository::new(pool.clone())
+            .good_readings(GOOD_READING)
+            .await
+            .unwrap();
+        let all = series(&input, &readings);
+        let sum = |id: &str| all[id].iter().map(|(_, n)| n).sum::<i64>();
+        (
+            g.total_active_ms,
+            g.study_days,
+            g.words_read,
+            g.passages_read,
+            g.known,
+            sum("speak"),
+            sum("score"),
+        )
+    }
+
+    /// 种子：计划里一次单词拼读（10 分钟）、短文 501（100 词）的阅读题组作答（计划任务 T1 用它完成，5 分钟，9/10）、
+    /// 只朗读的任务 T2（2 分钟）、自由做的词汇理解题（答对 zebra，1 分钟，先开始再交卷）、一次 90 分的跟读
+    async fn seed_learning(pool: &Arc<SqlitePool>) -> i64 {
+        let fx = crate::test_support::seed_schedule(pool, 1).await;
+        let plan = fx.plan_id;
+        let sql = format!(
+            "INSERT INTO practice_sessions (id, plan_id, schedule_id, schedule_date, start_time, end_time, active_time, completed, created_at, updated_at)
+             VALUES ('ps1', {plan}, {sid}, '2026-11-20', '2026-11-20T01:50:00.000Z', '2026-11-20T02:00:00.000Z', 600000, 1, '2026-11-20T01:50:00.000Z', '2026-11-20T02:00:00.000Z');
+             INSERT INTO passages (id, title, sentences, target_words, level, word_count, created_at, updated_at)
+             VALUES (501, 'Zoo', '[]', '[]', 'a1', 100, '2026-11-01T00:00:00.000Z', '2026-11-01T00:00:00.000Z');
+             INSERT INTO passage_question_sets (id, passage_id, name, spec, mode, created_at)
+             VALUES (601, 501, '阅读', '{{}}', 'reading', '2026-11-01T00:00:00.000Z'),
+                    (602, 501, '词汇', '{{}}', 'vocab', '2026-11-01T00:00:00.000Z');
+             INSERT INTO passage_questions (id, set_id, sort_order, kind, stem, word)
+             VALUES (701, 601, 0, 'choice', 'Q', NULL), (702, 602, 0, 'vocab_choice', 'Q', 'Zebra');
+             INSERT INTO passage_attempts (id, set_id, passage_id, plan_id, mode, status, answers, objective_correct, objective_total,
+                                           active_time, started_at, completed_at)
+             VALUES (801, 601, 501, {plan}, 'reading', 'completed', '{{}}', 9, 10, 300000, '2026-11-21T01:55:00.000Z', '2026-11-21T02:00:00.000Z');
+             INSERT INTO study_plan_passages (id, plan_id, passage_id, set_id, mode, sort_order, scheduled_date, completed_at, attempt_id, read_ms, created_at)
+             VALUES (901, {plan}, 501, 601, 'reading', 0, '2026-11-21', '2026-11-21T02:00:01.000Z', 801, 0, '2026-11-01T00:00:00.000Z'),
+                    (902, {plan}, 501, NULL, 'reading', 1, '2026-11-22', '2026-11-22T02:00:00.000Z', NULL, 120000, '2026-11-01T00:00:00.000Z');
+             INSERT INTO passage_attempts (id, set_id, passage_id, plan_id, mode, status, active_time, started_at)
+             VALUES (802, 602, 501, NULL, 'vocab', 'in_progress', 60000, '2026-11-23T01:59:00.000Z');
+             UPDATE passage_attempts SET status = 'completed', completed_at = '2026-11-23T02:00:00.000Z', objective_correct = 1,
+                    objective_total = 1, answers = '{{\"questionResults\": [{{\"questionId\": 702, \"given\": \"a\", \"correct\": true}}]}}'
+             WHERE id = 802;
+             INSERT INTO pronunciation_attempts (plan_id, source, text, score, detail, created_at)
+             VALUES ({plan}, 'sentence', 'Hello there', 90, '{{}}', '2026-11-22T03:00:00.000Z');",
+            sid = fx.schedule_id
+        );
+        sqlx::raw_sql(&sql).execute(pool.as_ref()).await.unwrap();
+        plan
+    }
+
+    async fn restart(pool: &Arc<SqlitePool>, plan: i64) {
+        let repo = crate::repositories::study_plan_repository::StudyPlanRepository::new(
+            pool.clone(),
+            crate::test_support::test_logger(),
+        );
+        let mut tx = pool.begin().await.unwrap();
+        repo.clear_practice_data_conn(&mut tx, plan).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    async fn exec(pool: &Arc<SqlitePool>, sql: &str) {
+        sqlx::raw_sql(sql).execute(pool.as_ref()).await.unwrap();
+    }
+
+    /// 重新学习、删作答、删短文、删计划之后，首页与徽章的累计数都不倒退；同一件事不会算两次（D93）
+    #[tokio::test]
+    async fn totals_never_go_back_and_never_count_twice() {
+        let pool = crate::test_support::memory_pool().await;
+        let plan = seed_learning(&pool).await;
+        // 10 + 5 + 2 + 1 分钟；4 天；读完两次（作答 801、只朗读 902）同一篇；zebra 答对过；跟读 1 句；高分 2 套（阅读 90%、词汇 100%）
+        let base = (1_080_000, 4, 200, 1, 1, 1, 2);
+        assert_eq!(totals(&pool).await, base);
+
+        // 重新学习：单词练习会话、只朗读的时长、跟读都被删 / 清零
+        restart(&pool, plan).await;
+        assert_eq!(totals(&pool).await, base, "重新学习后");
+        restart(&pool, plan).await;
+        assert_eq!(totals(&pool).await, base, "再重新学习一次也不重复计算");
+
+        // 重新学习后又读完一次：这是新的一次，加上
+        exec(
+            &pool,
+            "UPDATE study_plan_passages SET completed_at = '2026-11-24T02:00:00.000Z', read_ms = 60000 WHERE id = 902",
+        )
+        .await;
+        let base = (1_140_000, 5, 300, 1, 1, 1, 2);
+        assert_eq!(totals(&pool).await, base);
+
+        exec(&pool, "DELETE FROM passage_attempts WHERE id = 801").await;
+        assert_eq!(totals(&pool).await, base, "删作答后");
+        exec(&pool, "DELETE FROM passages WHERE id = 501").await;
+        assert_eq!(totals(&pool).await, base, "删短文后");
+        exec(&pool, &format!("DELETE FROM study_plans WHERE id = {plan}")).await;
+        assert_eq!(totals(&pool).await, base, "删计划后");
+    }
+
+    /// 计划任务用作答完成的：删了作答，读完算在任务上（任务还在）；再删计划，读完也只算一次
+    #[tokio::test]
+    async fn attempt_of_a_plan_task_counts_once() {
+        let pool = crate::test_support::memory_pool().await;
+        let plan = seed_learning(&pool).await;
+        let base = totals(&pool).await;
+        exec(&pool, "DELETE FROM passage_attempts WHERE id = 801").await;
+        assert_eq!(totals(&pool).await, base, "删作答后");
+        exec(&pool, &format!("DELETE FROM study_plans WHERE id = {plan}")).await;
+        assert_eq!(totals(&pool).await, base, "删计划后");
+        // 直接删短文（计划任务、作答一起级联删）同样只算一次
+        let pool = crate::test_support::memory_pool().await;
+        seed_learning(&pool).await;
+        exec(&pool, "DELETE FROM passages WHERE id = 501").await;
+        assert_eq!(totals(&pool).await, base, "删短文后");
+    }
+
+    /// 词汇理解题答对的词交卷时就记进 word_progress，删了题组也还认识
+    #[tokio::test]
+    async fn vocab_words_are_kept_in_word_progress() {
+        let pool = crate::test_support::memory_pool().await;
+        seed_learning(&pool).await;
+        let progress = GrowthRepository::new(pool.clone())
+            .word_progress()
+            .await
+            .unwrap();
+        assert_eq!(progress.len(), 1);
+        assert_eq!(progress[0].0, "zebra");
+        assert_eq!(progress[0].2, None, "词汇题答对只算认识，不算会写");
+    }
+
+    /// 以后重建这些表会丢掉触发器：在这里发现
+    #[tokio::test]
+    async fn archive_triggers_exist() {
+        let pool = crate::test_support::memory_pool().await;
+        let names: Vec<String> =
+            sqlx::query_scalar("SELECT name FROM sqlite_master WHERE type = 'trigger'")
+                .fetch_all(pool.as_ref())
+                .await
+                .unwrap();
+        for t in [
+            "growth_archive_practice_session",
+            "growth_archive_passage_attempt",
+            "growth_archive_plan_passage",
+            "growth_archive_plan_passage_reset",
+            "growth_archive_passage",
+            "growth_archive_pronunciation",
+            "growth_archive_exam_attempt",
+            "growth_archive_dialogue",
+            "word_progress_vocab_completed",
+            "word_progress_vocab_inserted",
+        ] {
+            assert!(names.iter().any(|n| n == t), "缺少触发器 {t}");
+        }
+    }
+
+    /// 带进度的计划（局域网导入）按进度补上成长记录：只增不减
+    #[tokio::test]
+    async fn plan_progress_is_recorded_once_and_only_grows() {
+        let pool = crate::test_support::memory_pool().await;
+        let fx = crate::test_support::seed_schedule(&pool, 2).await;
+        for (w, srs_box, last) in [
+            (fx.word_ids[0], 4, "2026-11-10"),
+            (fx.word_ids[1], 1, "2026-11-12"),
+        ] {
+            sqlx::query("INSERT INTO study_plan_words (plan_id, word_id, srs_box, srs_last) VALUES (?, ?, ?, ?)")
+                .bind(fx.plan_id)
+                .bind(w)
+                .bind(srs_box)
+                .bind(last)
+                .execute(pool.as_ref())
+                .await
+                .unwrap();
+        }
+        exec(
+            &pool,
+            "INSERT INTO word_progress (word_key, learned_date, mastered_date) VALUES ('word2', '2026-11-01', '2026-11-05')",
+        )
+        .await;
+        let mut conn = pool.acquire().await.unwrap();
+        for _ in 0..2 {
+            GrowthRepository::record_plan_conn(&mut conn, fx.plan_id, "2026-11-27")
+                .await
+                .unwrap();
+        }
+        drop(conn);
+        let mut progress = GrowthRepository::new(pool.clone())
+            .word_progress()
+            .await
+            .unwrap();
+        progress.sort();
+        assert_eq!(
+            progress,
+            vec![
+                (
+                    "word1".into(),
+                    "2026-11-10".into(),
+                    Some("2026-11-10".into())
+                ),
+                // 已有的更早的记录、学会过的都留着
+                (
+                    "word2".into(),
+                    "2026-11-01".into(),
+                    Some("2026-11-05".into())
+                ),
+            ]
+        );
+    }
+
+    /// 开放题还没评出分数的作答不算高分
+    #[tokio::test]
+    async fn ungraded_open_answers_do_not_count_as_high_score() {
+        let pool = crate::test_support::memory_pool().await;
+        seed_learning(&pool).await;
+        exec(
+            &pool,
+            "UPDATE passage_attempts SET objective_correct = 10, open_total = 4, open_score = NULL WHERE id = 801",
+        )
+        .await;
+        assert_eq!(totals(&pool).await.6, 1, "只剩词汇题那一套");
+        // 删掉以后归档里的也一样
+        exec(&pool, "DELETE FROM passage_attempts WHERE id = 801").await;
+        assert_eq!(totals(&pool).await.6, 1, "只剩词汇题那一套");
+    }
 
     /// 自己考的模拟考试（交了卷的）计入学习时长；没交卷的不算
     #[tokio::test]

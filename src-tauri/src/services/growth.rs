@@ -42,6 +42,8 @@ pub struct GrowthInput {
     /// 每天的学习时长 (日期, 毫秒)
     pub time: Vec<(String, i64)>,
     pub attempts: Vec<GrowthAttemptRow>,
+    /// 已删除的题组作答的成绩 (题组, 百分比, 完成时刻 UTC)（D93；高分徽章用）
+    pub archived_scores: Vec<(i64, f64, String)>,
     pub corrected_words: i64,
     /// 算数的对话练习（D92）的日期：说了几句、用上了练习词汇，同一份素材一天一次
     pub dialogues: Vec<String>,
@@ -81,6 +83,11 @@ pub fn goal_weeks(time: &[(String, i64)]) -> Vec<NaiveDate> {
 
 fn date(s: &str) -> Option<NaiveDate> {
     crate::time::parse_date(s)
+}
+
+/// 开放题还没评出分数（评分中或评分失败）的作答：成绩暂时只按客观题算，不能拿来算高分与进步
+pub fn awaiting_grade(a: &GrowthAttemptRow) -> bool {
+    a.open_total.is_some_and(|t| t > 0) && a.open_score.is_none()
 }
 
 /// 汇总（纯函数）
@@ -247,7 +254,7 @@ pub fn highlights(
     today: NaiveDate,
 ) -> Vec<GrowthHighlight> {
     let mut by_set: BTreeMap<i64, Vec<&GrowthAttemptRow>> = BTreeMap::new();
-    for a in attempts {
+    for a in attempts.iter().filter(|a| !awaiting_grade(a)) {
         by_set.entry(a.set_id).or_default().push(a);
     }
     let pct = |a: &GrowthAttemptRow| {
@@ -350,6 +357,7 @@ impl GrowthService {
             reading: self.repository.reading_completions().await?,
             time: self.repository.daily_time().await?,
             attempts: self.repository.completed_attempts().await?,
+            archived_scores: self.repository.archived_scores().await?,
             corrected_words: self.repository.corrected_words().await?,
             dialogues: self
                 .repository
@@ -541,6 +549,55 @@ mod tests {
 
         let g = GrowthService::new(pool).growth().await.unwrap();
         assert_eq!((g.known, g.mastered), (3, 1));
+    }
+
+    /// 突击学完直接到掌握等级，但只有首答全对的才记「会写」（D93）
+    #[tokio::test]
+    async fn sprint_counts_as_spelled_only_when_right_first_time() {
+        use crate::services::srs::{apply_session_results, Outcome};
+        let pool = crate::test_support::memory_pool().await;
+        let fx = crate::test_support::seed_schedule(&pool, 2).await;
+        sqlx::query("UPDATE study_plans SET practice_mode = 'sprint' WHERE id = ?")
+            .bind(fx.plan_id)
+            .execute(pool.as_ref())
+            .await
+            .unwrap();
+        for w in &fx.word_ids {
+            sqlx::query("INSERT INTO study_plan_words (plan_id, word_id) VALUES (?, ?)")
+                .bind(fx.plan_id)
+                .bind(w)
+                .execute(pool.as_ref())
+                .await
+                .unwrap();
+        }
+        let mut conn = pool.acquire().await.unwrap();
+        apply_session_results(
+            &mut conn,
+            fx.plan_id,
+            &[
+                (fx.word_ids[0], Outcome::Learned { easy: true }),
+                (fx.word_ids[1], Outcome::Learned { easy: false }),
+            ],
+            d("2026-11-20"),
+        )
+        .await
+        .unwrap();
+        drop(conn);
+        let mut progress = GrowthRepository::new(pool.clone())
+            .word_progress()
+            .await
+            .unwrap();
+        progress.sort();
+        assert_eq!(progress[0].2.as_deref(), Some("2026-11-20"));
+        assert_eq!(progress[1].2, None, "当场写错过的不算会写");
+        let boxes: Vec<i64> = sqlx::query_scalar(
+            "SELECT srs_box FROM study_plan_words WHERE plan_id = ? ORDER BY word_id",
+        )
+        .bind(fx.plan_id)
+        .fetch_all(pool.as_ref())
+        .await
+        .unwrap();
+        assert_eq!(boxes, vec![4, 4], "记忆等级照旧（计划能完成）");
     }
 
     #[test]

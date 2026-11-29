@@ -1,5 +1,5 @@
 //! 首页的「AI 老师的观察」（D89）：程序把学习记录整理成事实（都是真实数字），AI 老师从里面挑一件夸、再给一个小提点，
-//! 两三句话。数字只能出自事实（`tasks::growth_note_from_reply` 核对）。
+//! 两三句话。数字只能出自事实（`tasks::growth_note` 核对，对不上交回去重写一次）。
 //!
 //! 不是每次打开首页都写：结果存在 app_settings（`growth.note`），学习记录有变化、并且离上次写超过几个小时
 //! （或者换了一天）才重写；很多天没学时也重写，好欢迎他回来。没配 AI 或写失败时，界面沿用规则算的「进步之星」。
@@ -44,11 +44,21 @@ fn basis_of(g: &LearningGrowth, b: &BadgeOverview) -> String {
     )
 }
 
-/// 要不要重写（纯函数）：没写过；学习记录变了，并且隔了几个小时或换了一天；或者很多天没重写
+/// 学习记录比写的时候少了（初始化了数据、或者旧版本删记录时倒退过）：存着的话里的数字已经不对，马上重写
+fn basis_shrank(saved: &str, now: &str) -> bool {
+    let parse = |s: &str| -> Vec<i64> { s.split('|').filter_map(|x| x.parse().ok()).collect() };
+    let (old, new) = (parse(saved), parse(now));
+    old.len() == new.len() && old.iter().zip(&new).any(|(o, n)| n < o)
+}
+
+/// 要不要重写（纯函数）：没写过；学习记录比写的时候少了；学习记录变了，并且隔了几个小时或换了一天；或者很多天没重写
 pub fn needs_rewrite(saved: Option<(&str, &str)>, basis: &str, now: &str) -> bool {
     let Some((generated_at, saved_basis)) = saved else {
         return true;
     };
+    if basis_shrank(saved_basis, basis) {
+        return true;
+    }
     let (Some(at), Some(now_at)) = (
         crate::time::parse_instant(generated_at),
         crate::time::parse_instant(now),
@@ -114,7 +124,8 @@ fn closeness(b: &Badge) -> f64 {
     } else {
         0
     };
-    (b.current - from) as f64 / (next - from).max(1) as f64
+    // 到过的级一直算数，现在的数可能比这一级的门槛还少（旧版本删记录时倒退过）：按 0 算
+    ((b.current - from) as f64 / (next - from).max(1) as f64).max(0.0)
 }
 
 /// 整理给 AI 老师看的事实（纯函数）
@@ -207,7 +218,8 @@ pub fn facts(
     let mut list: Vec<&Badge> = badges.badges.iter().collect();
     list.sort_by(|a, b| closeness(b).total_cmp(&closeness(a)));
     out.push(format!(
-        "徽章（七枚，各 {} 级：青铜、白银、黄金、铂金、钻石；离下一级近的在前）：\n{}",
+        "徽章（{} 枚，各 {} 级：青铜、白银、黄金、铂金、钻石；离下一级近的在前）：\n{}",
+        badges.badges.len(),
         LEVELS,
         list.iter()
             .map(|b| format!("- {}", badge_line(b)))
@@ -238,6 +250,33 @@ fn mode_name(mode: Option<&str>) -> &'static str {
 /// 同一时间只写一份（首页开两次、StrictMode 都只写一次）
 static WRITING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// 上一次没写成的时刻（UTC）：之后一段时间内不再自动重写，免得每次打开首页都去调 AI（点「换一换」不受限）。
+/// 只放内存：重启后可以再试一次
+static LAST_FAILURE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+/// 没写成后多久内不自动重试
+const RETRY_AFTER_MINUTES: i64 = 30;
+
+/// 刚刚没写成（纯函数）
+pub fn failed_recently(last_failure: Option<&str>, now: &str) -> bool {
+    match (
+        last_failure.and_then(crate::time::parse_instant),
+        crate::time::parse_instant(now),
+    ) {
+        (Some(at), Some(now)) => now - at < chrono::Duration::minutes(RETRY_AFTER_MINUTES),
+        _ => false,
+    }
+}
+
+fn last_failure() -> Option<String> {
+    LAST_FAILURE.lock().ok().and_then(|g| g.clone())
+}
+
+fn set_last_failure(at: Option<String>) {
+    if let Ok(mut g) = LAST_FAILURE.lock() {
+        *g = at;
+    }
+}
+
 pub struct GrowthNoteService {
     pool: Arc<SqlitePool>,
     logger: Arc<Logger>,
@@ -265,7 +304,10 @@ impl GrowthNoteService {
             .iter()
             .filter_map(|(d, _)| crate::time::parse_date(d))
             .max();
-        let b = BadgeService::new(self.pool.clone()).overview().await?;
+        // 徽章用同一份汇总数据（不再各读一遍）
+        let b = BadgeService::new(self.pool.clone())
+            .overview_with(&input)
+            .await?;
         Ok((g, b, last))
     }
 
@@ -280,13 +322,16 @@ impl GrowthNoteService {
     pub async fn state(&self) -> AppResult<GrowthNoteState> {
         let saved = self.saved().await;
         let (g, b, _) = self.growth().await?;
-        let stale = needs_rewrite(
-            saved
-                .as_ref()
-                .map(|s| (s.generated_at.as_str(), s.basis.as_str())),
-            &basis_of(&g, &b),
-            &crate::time::now_utc(),
-        );
+        let now = crate::time::now_utc();
+        // 刚刚没写成：先不自动重写（界面沿用存着的话或规则算的进步之星）
+        let stale = !failed_recently(last_failure().as_deref(), &now)
+            && needs_rewrite(
+                saved
+                    .as_ref()
+                    .map(|s| (s.generated_at.as_str(), s.basis.as_str())),
+                &basis_of(&g, &b),
+                &now,
+            );
         let available = AgentSettingsService::new(self.pool.clone(), self.logger.clone())
             .model_for(AgentTaskKind::Chat, None)
             .await
@@ -309,17 +354,26 @@ impl GrowthNoteService {
         let saved = self.saved().await;
         let (g, b, last) = self.growth().await?;
         let basis = basis_of(&g, &b);
-        if let (Some(s), false) = (&saved, force) {
-            if !needs_rewrite(
-                Some((&s.generated_at, &s.basis)),
-                &basis,
-                &crate::time::now_utc(),
-            ) {
-                return Ok(GrowthNote {
-                    text: s.text.clone(),
-                    generated_at: s.generated_at.clone(),
-                    model_name: s.model_name.clone(),
-                });
+        let now = crate::time::now_utc();
+        if !force {
+            let recent_failure = failed_recently(last_failure().as_deref(), &now);
+            match &saved {
+                Some(s)
+                    if recent_failure
+                        || !needs_rewrite(Some((&s.generated_at, &s.basis)), &basis, &now) =>
+                {
+                    return Ok(GrowthNote {
+                        text: s.text.clone(),
+                        generated_at: s.generated_at.clone(),
+                        model_name: s.model_name.clone(),
+                    });
+                }
+                None if recent_failure => {
+                    return Err(crate::error::AppError::ExternalServiceError(
+                        "老师刚才没写好，稍后再试".to_string(),
+                    ));
+                }
+                _ => {}
             }
         }
         let trouble = trouble_words(&self.pool, &crate::time::days_ago_utc(14), 5).await?;
@@ -328,7 +382,16 @@ impl GrowthNoteService {
             .model_for(AgentTaskKind::Chat, None)
             .await?;
         let profile = PromptProfileService::load(&self.pool).await?;
-        let text = tasks::growth_note(paths, &model, &profile, &facts, &self.logger).await?;
+        let text = match tasks::growth_note(paths, &model, &profile, &facts, &self.logger).await {
+            Ok(text) => {
+                set_last_failure(None);
+                text
+            }
+            Err(e) => {
+                set_last_failure(Some(crate::time::now_utc()));
+                return Err(e);
+            }
+        };
         let note = Saved {
             text,
             generated_at: crate::time::now_utc(),
@@ -383,6 +446,26 @@ mod tests {
         ));
     }
 
+    /// 学习记录比写的时候少了（初始化了数据）：马上重写，不等几个小时
+    #[test]
+    fn rewrites_at_once_when_the_record_shrank() {
+        let now = "2026-11-27T12:00:00.000Z";
+        let saved = Some(("2026-11-27T11:00:00.000Z", "186|3600000|4|3"));
+        assert!(needs_rewrite(saved, "0|0|0|0", now));
+        assert!(needs_rewrite(saved, "186|3600000|3|3", now));
+        // 只多不少、刚写过：照旧等一等
+        assert!(!needs_rewrite(saved, "190|3600000|4|3", now));
+    }
+
+    /// 没写成后 30 分钟内不自动重试
+    #[test]
+    fn failed_note_waits_before_retrying() {
+        let now = "2026-11-27T12:00:00.000Z";
+        assert!(!failed_recently(None, now));
+        assert!(failed_recently(Some("2026-11-27T11:50:00.000Z"), now));
+        assert!(!failed_recently(Some("2026-11-27T11:00:00.000Z"), now));
+    }
+
     #[test]
     fn facts_carry_the_numbers_the_teacher_may_use() {
         let today = crate::time::parse_date("2026-11-27").unwrap();
@@ -422,6 +505,7 @@ mod tests {
         assert!(text.contains("这周学满了 1 天，还差 2 天"));
         assert!(text.contains("用功：还没点亮；现在 15 分钟，还差 1 小时 45 分钟 升青铜"));
         assert!(text.contains("habitat（栖息地，错 3 次）"));
+        assert!(text.contains(&format!("徽章（{} 枚", b.badges.len())));
         assert!(!text.contains("{{"));
     }
 }

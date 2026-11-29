@@ -49,7 +49,8 @@ export const TeacherNote: React.FC<TeacherNoteProps> = ({ onNavigate, fallback }
         return;
       }
       setState(result.data);
-      if (result.data.available && (result.data.stale || !result.data.note)) void write(false);
+      // stale：该重写了（没写过也算）；刚刚没写成时后端在一段时间内不再报 stale，免得每次打开首页都去调 AI
+      if (result.data.available && result.data.stale) void write(false);
     })();
     return () => {
       alive.current = false;
@@ -59,7 +60,7 @@ export const TeacherNote: React.FC<TeacherNoteProps> = ({ onNavigate, fallback }
 
   const note = state?.note ?? null;
   // 没配 AI，或者一段都没写出来：沿用规则算的进步之星
-  if ((state && !state.available) || (failed && !note && !writing)) return <>{fallback}</>;
+  if ((state && !state.available) || (!note && !writing && (failed || (state && !state.stale)))) return <>{fallback}</>;
 
   const title = state?.teacherName ? `${state.teacherName}的观察` : 'AI 老师的观察';
   const chat = () => {

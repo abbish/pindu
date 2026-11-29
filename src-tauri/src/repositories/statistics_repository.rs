@@ -323,6 +323,22 @@ impl StatisticsRepository {
             }
         }
 
+        // 清空练习记录时，归档触发器会把它们写进 growth_archive（表按名字顺序清，它在前面）：最后再清一次；
+        // 首页「AI 老师的观察」存着的话是按旧记录写的，一起删掉（D93）
+        for sql in [
+            "DELETE FROM growth_archive",
+            "DELETE FROM app_settings WHERE key = 'growth.note'",
+        ] {
+            if let Err(e) = sqlx::query(sql).execute(&mut *tx).await {
+                let _ = tx.rollback().await;
+                self.logger
+                    .error("RESET", "清空学习成长记录失败", Some(&e.to_string()));
+                return Err(AppError::DatabaseError(
+                    "清空数据没有完成，已全部撤销，请稍后再试".to_string(),
+                ));
+            }
+        }
+
         tx.commit().await.map_err(|e| {
             self.logger
                 .database_operation("COMMIT", "transaction", false, Some(&e.to_string()));
@@ -997,6 +1013,7 @@ mod tests {
             "INSERT INTO passages (id, title, sentences, target_words, level, word_count, created_at, updated_at) VALUES (1, 't', '[]', '[]', 'a1', 0, ?1, ?1)",
             "INSERT INTO material_tags (kind, ref_id, tag_id, created_at) SELECT 'passage', 1, id, ?1 FROM tags LIMIT 1",
             "INSERT INTO app_settings (key, value, updated_at) VALUES ('prompt.profile', '{}', ?1)",
+            "INSERT INTO app_settings (key, value, updated_at) VALUES ('growth.note', '{}', ?1)",
         ] {
             sqlx::query(sql).bind(now).execute(pool.as_ref()).await.unwrap();
         }
@@ -1024,10 +1041,13 @@ mod tests {
             "practice_sessions",
             "passages",
             "material_tags",
+            // 清空练习会话时触发器归档的，最后也清掉（D93）
+            "growth_archive",
         ] {
             assert_eq!(count(table).await, 0, "{table}");
         }
-        assert_eq!(count("app_settings").await, settings);
+        // 「AI 老师的观察」按旧记录写的，一起删掉；其余设置保留
+        assert_eq!(count("app_settings").await, settings - 1);
         assert_eq!(count("tags").await, tags);
         assert_eq!(count("ai_providers").await, providers);
     }

@@ -969,6 +969,13 @@ async fn restore_plan(
         )
         .await?;
     }
+    // 学习成长（D87 / D93）：带进度的计划，学过、学会的词照进度记进 word_progress（只增不减）
+    crate::repositories::growth_repository::GrowthRepository::record_plan_conn(
+        &mut *tx,
+        plan_id,
+        &crate::time::format_date(crate::time::local_today()),
+    )
+    .await?;
     Ok(plan_id)
 }
 

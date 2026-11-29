@@ -171,15 +171,26 @@ const CHECK_PAGES: ReadonlySet<PageKey> = new Set(['home', 'today-summary', 'pra
 export const BadgeCelebration: React.FC<{ page: PageKey; onNavigate: NavigateFn }> = ({ page, onNavigate }) => {
   const [fresh, setFresh] = useState<Badge[]>([]);
   const checking = useRef(false);
+  // 检查进行中又来了一次（如练习刚做完）：这次的结果可能没含上新的记录，结束后再查一次
+  const again = useRef(false);
 
   const check = useCallback(async () => {
-    if (checking.current) return;
+    if (checking.current) {
+      again.current = true;
+      return;
+    }
     checking.current = true;
-    const result = await studyService.getBadges();
-    checking.current = false;
-    if (!result.success) return;
-    const news = newFirst(result.data.badges).filter((b) => b.isNew);
-    if (news.length > 0) setFresh((cur) => (cur.length > 0 ? cur : news));
+    try {
+      do {
+        again.current = false;
+        const result = await studyService.getBadges();
+        if (!result.success) continue;
+        const news = newFirst(result.data.badges).filter((b) => b.isNew);
+        if (news.length > 0) setFresh((cur) => (cur.length > 0 ? cur : news));
+      } while (again.current);
+    } finally {
+      checking.current = false;
+    }
   }, []);
 
   useEffect(() => {

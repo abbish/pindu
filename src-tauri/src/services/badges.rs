@@ -9,7 +9,7 @@
 
 use crate::error::AppResult;
 use crate::repositories::growth_repository::GrowthRepository;
-use crate::services::growth::{goal_weeks, GrowthInput, GrowthService};
+use crate::services::growth::{awaiting_grade, goal_weeks, GrowthInput, GrowthService};
 use crate::services::practice_records::attempt_percent;
 use crate::types::{Badge, BadgeOverview};
 use chrono::NaiveDate;
@@ -135,8 +135,16 @@ pub fn series(input: &GrowthInput, good_readings: &[String]) -> HashMap<&'static
     }
 
     // 高分：每套题第一次 90 分以上的日期
+    // 开放题还没评出分数的不算（成绩只按客观题算会偏高）；已删除的作答从归档补上（D93）
     let mut sets: HashMap<i64, NaiveDate> = HashMap::new();
-    for a in &input.attempts {
+    let mut high = |set_id: i64, day: Option<NaiveDate>| {
+        if let Some(d) = day {
+            sets.entry(set_id)
+                .and_modify(|x| *x = (*x).min(d))
+                .or_insert(d);
+        }
+    };
+    for a in input.attempts.iter().filter(|a| !awaiting_grade(a)) {
         let pct = attempt_percent(
             a.objective_correct,
             a.objective_total,
@@ -144,11 +152,12 @@ pub fn series(input: &GrowthInput, good_readings: &[String]) -> HashMap<&'static
             a.open_total,
         );
         if pct >= HIGH_SCORE {
-            if let Some(d) = crate::time::local_date_of(&a.completed_at) {
-                sets.entry(a.set_id)
-                    .and_modify(|x| *x = (*x).min(d))
-                    .or_insert(d);
-            }
+            high(a.set_id, crate::time::local_date_of(&a.completed_at));
+        }
+    }
+    for (set_id, pct, at) in &input.archived_scores {
+        if *pct >= HIGH_SCORE {
+            high(*set_id, crate::time::local_date_of(at));
         }
     }
 
@@ -252,8 +261,13 @@ impl BadgeService {
     /// 全部徽章；顺便记下新到的级
     pub async fn overview(&self) -> AppResult<BadgeOverview> {
         let input = GrowthService::new(self.pool.clone()).input().await?;
+        self.overview_with(&input).await
+    }
+
+    /// 同 `overview`，用已经读好的汇总数据（同一次请求里不重复读）
+    pub async fn overview_with(&self, input: &GrowthInput) -> AppResult<BadgeOverview> {
         let readings = self.repository.good_readings(GOOD_READING).await?;
-        let all = series(&input, &readings);
+        let all = series(input, &readings);
         let earned: HashMap<String, (String, bool)> = self
             .repository
             .earned_badges()

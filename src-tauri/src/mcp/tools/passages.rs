@@ -479,17 +479,20 @@ impl PinduTools {
             passage_id: args.passage_id,
             set_id: args.set_id,
             word_book_id: args.word_book_id,
-            kind: args.kind,
+            kind: args.kind.clone(),
             mode: args.mode.clone(),
-            source: args.source,
+            source: args.source.clone(),
             limit: Some(args.limit.unwrap_or(10).clamp(1, 50)),
             ..Default::default()
         };
+        // 统计与列表同一范围（素材种类、来源也跟着筛）
         let stats_query = crate::types::passage::PracticeStatsQuery {
             passage_id: args.passage_id,
             word_book_id: args.word_book_id,
             set_id: args.set_id,
             mode: args.mode,
+            kind: args.kind,
+            source: args.source,
         };
         let page = match crate::handlers::get_practice_records(self.app.clone(), query).await {
             Ok(p) => p,

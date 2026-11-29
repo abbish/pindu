@@ -772,7 +772,7 @@ impl PinduTools {
     }
 
     #[tool(
-        description = "Learning statistics and achievements: how many English words the learner knows (known: practised in spelling or answered right in vocabulary questions; mastered: can spell) and the next milestone, words read, total study time and days, streak, the weekly goal (3 days of 10+ minutes) this week, this week vs last week, recent improvements, the six levelled badges (level 0-5 each, what the next level needs and how much is left); plus accuracy, words practised / mastered per day over the last N days (default 14) and the words got wrong most in that period. Use it to praise progress with real numbers.",
+        description = "Learning statistics and achievements: how many English words the learner knows (known: practised in spelling or answered right in vocabulary questions; mastered: can spell) and the next milestone, words read, total study time and days, streak, the weekly goal (3 days of 10+ minutes) this week, this week vs last week, recent improvements, the levelled badges (level 0-5 each, what the next level needs and how much is left); plus accuracy, words practised / mastered per day over the last N days (default 14) and the words got wrong most in that period. Use it to praise progress with real numbers.",
         annotations(read_only_hint = true)
     )]
     async fn study_stats(

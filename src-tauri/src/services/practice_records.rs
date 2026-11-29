@@ -175,6 +175,8 @@ impl PracticeRecordService {
     pub async fn stats(&self, query: &PracticeStatsQuery) -> AppResult<PracticeStats> {
         let q = PracticeStatsQuery {
             mode: choice(&query.mode, &MODES, "练习方式")?,
+            kind: choice(&query.kind, &KINDS, "素材种类")?,
+            source: choice(&query.source, &SOURCES, "来源")?,
             ..query.clone()
         };
         let attempts = self.repository.completed_attempts(&q).await?;

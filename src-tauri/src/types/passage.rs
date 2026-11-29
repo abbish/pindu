@@ -1047,6 +1047,12 @@ pub struct PracticeStatsQuery {
     pub set_id: Option<Id>,
     #[serde(default)]
     pub mode: Option<String>,
+    /// 素材种类：passage 短文 / clip 场景片段 / word_book 词汇本
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// plan 计划里做的 / free 自由练习
+    #[serde(default)]
+    pub source: Option<String>,
 }
 
 /// 成绩变化里的一次

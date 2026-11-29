@@ -853,6 +853,10 @@ export interface PracticeStatsQuery {
   wordBookId?: number;
   setId?: number;
   mode?: PassageMode;
+  /** 素材种类：passage 短文 / clip 场景片段 / word_book 词汇本 */
+  kind?: PracticeRecordQuery['kind'];
+  /** plan 计划里做的 / free 自由练习 */
+  source?: PracticeRecordQuery['source'];
 }
 
 /** 成绩变化里的一次 */

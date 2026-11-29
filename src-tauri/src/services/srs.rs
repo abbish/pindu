@@ -128,12 +128,17 @@ pub async fn apply_session_results(
             matches!(outcome, Outcome::Reviewed { .. }),
         )
         .await?;
-        // 成长记录（D87）：学过；到掌握等级时记下第一次学会的日期
+        // 成长记录（D87）：学过；到掌握等级时记下第一次学会的日期。
+        // 突击学完直接到掌握等级（为了计划能完成），但只有首答全对、当轮小测没错的才算「会写」（D93）
+        let spelled = !matches!(
+            (mode.as_str(), outcome),
+            ("sprint", Outcome::Learned { easy: false })
+        );
         crate::repositories::growth_repository::GrowthRepository::record_conn(
             conn,
             *word_id,
             &today.format("%Y-%m-%d").to_string(),
-            next.box_level >= MASTERED_BOX,
+            next.box_level >= MASTERED_BOX && spelled,
         )
         .await?;
     }

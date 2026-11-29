@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { BookA, BookOpen, Headphones, History, Loader2, Play, RotateCw } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -158,6 +158,8 @@ const PAGE_SIZE = 20;
 const RecordRow: React.FC<{ record: PracticeRecord; showMaterial: boolean; onOpen: () => void }> = ({ record: r, showMaterial, onOpen }) => {
   const Icon = MODE_ICON[r.mode];
   const done = r.status === 'completed';
+  // 开放题还没评出分数（评分中或评分失败）：成绩暂时只按客观题算，标出来
+  const ungraded = done && r.openTotal != null && r.openTotal > 0 && r.openScore == null;
   const grade = done && r.percent != null ? gradeOf(r.percent) : null;
   return (
     <div className="flex items-center gap-3 px-4 py-3">
@@ -175,6 +177,11 @@ const RecordRow: React.FC<{ record: PracticeRecord; showMaterial: boolean; onOpe
       </div>
       {done ? (
         <>
+          {ungraded && (
+            <Badge variant="outline" className="font-normal text-muted-foreground" title="开放题还没评出分数，成绩暂时只按客观题算">
+              待评分
+            </Badge>
+          )}
           {grade && (
             <Badge variant="outline" className={cn('border-transparent tabular-nums', grade.className)} title={grade.description}>
               {grade.level} · {percentText(r.percent)}
@@ -220,9 +227,19 @@ export const PracticeRecordList: React.FC<PracticeRecordListProps> = ({ query, s
   const key = JSON.stringify(query);
   // 筛选变了回到第一页
   useEffect(() => setPage(1), [key]);
+  // 请求序号：筛选、翻页连着变时只采用最后一次请求的结果（先发的可能后回来）
+  const seq = useRef(0);
+  useEffect(
+    () => () => {
+      seq.current += 1;
+    },
+    [],
+  );
   const load = useCallback(async () => {
+    const mine = ++seq.current;
     setError(null);
     const r = await passageService.getPracticeRecords({ ...(JSON.parse(key) as PracticeRecordQuery), limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE });
+    if (mine !== seq.current) return;
     if (r.success) setData(r.data);
     else setError(r.error);
   }, [key, page]);

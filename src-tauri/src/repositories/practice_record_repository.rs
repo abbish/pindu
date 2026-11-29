@@ -35,11 +35,18 @@ const RECORDS_WHERE: &str = "WHERE (?1 IS NULL OR passage_id = ?1)
       AND (?6 IS NULL OR (?6 = 'plan' AND plan_id IS NOT NULL) OR (?6 = 'free' AND plan_id IS NULL))
       AND (?7 IS NULL OR status = ?7)";
 
-/// 统计范围（?1..?4：passage_id / word_book_id / set_id / mode），作用在题组与素材上
+/// 统计范围（?1..?5：passage_id / word_book_id / set_id / mode / kind），作用在题组与素材上
 const SCOPE_WHERE: &str = "WHERE (?1 IS NULL OR p.id = ?1)
       AND (?2 IS NULL OR p.word_book_id = ?2)
       AND (?3 IS NULL OR qs.id = ?3)
-      AND (?4 IS NULL OR qs.mode = ?4)";
+      AND (?4 IS NULL OR qs.mode = ?4)
+      AND (?5 IS NULL OR ?5 = CASE WHEN p.word_book_id IS NOT NULL THEN 'word_book'
+                                   WHEN EXISTS (SELECT 1 FROM video_clips vc WHERE vc.passage_id = p.id) THEN 'clip'
+                                   ELSE 'passage' END)";
+
+/// 统计范围里作答的来源（?6：plan 计划里做的 / free 自由练习），作用在作答 a 上
+const SOURCE_WHERE: &str =
+    "(?6 IS NULL OR (?6 = 'plan' AND a.plan_id IS NOT NULL) OR (?6 = 'free' AND a.plan_id IS NULL))";
 
 /// 统计用的一次完成作答
 pub struct CompletedAttemptRow {
@@ -152,13 +159,15 @@ impl PracticeRecordRepository {
              FROM passage_attempts a
              JOIN passage_question_sets qs ON qs.id = a.set_id
              JOIN passages p ON p.id = a.passage_id
-             {} AND a.status = 'completed' AND a.completed_at IS NOT NULL
-             ORDER BY a.completed_at, a.id", SCOPE_WHERE
+             {} AND {} AND a.status = 'completed' AND a.completed_at IS NOT NULL
+             ORDER BY a.completed_at, a.id", SCOPE_WHERE, SOURCE_WHERE
         ))
         .bind(q.passage_id)
         .bind(q.word_book_id)
         .bind(q.set_id)
         .bind(q.mode.as_deref())
+        .bind(q.kind.as_deref())
+        .bind(q.source.as_deref())
         .fetch_all(self.pool.as_ref())
         .await?;
         Ok(rows
@@ -186,13 +195,15 @@ impl PracticeRecordRepository {
             "SELECT COUNT(*) FROM passage_attempts a
              JOIN passage_question_sets qs ON qs.id = a.set_id
              JOIN passages p ON p.id = a.passage_id
-             {} AND a.status = 'in_progress'",
-            SCOPE_WHERE
+             {} AND {} AND a.status = 'in_progress'",
+            SCOPE_WHERE, SOURCE_WHERE
         ))
         .bind(q.passage_id)
         .bind(q.word_book_id)
         .bind(q.set_id)
         .bind(q.mode.as_deref())
+        .bind(q.kind.as_deref())
+        .bind(q.source.as_deref())
         .fetch_one(self.pool.as_ref())
         .await?)
     }
@@ -210,6 +221,7 @@ impl PracticeRecordRepository {
         .bind(q.word_book_id)
         .bind(q.set_id)
         .bind(q.mode.as_deref())
+        .bind(q.kind.as_deref())
         .fetch_all(self.pool.as_ref())
         .await?;
         Ok(rows
@@ -232,12 +244,15 @@ impl PracticeRecordRepository {
              JOIN passage_question_sets qs ON qs.id = pq.set_id
              JOIN passages p ON p.id = qs.passage_id
              {}
-               AND EXISTS (SELECT 1 FROM passage_attempts a WHERE a.set_id = qs.id AND a.status = 'completed')", SCOPE_WHERE
+               AND EXISTS (SELECT 1 FROM passage_attempts a WHERE a.set_id = qs.id AND a.status = 'completed' AND {})",
+            SCOPE_WHERE, SOURCE_WHERE
         ))
         .bind(q.passage_id)
         .bind(q.word_book_id)
         .bind(q.set_id)
         .bind(q.mode.as_deref())
+        .bind(q.kind.as_deref())
+        .bind(q.source.as_deref())
         .fetch_all(self.pool.as_ref())
         .await?;
         Ok(rows

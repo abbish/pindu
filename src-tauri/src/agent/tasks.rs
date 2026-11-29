@@ -4076,8 +4076,14 @@ pub fn growth_note_task(profile: &PromptProfile) -> AgentTask {
     }
 }
 
-/// 一段话里的数字，连同紧跟着的单位字（空白不算）：「33 分」→「33分」、「2 篇」→「2篇」、句末的数字只有数字
-fn numbers_in(text: &str) -> Vec<String> {
+/// 计数用的单位（事实里实际出现的说法）：数字后面紧跟这些时连同单位一起核对，长的在前（「分钟」先于「分」）
+const NOTE_UNITS: [&str; 15] = [
+    "分钟", "小时", "个", "篇", "天", "周", "次", "级", "%", "％", "词", "句", "分", "套", "枚",
+];
+
+/// 一段话里的数字：(数字, 紧跟着的单位)。空白不算；单位只认 `NOTE_UNITS`，
+/// 后面是别的字（「200啦」「186，」）时只有数字
+fn numbers_in(text: &str) -> Vec<(String, Option<&'static str>)> {
     let chars: Vec<char> = text.chars().filter(|c| !c.is_whitespace()).collect();
     let mut out = Vec::new();
     let mut i = 0;
@@ -4086,25 +4092,40 @@ fn numbers_in(text: &str) -> Vec<String> {
             i += 1;
             continue;
         }
-        let mut token = String::new();
+        let mut number = String::new();
         while i < chars.len()
             && (chars[i].is_ascii_digit()
                 || (chars[i] == '.' && chars.get(i + 1).is_some_and(|c| c.is_ascii_digit())))
         {
-            token.push(chars[i]);
+            number.push(chars[i]);
             i += 1;
         }
-        if let Some(&unit) = chars.get(i) {
-            if unit.is_alphanumeric() || unit == '%' {
-                token.push(unit);
-            }
-        }
-        out.push(token);
+        let rest: String = chars[i..].iter().take(2).collect();
+        let unit = NOTE_UNITS.iter().copied().find(|u| rest.starts_with(u));
+        out.push((number, unit));
     }
     out
 }
-/// 收下老师的话：去掉多余的引号与空白，长度合适，而且里面的数字都出自事实（不编数字）；不合格为 None
-pub fn growth_note_from_reply(text: &str, facts: &str) -> Option<String> {
+
+/// 老师的话里事实没有的数字（连同单位）：带单位的要数字和单位都对得上，不带单位的只看数字有没有出现过
+fn unknown_numbers(note: &str, facts: &str) -> Vec<String> {
+    let known = numbers_in(facts);
+    let mut out: Vec<String> = Vec::new();
+    for (number, unit) in numbers_in(note) {
+        let ok = match unit {
+            Some(u) => known.iter().any(|(n, ku)| *n == number && *ku == Some(u)),
+            None => known.iter().any(|(n, _)| *n == number),
+        };
+        let token = format!("{}{}", number, unit.unwrap_or(""));
+        if !ok && !out.contains(&token) {
+            out.push(token);
+        }
+    }
+    out
+}
+
+/// 收下老师的话：去掉多余的引号与空白，长度合适，而且里面的数字都出自事实（不编数字）；不合格时说明哪里不对
+fn check_growth_note(text: &str, facts: &str) -> Result<String, String> {
     let note = text
         .lines()
         .map(str::trim)
@@ -4115,17 +4136,29 @@ pub fn growth_note_from_reply(text: &str, facts: &str) -> Option<String> {
         .trim()
         .to_string();
     let len = note.chars().count();
-    if !(15..=200).contains(&len) || note.starts_with('#') {
-        return None;
+    if note.starts_with('#') {
+        return Err("不要标题，直接写两三句话".to_string());
     }
-    let known: std::collections::HashSet<String> = numbers_in(facts).into_iter().collect();
-    numbers_in(&note)
-        .iter()
-        .all(|n| known.contains(n))
-        .then_some(note)
+    if !(15..=200).contains(&len) {
+        return Err(format!("写了 {} 个字，要在 15 到 200 字之间", len));
+    }
+    let unknown = unknown_numbers(&note, facts);
+    if !unknown.is_empty() {
+        return Err(format!(
+            "这些数字在事实里找不到：{}。数字只能用事实里写着的（连同单位）",
+            unknown.join("、")
+        ));
+    }
+    Ok(note)
 }
 
-/// 写首页上 AI 老师的观察
+/// 同 `check_growth_note`，不合格为 None
+#[cfg(test)]
+fn growth_note_from_reply(text: &str, facts: &str) -> Option<String> {
+    check_growth_note(text, facts).ok()
+}
+
+/// 写首页上 AI 老师的观察。数字对不上（或长短不合适）时把问题交回去重写一次
 pub async fn growth_note(
     paths: &AgentPaths,
     model: &AIModelConfig,
@@ -4133,19 +4166,28 @@ pub async fn growth_note(
     facts: &str,
     logger: &Logger,
 ) -> AppResult<String> {
-    let run = run_task(
-        paths,
-        &growth_note_task(profile),
-        model,
+    let task = growth_note_task(profile);
+    let run = run_task(paths, &task, model, facts, logger, |_| {}).await?;
+    let problem = match check_growth_note(&run.outcome.text, facts) {
+        Ok(note) => return Ok(note),
+        Err(problem) => problem,
+    };
+    logger.warn(
+        "GROWTH_NOTE",
+        &format!("老师的观察不合格（{}），交回去重写一次", problem),
+        Some(&run.outcome.text.chars().take(300).collect::<String>()),
+    );
+    let retry = format!(
+        "{}\n\n你上一次写的是：「{}」\n没有采用：{}。请按上面的事实重写。",
         facts,
-        logger,
-        |_| {},
-    )
-    .await?;
-    growth_note_from_reply(&run.outcome.text, facts).ok_or_else(|| {
+        run.outcome.text.trim(),
+        problem
+    );
+    let run = run_task(paths, &task, model, &retry, logger, |_| {}).await?;
+    check_growth_note(&run.outcome.text, facts).map_err(|problem| {
         logger.warn(
             "GROWTH_NOTE",
-            "老师的观察不合格（太长、太短或用了事实里没有的数字），没有采用",
+            &format!("老师的观察重写后仍不合格（{}），没有采用", problem),
             Some(&run.outcome.text.chars().take(300).collect::<String>()),
         );
         AppError::ExternalServiceError("老师这次没写好，稍后再试".to_string())
@@ -4154,13 +4196,43 @@ pub async fn growth_note(
 
 #[cfg(test)]
 mod growth_note_tests {
-    use super::{growth_note_from_reply, numbers_in};
+    use super::{growth_note_from_reply, numbers_in, unknown_numbers};
 
     #[test]
     fn numbers_are_found() {
         assert_eq!(
-            numbers_in("从 33 分到 100 分，还差 2.5 小时。"),
-            vec!["33分", "100分", "2.5小"]
+            numbers_in("从 33 分到 100 分，还差 2.5 小时，学了 20 分钟。"),
+            vec![
+                ("33".to_string(), Some("分")),
+                ("100".to_string(), Some("分")),
+                ("2.5".to_string(), Some("小时")),
+                ("20".to_string(), Some("分钟")),
+            ]
+        );
+        // 后面是语气词、标点：不是单位
+        assert_eq!(
+            numbers_in("快到200啦！已经186，"),
+            vec![("200".to_string(), None), ("186".to_string(), None)]
+        );
+    }
+
+    /// 数字后面跟语气词、标点的正常说法不拒；说成事实里没有的单位才拒
+    #[test]
+    fn particles_and_punctuation_are_not_units() {
+        let facts = "认识的英语单词：186 个；下一站 200 个，还差 14 个";
+        assert!(
+            growth_note_from_reply("你已经认识186个词了，离200啦就差一点点，加油哦！", facts)
+                .is_some()
+        );
+        assert!(
+            growth_note_from_reply("认识的词已经有186，再认识14个就到200了。", facts).is_some()
+        );
+        assert!(
+            growth_note_from_reply("你已经认识 186 个词了（离 200 只差 14 个）！", facts).is_some()
+        );
+        assert_eq!(
+            unknown_numbers("再读 14 篇吧，还有 7 天", facts),
+            vec!["14篇", "7天"]
         );
     }
 
