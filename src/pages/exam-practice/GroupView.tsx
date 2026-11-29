@@ -31,13 +31,13 @@ export interface GroupViewProps extends GroupAnswerProps {
   attemptId: number;
   /** 所在部分的标题：题组名称和它一样时不再显示 */
   sectionTitle?: string;
-  /** 有一道口头作答正在录音：别的口头作答先不能开始 */
-  speakBusy: boolean;
+  /** 正在准备 / 录音的那道口头作答（同时只录一题：别的口头作答先不能开始）；没有为 null */
+  speakBusyId: number | null;
   onSpeakBusyChange: (itemId: number, busy: boolean) => void;
 }
 
 /** 一组题的作答：按原型分派 */
-export const GroupView: React.FC<GroupViewProps> = ({ attemptId, sectionTitle, speakBusy, onSpeakBusyChange, ...props }) => {
+const GroupViewInner: React.FC<GroupViewProps> = ({ attemptId, sectionTitle, speakBusyId, onSpeakBusyChange, ...props }) => {
   const { group, numbers, responses, onChange, disabled } = props;
   const params = group.params;
   let body: React.ReactNode = null;
@@ -73,7 +73,8 @@ export const GroupView: React.FC<GroupViewProps> = ({ attemptId, sectionTitle, s
                   response={responses[item.id]}
                   // 录音已经由后端记进作答，只更新本地状态
                   onSaved={(r) => onChange(item.id, r)}
-                  disabled={disabled || speakBusy}
+                  // 只因别的题在录音而不能开始；自己正在录时 disabled 只看是否停止作答（停止作答会截停准备和录音）
+                  disabled={disabled || (speakBusyId != null && speakBusyId !== item.id)}
                   onBusyChange={(busy) => onSpeakBusyChange(item.id, busy)}
                 />
               </div>
@@ -90,3 +91,21 @@ export const GroupView: React.FC<GroupViewProps> = ({ attemptId, sectionTitle, s
     </section>
   );
 };
+
+/** 只比这一组题的作答：一题作答变了，别的组不重渲染（大卷子打字不卡） */
+function sameGroupProps(a: GroupViewProps, b: GroupViewProps): boolean {
+  if (
+    a.group !== b.group ||
+    a.attemptId !== b.attemptId ||
+    a.sectionTitle !== b.sectionTitle ||
+    a.numbers !== b.numbers ||
+    a.onChange !== b.onChange ||
+    a.disabled !== b.disabled ||
+    a.speakBusyId !== b.speakBusyId ||
+    a.onSpeakBusyChange !== b.onSpeakBusyChange
+  )
+    return false;
+  return a.responses === b.responses || a.group.items.every((it) => a.responses[it.id] === b.responses[it.id]);
+}
+
+export const GroupView = React.memo(GroupViewInner, sameGroupProps);

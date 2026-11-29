@@ -1,34 +1,81 @@
-import React, { useState } from 'react';
-import { Headphones, Loader2, Pause, Play, RotateCcw } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Headphones, Loader2, Pause, Play, RotateCcw, Volume2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { useSentencePlayer } from '@/hooks/useSentencePlayer';
+import { useClipTiming } from '@/hooks/useClipTimes';
+import { useSentencePlayer, type ClipSource } from '@/hooks/useSentencePlayer';
+import { passageService } from '@/services/passageService';
+import { videoService } from '@/services/videoService';
 import { cn } from '@/lib/utils';
 import type { PaperPassage } from '@/types/exam';
+import type { PassageVideo } from '@/types/video';
 
 export interface ListeningBarProps {
   passage: PaperPassage;
   /** 最多播几遍；null 不限 */
   plays: number | null;
-  /** 已经播了几遍（离开这一部分再回来也接着算） */
+  /** 已经播了几遍（离开这一部分、退出再回来也接着算） */
   used: number;
   onUse: () => void;
   /** 这一遍没播出来（第一句就失败），退回一次 */
   onRefund: () => void;
+  /** 时间到 / 正在交卷：停止播放，不能再播 */
+  disabled?: boolean;
+}
+
+type Timed = { startMs?: number | null; endMs?: number | null };
+const NO_TIMES: Timed[] = [];
+
+/**
+ * 场景片段的原声：短片地址 + 每句在短片里的起止（照短文练习的听力，useClipTiming 按声音校准）。
+ * 不是片段、读不到短片或句子对不上时为 null，改用合成语音。
+ */
+function useClipVoiceSource(passage: PaperPassage): { source: ClipSource | null; loading: boolean } {
+  const [loaded, setLoaded] = useState<{ id: number; clip: PassageVideo | null; times: Timed[] } | null>(null);
+  useEffect(() => {
+    if (!passage.isClip) return;
+    let alive = true;
+    void Promise.all([videoService.getPassageVideo(passage.id), passageService.getPassage(passage.id)]).then(([v, p]) => {
+      if (!alive) return;
+      const clip = v.success ? (v.data ?? null) : null;
+      // 只取每句的起止；句子数和卷子上的对不上时不用原声（照不上句子）
+      const times = p.success && p.data.sentences.length === passage.sentences.length ? p.data.sentences.map((s) => ({ startMs: s.startMs ?? null, endMs: s.endMs ?? null })) : null;
+      setLoaded({ id: passage.id, clip: times ? clip : null, times: times ?? NO_TIMES });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [passage.id, passage.isClip, passage.sentences.length]);
+  const current = loaded && loaded.id === passage.id ? loaded : null;
+  const clip = current?.clip ?? null;
+  const { sentences, ready } = useClipTiming(clip, current?.times ?? NO_TIMES, clip ? passage.id : null);
+  const source = useMemo(() => (clip ? { url: clip.clipUrl, sentences, ready } : null), [clip, sentences, ready]);
+  return { source, loading: passage.isClip && !current };
 }
 
 /**
- * 听力材料的播放条（不显示原文）：「播放」从头逐句朗读，算一遍；中途暂停后「继续」接着这一遍，不另算；
- * 有次数上限时显示「还能播 N 遍」，用完不能再播；第一句就没播出来的不算一遍。
+ * 听力材料的播放条（不显示原文）：「播放」从头逐句播放，算一遍；场景片段播原声，其余用合成语音。
+ * 不限次数时可以暂停、接着播；有次数上限时和真实考试一样一遍播到底，不能暂停（不然能反复重听同一句），
+ * 显示「还能播 N 遍」，用完不能再播；第一句就没播出来的不算一遍。时间到了停止播放。
  */
-export const ListeningBar: React.FC<ListeningBarProps> = ({ passage, plays, used, onUse, onRefund }) => {
+export const ListeningBar: React.FC<ListeningBarProps> = ({ passage, plays, used, onUse, onRefund, disabled = false }) => {
   // 这一遍还没播完（暂停后可以接着播）
   const [inPass, setInPass] = useState(false);
-  const player = useSentencePlayer(passage.sentences, { pauseMs: 400, onFinish: () => setInPass(false) });
+  const voice = useClipVoiceSource(passage);
+  const player = useSentencePlayer(passage.sentences, { pauseMs: 400, onFinish: () => setInPass(false), clip: voice.source });
+  const limited = plays != null;
   const left = plays == null ? null : Math.max(0, plays - used);
   const total = passage.sentences.length;
 
+  // 时间到：停下，这一遍结束
+  const { stop } = player;
+  useEffect(() => {
+    if (!disabled) return;
+    stop();
+    setInPass(false);
+  }, [disabled, stop]);
+
   const playFromStart = async () => {
-    if (left === 0) return;
+    if (left === 0 || disabled) return;
     onUse();
     setInPass(true);
     const result = await player.play(0);
@@ -39,21 +86,39 @@ export const ListeningBar: React.FC<ListeningBarProps> = ({ passage, plays, used
     }
   };
 
+  const circle = 'size-10 rounded-full';
+  let main: React.ReactNode;
+  if (player.playing && limited) {
+    // 限次数：播放中不能暂停，只显示在播
+    main = (
+      <span className={cn(circle, 'inline-flex shrink-0 items-center justify-center bg-primary text-primary-foreground')} role="status" aria-label="正在播放">
+        {player.loading ? <Loader2 className="size-4 animate-spin" /> : <Volume2 className="size-4 animate-pulse" />}
+      </span>
+    );
+  } else if (player.playing) {
+    main = (
+      <Button size="icon" className={circle} aria-label="暂停" onClick={player.stop}>
+        {player.loading ? <Loader2 className="animate-spin" /> : <Pause />}
+      </Button>
+    );
+  } else if (inPass) {
+    // 不限次数时是暂停后接着播；限次数时只会是中途某一句没播出来，从那一句接着播
+    main = (
+      <Button size="icon" className={circle} aria-label="继续播放" disabled={disabled} onClick={() => void player.play(player.current ?? 0)}>
+        <Play />
+      </Button>
+    );
+  } else {
+    main = (
+      <Button size="icon" className={circle} aria-label="播放" disabled={disabled || left === 0 || total === 0 || voice.loading} onClick={() => void playFromStart()}>
+        {voice.loading ? <Loader2 className="animate-spin" /> : <Play />}
+      </Button>
+    );
+  }
+
   return (
     <div className="flex items-center gap-3 select-none">
-      {player.playing ? (
-        <Button size="icon" className="size-10 rounded-full" aria-label="暂停" onClick={player.stop}>
-          {player.loading ? <Loader2 className="animate-spin" /> : <Pause />}
-        </Button>
-      ) : inPass ? (
-        <Button size="icon" className="size-10 rounded-full" aria-label="继续播放" onClick={() => void player.play(player.current ?? 0)}>
-          <Play />
-        </Button>
-      ) : (
-        <Button size="icon" className="size-10 rounded-full" aria-label="播放" disabled={left === 0 || total === 0} onClick={() => void playFromStart()}>
-          <Play />
-        </Button>
-      )}
+      {main}
       <div className="min-w-0 flex-1 space-y-1">
         <div className="flex items-center gap-1.5 text-sm font-medium">
           <Headphones className="size-4 text-muted-foreground" />
@@ -66,7 +131,7 @@ export const ListeningBar: React.FC<ListeningBarProps> = ({ passage, plays, used
         </div>
       </div>
       {left != null && <span className="shrink-0 text-sm text-muted-foreground tabular-nums">{left > 0 ? `还能播 ${left} 遍` : '播放次数已用完'}</span>}
-      {inPass && !player.playing && left !== 0 && (
+      {inPass && !player.playing && !disabled && left !== 0 && (
         <Button variant="ghost" size="sm" onClick={() => void playFromStart()}>
           <RotateCcw />
           从头播放

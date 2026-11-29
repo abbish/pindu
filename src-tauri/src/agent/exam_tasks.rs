@@ -299,11 +299,13 @@ pub async fn run_submit(
     Ok(submission.details.clone())
 }
 
+/// 规划的消息；`problems` 是上一次提交没通过校验的问题（重交时给，空表示第一次）
 pub fn plan_message(
     direction: &ExamDirection,
     materials: &str,
     previous: Option<(&str, &str)>,
     prototypes: &str,
+    problems: &str,
 ) -> String {
     let (previous, feedback) = previous.unwrap_or(("", ""));
     prompts::message(
@@ -314,6 +316,7 @@ pub fn plan_message(
             ("materials", materials),
             ("previous", previous),
             ("feedback", feedback),
+            ("problems", problems),
             ("prototypes", prototypes),
         ],
     )
@@ -375,12 +378,26 @@ pub fn items_message(spec: &ItemsSpec) -> String {
     )
 }
 
-pub fn grade_message(exam_style: Option<&str>, answers: &str) -> String {
+/// 评分的消息：`count` 是要评的题数（工具按它核对题号）
+pub fn grade_message(exam_style: Option<&str>, count: usize, answers: &str) -> String {
+    let count = count.to_string();
     prompts::message(
         MessageTemplate::ExamGrade,
         &[
             ("exam_style", exam_style.unwrap_or("")),
+            ("count", &count),
             ("answers", answers),
+        ],
+    )
+}
+
+/// 分析样卷的消息：样卷文件名；模型不能看图时说明只能读文字层
+pub fn analyze_message(files: &[String], images: bool) -> String {
+    prompts::message(
+        MessageTemplate::ExamAnalyze,
+        &[
+            ("files", &files.join("、")),
+            ("images", if images { "1" } else { "" }),
         ],
     )
 }
@@ -504,12 +521,14 @@ mod tests {
 
     #[test]
     fn grade_message_keeps_answers_with_or_without_exam_style() {
-        let with = grade_message(Some("雅思"), "### 第 1 题\n题目：…");
+        let with = grade_message(Some("雅思"), 1, "### 第 1 题\n题目：…");
         assert!(
-            with.contains("参照的考试：雅思") && with.contains("### 第 1 题"),
+            with.contains("参照的考试：雅思")
+                && with.contains("### 第 1 题")
+                && with.contains("`expected_count` 写 1"),
             "{with}"
         );
-        let without = grade_message(None, "### 第 1 题");
+        let without = grade_message(None, 2, "### 第 1 题");
         assert!(
             without.contains("没有参照的考试") && without.contains("### 第 1 题"),
             "{without}"
@@ -526,6 +545,7 @@ mod tests {
             "- 短文 passageId=3",
             Some(("上一版", "听力少一段")),
             "原型们",
+            "第 1 部分：限时要在 1 分钟到 4 小时之间",
         );
         for want in [
             "样卷：两部分",
@@ -533,13 +553,16 @@ mod tests {
             "上一版",
             "听力少一段",
             "原型们",
+            "上次提交的问题",
+            "限时要在 1 分钟到 4 小时之间",
         ] {
             assert!(plan.contains(want), "缺「{want}」：\n{plan}");
         }
-        let plain = plan_message(&direction(), "", None, "原型们");
+        let plain = plan_message(&direction(), "", None, "原型们", "");
         assert!(
             !plain.contains("样卷的结构")
                 && !plain.contains("上一版规划")
+                && !plain.contains("上次提交的问题")
                 && plain.contains("原型们"),
             "{plain}"
         );
@@ -548,5 +571,52 @@ mod tests {
             passage.contains("380 词科普文") && passage.contains("- 仔细阅读"),
             "{passage}"
         );
+    }
+
+    #[test]
+    fn analyze_message_lists_files_and_says_when_images_cannot_be_seen() {
+        let files = vec!["a.pdf".to_string(), "b.png".to_string()];
+        let seeing = analyze_message(&files, true);
+        assert!(
+            seeing.contains("样卷文件：a.pdf、b.png") && seeing.contains("分析这份试卷的结构"),
+            "{seeing}"
+        );
+        assert!(
+            !seeing.contains("不能看图片") && !seeing.contains("{{"),
+            "{seeing}"
+        );
+        let blind = analyze_message(&files, false);
+        assert!(
+            blind.contains("不能看图片") && !blind.contains("{{"),
+            "{blind}"
+        );
+    }
+
+    #[test]
+    fn transcribe_check_message_keeps_copy_and_says_what_is_missing() {
+        let text = transcribe_check_message(&GroupCheckSpec {
+            pages: "- p001.png：第 1 页",
+            section: "Part A",
+            type_name: "单项选择",
+            labels: "",
+            group_pages: "1",
+            answer_pages: "",
+            instructions: " ",
+            copy: "{\"items\":[]}",
+            prototypes: "- `select`",
+        });
+        for want in [
+            "- p001.png：第 1 页",
+            "部分：Part A",
+            "题型：单项选择",
+            "原题号：原卷没有标",
+            "答案页：没有",
+            "作答说明（原卷）：原卷没有印",
+            "{\"items\":[]}",
+            "- `select`",
+        ] {
+            assert!(text.contains(want), "缺「{want}」：\n{text}");
+        }
+        assert!(!text.contains("{{"), "{text}");
     }
 }

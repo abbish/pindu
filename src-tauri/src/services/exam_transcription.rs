@@ -70,6 +70,10 @@ struct LayoutSection {
     title: String,
     #[serde(default)]
     instructions: Option<String>,
+    /// 模型标的：`instructions` 里写的是讲义（词汇表、语法总结等），不是作答说明（D91）。
+    /// 讲义不属于试卷，标了才丢；没标（含旧格式）一律照留，不按格式去猜
+    #[serde(default)]
+    handout: Option<bool>,
     #[serde(default)]
     time_limit_sec: Option<u32>,
     groups: Vec<LayoutGroup>,
@@ -150,24 +154,6 @@ pub(crate) fn clean_note(s: &str) -> String {
 
 /// 部分说明里放了讲义时写进录入说明的话
 const HANDOUT_NOTE: &str = "试卷前面的讲义（词汇表、语法总结等）不是题目，没有录入";
-
-/// 部分的说明是不是讲义而不是作答说明：有表格、有 Markdown 标题，或者有单独一行的加粗标题（「**Part B 语法总结**」）。
-/// 讲义（词汇表、语法总结）不属于试卷，不能进说明（D91）。不按长短判断：国内试卷的部分说明本来就可能很长、好几行
-pub(crate) fn is_handout(instructions: &str) -> bool {
-    let lines: Vec<&str> = instructions
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .collect();
-    let table = lines
-        .iter()
-        .any(|l| l.starts_with('|') && l.matches('|').count() >= 3);
-    let heading = lines.iter().any(|l| l.starts_with('#'));
-    let bold_title = lines
-        .iter()
-        .any(|l| l.len() > 4 && l.starts_with("**") && l.ends_with("**"));
-    table || heading || bold_title
-}
 
 fn pages_label(pages: &[u32]) -> String {
     pages
@@ -265,7 +251,7 @@ fn outline_from_layout(
             skill: s.skill,
             title: clean(&s.title),
             instructions: match s.instructions.as_deref().map(str::trim) {
-                Some(i) if is_handout(i) => {
+                Some(_) if s.handout == Some(true) => {
                     dropped_handout = true;
                     None
                 }

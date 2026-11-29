@@ -118,15 +118,7 @@ impl ExamAnalysisService {
             .iter()
             .filter_map(|f| f.file_name().and_then(|n| n.to_str()).map(str::to_string))
             .collect();
-        let message = format!(
-            "样卷文件：{}\n请分析这份试卷的结构。{}",
-            names.join("、"),
-            if images {
-                ""
-            } else {
-                "（当前模型不能看图片，只能读文字层；扫描件读不出来时如实说明。）"
-            }
-        );
+        let message = exam_tasks::analyze_message(&names, images);
         on_stage("正在读样卷".to_string());
         let result = exam_tasks::analyze_sample(
             paths,

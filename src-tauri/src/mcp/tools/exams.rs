@@ -388,7 +388,7 @@ impl PinduTools {
 
     #[tool(
         description = "Replaces a mock exam's whole outline (sections, question groups, scoring). Use the exam's own question types and names (typeName), each mapped to a prototype from exam_prototypes. Problems come back with their position; fix them and submit again.",
-        annotations(read_only_hint = false, destructive_hint = false)
+        annotations(read_only_hint = false, destructive_hint = true)
     )]
     async fn save_exam_outline(
         &self,
@@ -488,7 +488,7 @@ impl PinduTools {
 
     #[tool(
         description = "Plans the mock exam in the background from its direction: the model writes its understanding of the referenced exam (sections, question types, counts, timing, scoring, what it is unsure about) and the whole outline, replacing the current structure and its questions. Show the learner the understanding (get_exam) when it finishes; with feedback, the previous plan is revised by it. You get a notice when it is done.",
-        annotations(read_only_hint = false, destructive_hint = false)
+        annotations(read_only_hint = false, destructive_hint = true)
     )]
     async fn plan_exam(
         &self,
@@ -632,7 +632,7 @@ impl PinduTools {
 
     #[tool(
         description = "Copies some question groups of a transcribed exam again from the original paper, in the background (e.g. a group that failed, or one the learner says is wrong). Put what was wrong in note.",
-        annotations(read_only_hint = false, destructive_hint = false)
+        annotations(read_only_hint = false, destructive_hint = true)
     )]
     async fn retranscribe_exam_groups(
         &self,

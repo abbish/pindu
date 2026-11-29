@@ -4,6 +4,7 @@ import { PracticeFrame } from '@/components/PracticeFrame';
 import { PageError } from '@/components/PageError';
 import { useToast } from '@/components/Toast/ToastContainer';
 import { examService } from '@/services/examService';
+import { notifyGrowthChanged } from '@/utils/badges';
 import type { ExamAttempt, ExamPaper } from '@/types/exam';
 import type { NavigateFn, PassagePracticeReturn } from '@/navigation';
 import { ExamAnswering } from './exam-practice/ExamAnswering';
@@ -67,6 +68,16 @@ export const ExamPracticePage: React.FC<ExamPracticePageProps> = ({ examId, atte
   useEffect(() => {
     void load();
   }, [load]);
+
+  // 交了卷、写作 / 口语评完出分：通知徽章庆祝与首页成长重新读（只在这一页上发生的变化，打开时已经交过的不算）
+  const lastStatus = useRef<{ id: number; status: ExamAttempt['status'] } | null>(null);
+  useEffect(() => {
+    if (!attempt) return;
+    const before = lastStatus.current;
+    lastStatus.current = { id: attempt.id, status: attempt.status };
+    if (!before || before.id !== attempt.id || before.status === attempt.status) return;
+    if (attempt.status !== 'in_progress') notifyGrowthChanged();
+  }, [attempt]);
 
   const targetExamId = attempt?.examId ?? examId;
   // 照原卷录入的插图：卷子里有插图时才读原卷页面

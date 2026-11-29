@@ -313,6 +313,8 @@ const GenerateExam: React.FC<{ copyFromExamId?: number; replanExamId?: number; h
       setError(r.error);
       return;
     }
+    // 上一次的错误（规划失败、被拒）不再挂着
+    setError(null);
     setPhase('plan');
     setJobId(r.data);
   };
@@ -327,6 +329,7 @@ const GenerateExam: React.FC<{ copyFromExamId?: number; replanExamId?: number; h
         setJobId(null);
         setPhase(null);
         setFeedback('');
+        setError(null);
         // 规划成功了才能按新结构出题
         setReplanned(true);
         void reload(exam.id);

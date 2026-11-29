@@ -55,14 +55,38 @@ export const SpeakItem: React.FC<SpeakItemProps> = ({ attemptId, item, mode, pre
   // 离开（换部分、退出）时不再占着「录音中」
   useEffect(() => () => busyRef.current(false), []);
 
+  /** 时间到 / 交卷把录音截停了：没录到声音时不提示「再录一次」 */
+  const cutRef = useRef(false);
+  const disabledRef = useRef(disabled);
+  disabledRef.current = disabled;
+
   const record = async () => {
+    // 准备时间刚好走完时已经停止作答：不再开始录
+    if (disabledRef.current) {
+      setPhase('idle');
+      return;
+    }
+    cutRef.current = false;
     setPhase('recording');
     if (!(await recorder.start(String(item.id)))) setPhase((p) => (p === 'recording' ? 'idle' : p));
   };
 
+  // 停止作答（时间到、正在交卷）：取消准备；正在录的截停，录到的照常存上（时间到的提示等它存好再弹出）
+  const { stop: stopRecorder } = recorder;
+  useEffect(() => {
+    if (!disabled) return;
+    const at = phaseRef.current;
+    if (at === 'prep') setPhase('idle');
+    else if (at === 'recording') {
+      cutRef.current = true;
+      stopRecorder();
+    }
+  }, [disabled, stopRecorder]);
+
   // 准备时间倒数，到 0 开始录
   useEffect(() => {
     if (phase !== 'prep') return;
+    if (disabled) return;
     if (prepLeft <= 0) {
       void record();
       return;
@@ -70,7 +94,7 @@ export const SpeakItem: React.FC<SpeakItemProps> = ({ attemptId, item, mode, pre
     const t = window.setTimeout(() => setPrepLeft((n) => n - 1), 1000);
     return () => window.clearTimeout(t);
     // record 每次渲染都是新函数，只跟着倒数走
-  }, [phase, prepLeft]);
+  }, [phase, prepLeft, disabled]);
 
   // 一次录音结束：有录音就存，没录到（太短、麦克风打不开）回到开始前
   useEffect(() => {
@@ -78,7 +102,7 @@ export const SpeakItem: React.FC<SpeakItemProps> = ({ attemptId, item, mode, pre
     const take = recorder.take;
     if (!take || take === handledTake.current) {
       setPhase('idle');
-      if (!recorder.error) setError('没有录到声音，再录一次');
+      if (!recorder.error && !cutRef.current) setError('没有录到声音，再录一次');
       return;
     }
     handledTake.current = take;
@@ -142,7 +166,7 @@ export const SpeakItem: React.FC<SpeakItemProps> = ({ attemptId, item, mode, pre
               <Timer className="size-4 text-muted-foreground" />
               准备 {prepLeft} 秒
             </span>
-            <Button type="button" size="sm" onClick={() => void record()}>
+            <Button type="button" size="sm" disabled={disabled} onClick={() => void record()}>
               <Mic />
               开始说
             </Button>

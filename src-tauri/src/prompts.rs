@@ -733,6 +733,7 @@ pub enum MessageTemplate {
     ExamPassage,
     ExamItems,
     ExamGrade,
+    ExamAnalyze,
     ExamTranscribeLayout,
     ExamTranscribeGroup,
     ExamTranscribeCheck,
@@ -778,6 +779,7 @@ pub fn message(template: MessageTemplate, vars: &[(&str, &str)]) -> String {
         MessageTemplate::ExamPassage => include_str!("prompts/messages/exam_passage.md"),
         MessageTemplate::ExamItems => include_str!("prompts/messages/exam_items.md"),
         MessageTemplate::ExamGrade => include_str!("prompts/messages/exam_grade.md"),
+        MessageTemplate::ExamAnalyze => include_str!("prompts/messages/exam_analyze.md"),
         MessageTemplate::ExamTranscribeLayout => {
             include_str!("prompts/messages/exam_transcribe_layout.md")
         }

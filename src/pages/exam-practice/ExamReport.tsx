@@ -3,7 +3,7 @@ import { AlertTriangle, Loader2, RotateCcw, RotateCw } from 'lucide-react';
 import { PracticeFrame } from '@/components/PracticeFrame';
 import { PracticeResultCard } from '@/components/PracticeResultCard';
 import { InlineError } from '@/components/InlineError';
-import { activeJobFor } from '@/components/Jobs';
+import { activeJobFor, jobErrorText } from '@/components/Jobs';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -81,7 +81,7 @@ export const ExamReport: React.FC<ExamReportProps> = ({ paper, paperError, attem
   useEffect(() => {
     if (!regradeJob || regradeStatus === 'queued' || regradeStatus === 'running') return;
     setRegradeJobId(null);
-    if (regradeStatus === 'failed') setRegradeError(regradeJob.error?.message ?? '没有评完');
+    if (regradeStatus === 'failed') setRegradeError(jobErrorText(regradeJob));
     void examService.getAttempt(attempt.id).then((r) => {
       if (r.success) changeRef.current(r.data);
     });

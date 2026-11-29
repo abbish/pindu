@@ -1,5 +1,5 @@
 /** 试卷库的纯函数：列表上的状态与摘要文案（试卷的类型见 types/exam.ts） */
-import type { ExamSummary } from '@/types/exam';
+import type { ExamAttemptBrief, ExamSummary } from '@/types/exam';
 
 /** 试卷的后台任务：规划、出题、分析样卷、照原卷录入（link 参数里有 examId） */
 export const EXAM_JOB_KINDS = ['exam_plan', 'exam_generate', 'exam_analyze', 'exam_transcribe'];
@@ -35,4 +35,9 @@ export function examStatusText(e: Pick<ExamSummary, 'status' | 'pendingGroups' |
   if (e.sectionCount === 0) return transcribed ? '录入中' : '待规划';
   const what = transcribed ? '待录入' : '待出题';
   return e.pendingGroups > 0 ? `${e.pendingGroups} 组${what}` : what;
+}
+
+/** 有没有没交卷的作答（同一个计划里的；planId 为 null 是自由练习）：开始考试会接着这一次，按钮写「继续考试」 */
+export function hasOpenAttempt(attempts: Pick<ExamAttemptBrief, 'status' | 'planId'>[], planId: number | null): boolean {
+  return attempts.some((a) => a.status === 'in_progress' && a.planId === planId);
 }

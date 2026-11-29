@@ -24,6 +24,12 @@
 {{feedback}}
 {{/previous}}
 
+{{#problems}}
+## 上次提交的问题（改好再交）
+
+{{problems}}
+{{/problems}}
+
 ## 原型说明
 
 {{prototypes}}

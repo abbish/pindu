@@ -476,3 +476,134 @@ async fn plan_exam_completes_on_grading_and_blocks_deleting_the_exam() {
     let other = ready_exam(&pool).await;
     assert!(svc.start(other.summary.id, Some(fx.plan_id)).await.is_err());
 }
+
+/// 交一份只答了第一题（选对，2 分）的卷
+async fn submitted_attempt(pool: &Arc<SqlitePool>, exam: &ExamDetail) -> Id {
+    let (a, _, _) = item_ids(exam);
+    let svc = ExamAttemptService::new(pool.clone(), test_logger());
+    let attempt = svc.start(exam.summary.id, None).await.unwrap();
+    svc.save(&SaveExamResponsesRequest {
+        attempt_id: attempt.brief.id,
+        responses: vec![ResponseInput {
+            item_id: a,
+            response: Some(ItemResponse::Select { chosen: vec![0] }),
+        }],
+        section_elapsed: Default::default(),
+        current_section: None,
+    })
+    .await
+    .unwrap();
+    svc.submit(attempt.brief.id).await.unwrap();
+    attempt.brief.id
+}
+
+/// 回归（代码审查）：在大纲里改了保留题组的分值，已交卷的成绩没跟着重算；考过的试卷还能在大纲里新加题组
+#[tokio::test]
+async fn saving_the_outline_rescores_and_refuses_new_groups_after_an_exam() {
+    let pool = memory_pool().await;
+    let exam = ready_exam(&pool).await;
+    let attempt_id = submitted_attempt(&pool, &exam).await;
+    let svc = ExamAttemptService::new(pool.clone(), test_logger());
+    assert_eq!(svc.get(attempt_id).await.unwrap().brief.score, Some(2.0));
+
+    let exams = ExamService::new(pool.clone(), test_logger());
+    let mut outline = crate::services::exam::outline_of(&exam.sections, exam.scale.clone());
+    outline.sections[0].groups[0].points = 5.0;
+    let saved = exams
+        .save_outline(&SaveExamOutlineRequest {
+            exam_id: exam.summary.id,
+            outline: outline.clone(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(saved.sections[0].groups[0].items.len(), 2, "题目保留");
+    let rescored = svc.get(attempt_id).await.unwrap();
+    assert_eq!(rescored.brief.score, Some(5.0), "按新分值重算");
+    assert_eq!(rescored.brief.total, Some(20.0));
+
+    let mut more = outline.clone();
+    let mut extra = more.sections[0].groups[0].clone();
+    extra.id = None;
+    more.sections[0].groups.push(extra);
+    let err = exams
+        .save_outline(&SaveExamOutlineRequest {
+            exam_id: exam.summary.id,
+            outline: more,
+        })
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&err, AppError::ValidationError(m) if m.contains("已经考过")),
+        "{err}"
+    );
+    assert_eq!(
+        exams.get(exam.summary.id).await.unwrap().sections[0]
+            .groups
+            .len(),
+        1,
+        "什么都没改"
+    );
+}
+
+/// 回归（代码审查）：考试中途题目被换掉，存作答时遇到不在试卷里的题整批报错，之后的作答全都存不上
+#[tokio::test]
+async fn saving_skips_questions_that_are_no_longer_in_the_exam() {
+    let pool = memory_pool().await;
+    let exam = ready_exam(&pool).await;
+    let (a, b, _) = item_ids(&exam);
+    let svc = ExamAttemptService::new(pool.clone(), test_logger());
+    let attempt = svc.start(exam.summary.id, None).await.unwrap();
+    svc.save(&SaveExamResponsesRequest {
+        attempt_id: attempt.brief.id,
+        responses: vec![
+            ResponseInput {
+                item_id: 999_999,
+                response: Some(ItemResponse::Select { chosen: vec![0] }),
+            },
+            ResponseInput {
+                item_id: a,
+                response: Some(ItemResponse::Select { chosen: vec![0] }),
+            },
+            ResponseInput {
+                item_id: b,
+                response: Some(ItemResponse::Select { chosen: vec![1] }),
+            },
+        ],
+        section_elapsed: Default::default(),
+        current_section: None,
+    })
+    .await
+    .unwrap();
+    let saved = svc.get(attempt.brief.id).await.unwrap();
+    let ids: Vec<Id> = saved.responses.iter().map(|r| r.item_id).collect();
+    assert_eq!(ids, vec![a, b]);
+}
+
+/// 回归（代码审查）：同一次作答交两次卷会重复判分、重复开评分任务；没交卷的作答也能重新评分（被标成已出成绩）
+#[tokio::test]
+async fn an_attempt_is_submitted_only_once_and_regrading_needs_a_submitted_attempt() {
+    let pool = memory_pool().await;
+    let exam = ready_exam(&pool).await;
+    let svc = ExamAttemptService::new(pool.clone(), test_logger());
+    let attempt = svc.start(exam.summary.id, None).await.unwrap();
+    assert!(matches!(
+        svc.ensure_submitted(attempt.brief.id).await,
+        Err(AppError::ValidationError(m)) if m.contains("还没交卷")
+    ));
+    let (first, second) = tokio::join!(
+        svc.submit_once(attempt.brief.id),
+        svc.submit_once(attempt.brief.id)
+    );
+    let (first, second) = (first.unwrap(), second.unwrap());
+    assert_eq!(
+        [first.1, second.1].iter().filter(|n| **n).count(),
+        1,
+        "只有一次真的交上"
+    );
+    assert_ne!(first.0.brief.status, "in_progress");
+    assert_ne!(second.0.brief.status, "in_progress");
+    let (again, newly) = svc.submit_once(attempt.brief.id).await.unwrap();
+    assert!(!newly);
+    assert_eq!(again.brief.status, "graded", "没有书面作答：交卷就出成绩");
+    assert!(svc.ensure_submitted(attempt.brief.id).await.is_ok());
+}

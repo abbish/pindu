@@ -145,7 +145,11 @@ pub async fn save_exam_outline(
             request.outline.sections.len()
         )),
     );
-    let result = service(&app).save_outline(&request).await;
+    // 规划 / 出题 / 录入在跑时它们也在写结构，这时不能手动改
+    let result = match super::exam_ai::check_not_busy(&app, request.exam_id) {
+        Ok(()) => service(&app).save_outline(&request).await,
+        Err(e) => Err(e),
+    };
     finish(&logger, "save_exam_outline", result)
 }
 
@@ -209,7 +213,12 @@ pub async fn update_exam_group(
             request.script.as_deref().map(str::len).unwrap_or(0)
         )),
     );
-    let result = service(&app).update_group(&request).await;
+    let result = async {
+        let svc = service(&app);
+        super::exam_ai::check_not_busy(&app, svc.exam_of_group(request.group_id).await?)?;
+        svc.update_group(&request).await
+    }
+    .await;
     finish(&logger, "update_exam_group", result)
 }
 
@@ -233,7 +242,12 @@ pub async fn update_exam_section(
 pub async fn delete_exam_group(app: AppHandle, group_id: i64) -> AppResult<ExamDetail> {
     let logger = app.state::<Logger>();
     logger.api_request("delete_exam_group", Some(&format!("group_id: {group_id}")));
-    let result = service(&app).delete_group(group_id).await;
+    let result = async {
+        let svc = service(&app);
+        super::exam_ai::check_not_busy(&app, svc.exam_of_group(group_id).await?)?;
+        svc.delete_group(group_id).await
+    }
+    .await;
     finish(&logger, "delete_exam_group", result)
 }
 

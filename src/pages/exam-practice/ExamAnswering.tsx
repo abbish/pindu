@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Clock, Loader2 } from 'lucide-react';
+import { listen } from '@tauri-apps/api/event';
+import { Loader2 } from 'lucide-react';
 import { PracticeFrame } from '@/components/PracticeFrame';
 import { InlineError } from '@/components/InlineError';
 import { Badge } from '@/components/ui/badge';
@@ -16,18 +17,18 @@ import {
 } from '@/components/ui/alert-dialog';
 import { useToast } from '@/components/Toast/ToastContainer';
 import { examService } from '@/services/examService';
-import { formatDuration } from '@/utils/datetime';
 import { formatExamDuration } from '@/utils/exam';
 import { sectionNote, showSkillBadge } from '@/utils/examDisplay';
 import { ExamMarkdown } from './ExamMarkdown';
-import { cn } from '@/lib/utils';
 import { SKILL_LABEL, type ExamAttempt, type ExamPaper, type ItemResponse, type PaperSection } from '@/types/exam';
 import { ExamSheet, type ExamSheetSection } from './ExamSheet';
 import { GroupView } from './GroupView';
 import { itemDomId } from './ItemViews';
 import { ListeningBar } from './ListeningBar';
 import { useExamTimer } from './useExamTimer';
-import { clusterGroups, isAnswered, numberItems, remainingMs, sectionInView } from './paper';
+import { ExamClock } from './ExamClock';
+import { clearListenPlays, loadListenPlays, saveListenPlays } from './listenPlays';
+import { clusterGroups, isAnswered, numberItems, sectionInView } from './paper';
 
 /** 作答变化后多久保存 */
 const SAVE_DEBOUNCE_MS = 1500;
@@ -49,7 +50,7 @@ export interface ExamAnsweringProps {
 /**
  * 模拟考试的作答：一张卷子从头滚到尾（各部分标题与说明 → 各组题），右边答题卡（点题号跳过去，正在看的部分加粗），
  * 卷子末尾和答题卡上都能交卷。计时按试卷的考试时长倒数（没设时长显示已用时间）；用时记在正在看的部分名下（存法不变）。
- * 作答变化 1.5 秒后保存，另外每 15 秒、退出时保存用时，退出不丢东西。
+ * 作答变化 1.5 秒后保存，另外每 15 秒、退出时、窗口藏起来 / 关窗 / 退出应用前保存用时，退出不丢东西。
  * 时间到了停止作答，弹出关不掉的提示，只能交卷。
  */
 export const ExamAnswering: React.FC<ExamAnsweringProps> = ({ paper, attempt, onSubmitted, onExit, exitLabel }) => {
@@ -119,6 +120,23 @@ export const ExamAnswering: React.FC<ExamAnsweringProps> = ({ paper, attempt, on
     };
   }, [save]);
 
+  // 要退出应用（有后台任务时先弹确认：quit-requested）、窗口藏起来、页面要关：马上存一次，不等防抖
+  useEffect(() => {
+    const flush = () => {
+      window.clearTimeout(debounce.current);
+      void save();
+    };
+    const onVisibility = () => document.visibilityState === 'hidden' && flush();
+    const unlisten = listen('quit-requested', flush);
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', flush);
+    return () => {
+      void unlisten.then((off) => off());
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', flush);
+    };
+  }, [save]);
+
   // ---------- 滚动：正在看哪一部分 ----------
   const mainRef = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -150,14 +168,29 @@ export const ExamAnswering: React.FC<ExamAnsweringProps> = ({ paper, attempt, on
   const onSpeakBusyChange = useCallback((itemId: number, busy: boolean) => setSpeakBusy((cur) => (busy ? itemId : cur === itemId ? null : cur)), []);
 
   // ---------- 计时（整张卷子） ----------
+  // 顶栏的计时由 ExamClock 自己每秒刷新；这里只在「时间到」那一刻重渲染一次
   const limitMs = paper.timeLimitSec != null && paper.timeLimitSec > 0 ? paper.timeLimitSec * 1000 : null;
-  const elapsed = sections.reduce((sum, s) => sum + elapsedOf(s.id), 0);
-  const remaining = limitMs == null ? null : remainingMs(limitMs / 1000, elapsed);
+  const totalElapsed = useCallback(() => sections.reduce((sum, s) => sum + elapsedOf(s.id), 0), [sections, elapsedOf]);
   /** 时间到：停止作答，只能交卷 */
-  const timeUp = remaining === 0;
+  const [timeUp, setTimeUp] = useState(() => limitMs != null && totalElapsed() >= limitMs);
+  const markTimeUp = useCallback(() => setTimeUp(true), []);
+  useEffect(() => {
+    if (limitMs == null || timeUp) return;
+    const t = window.setTimeout(markTimeUp, Math.max(0, limitMs - totalElapsed()));
+    return () => window.clearTimeout(t);
+  }, [limitMs, timeUp, totalElapsed, markTimeUp]);
 
-  // ---------- 听力播放次数（只记在内存） ----------
-  const [playsUsed, setPlaysUsed] = useState<Record<number, number>>({});
+  // ---------- 听力播放次数（按作答存在本机，离开再进来接着算） ----------
+  const [playsUsed, setPlaysUsed] = useState<Record<number, number>>(() => loadListenPlays(attempt.id));
+  const changePlays = useCallback(
+    (passageId: number, delta: number) =>
+      setPlaysUsed((prev) => {
+        const next = { ...prev, [passageId]: Math.max(0, (prev[passageId] ?? 0) + delta) };
+        saveListenPlays(attempt.id, next);
+        return next;
+      }),
+    [attempt.id],
+  );
 
   // ---------- 交卷 ----------
   const answered = allItems.filter((id) => isAnswered(responses[id])).length;
@@ -170,6 +203,7 @@ export const ExamAnswering: React.FC<ExamAnsweringProps> = ({ paper, attempt, on
     const latest = await examService.getAttempt(attempt.id);
     if (latest.success && latest.data.status !== 'in_progress') {
       closed.current = true;
+      clearListenPlays(attempt.id);
       onSubmitted(latest.data);
       return true;
     }
@@ -195,6 +229,7 @@ export const ExamAnswering: React.FC<ExamAnsweringProps> = ({ paper, attempt, on
       setSubmitError({ title: '无法交卷', message: r.error });
       return;
     }
+    clearListenPlays(attempt.id);
     onSubmitted(r.data);
   };
   const requestSubmit = () => (answered < total ? setConfirmSubmit(true) : void submit());
@@ -229,7 +264,6 @@ export const ExamAnswering: React.FC<ExamAnsweringProps> = ({ paper, attempt, on
     items: s.groups.flatMap((g) => g.items).map((it) => ({ id: it.id, n: numbers.get(it.id) ?? '', state: isAnswered(responses[it.id]) ? ('done' as const) : timeUp ? ('locked' as const) : ('todo' as const) })),
   }));
   const unanswered = total - answered;
-  const warn = remaining != null && remaining < 60_000 ? 'text-destructive' : remaining != null && remaining < 5 * 60_000 ? 'text-warning' : 'text-muted-foreground';
   const totalScore = sections.reduce((sum, s) => sum + s.score, 0);
   const locked = timeUp || submitting;
 
@@ -243,7 +277,7 @@ export const ExamAnswering: React.FC<ExamAnsweringProps> = ({ paper, attempt, on
       responses={responses}
       onChange={setResponse}
       disabled={locked}
-      speakBusy={speakBusy != null}
+      speakBusyId={speakBusy}
       onSpeakBusyChange={onSpeakBusyChange}
     />
   );
@@ -275,8 +309,9 @@ export const ExamAnswering: React.FC<ExamAnsweringProps> = ({ paper, attempt, on
                     passage={passage}
                     plays={plays}
                     used={playsUsed[passage.id] ?? 0}
-                    onUse={() => setPlaysUsed((p) => ({ ...p, [passage.id]: (p[passage.id] ?? 0) + 1 }))}
-                    onRefund={() => setPlaysUsed((p) => ({ ...p, [passage.id]: Math.max(0, (p[passage.id] ?? 0) - 1) }))}
+                    onUse={() => changePlays(passage.id, 1)}
+                    onRefund={() => changePlays(passage.id, -1)}
+                    disabled={locked}
                   />
                 </div>
                 {block.groups.map(groupView(s.title))}
@@ -312,12 +347,7 @@ export const ExamAnswering: React.FC<ExamAnsweringProps> = ({ paper, attempt, on
           <span className="truncate text-muted-foreground">{section.title}</span>
         </div>
       }
-      right={
-        <span className={cn('inline-flex items-center gap-1.5 text-sm tabular-nums', warn)} title={remaining != null ? '剩余时间' : '已用时间'}>
-          {exiting ? <Loader2 className="size-4 animate-spin" /> : <Clock className="size-4" />}
-          {formatDuration(remaining ?? elapsed, 'clock')}
-        </span>
-      }
+      right={<ExamClock elapsed={totalElapsed} limitSec={limitMs != null ? limitMs / 1000 : null} busy={exiting} onTimeUp={markTimeUp} />}
     >
       <div className="mx-auto grid w-full max-w-[1400px] grid-cols-[minmax(0,1fr)_15rem] items-start gap-x-6 px-8 py-6">
         <div className="flex min-w-0 flex-col gap-10">

@@ -126,19 +126,31 @@ const markers = (text: string) => [...text.matchAll(/\[\[\s*(\d+)\s*\]\]/g)].map
 const wordCount = (text: string) => text.trim().split(/\s+/).filter(Boolean).length;
 const distinct = (xs: string[]) => new Set(xs.map(x => x.trim().toLowerCase())).size === xs.length;
 
+/** 评分维度：1–6 个，有名字、不重名，每个满分大于 0（与 Rust exam::validate 一致） */
+function rubricProblems(rubric: { criteria: { name: string; max: number }[] }, at: string): string[] {
+  const p: string[] = [];
+  const criteria = rubric.criteria;
+  if (criteria.length < 1 || criteria.length > 6) p.push(`${at}：评分维度要 1–6 个`);
+  if (criteria.some(c => !c.name.trim())) p.push(`${at}：评分维度缺少 name`);
+  else if (!distinct(criteria.map(c => c.name))) p.push(`${at}：评分维度的 name 不能重复`);
+  if (criteria.some(c => !(c.max > 0))) p.push(`${at}：每个评分维度的满分要大于 0`);
+  return p;
+}
+
 /** 题组参数本身（规划与出题共用） */
 export function paramsProblems(params: ParamsT, count: number, at: string, planning: boolean): string[] {
   const p: string[] = [];
   switch (params.prototype) {
     case "select": {
       const options = params.options ?? [];
-      if (options.length > 0 && (options.length < 2 || options.length > 8 || !distinct(options))) p.push(`${at}：共用选项要 2–8 个且不重复`);
+      if (options.length > 0 && (options.length < 2 || options.length > 8 || !distinct(options) || options.some(o => !o.trim()))) p.push(`${at}：共用选项要 2–8 个，不能为空或重复`);
       break;
     }
     case "match": {
       const bank = params.bank ?? [];
       if (!planning && bank.length < 2) p.push(`${at}：选项池 bank 至少 2 个选项`);
       if (bank.length > 26) p.push(`${at}：选项池最多 26 个`);
+      if (bank.some(b => !b.key.trim() || !b.text.trim())) p.push(`${at}：选项池的选项缺少 key 或 text`);
       if (bank.length > 0 && !distinct(bank.map(b => b.key))) p.push(`${at}：选项池的 key 重复`);
       if (bank.length > 0 && !params.reuse && count > bank.length) p.push(`${at}：选项不能重复使用时，条目不能比选项多`);
       break;
@@ -146,7 +158,7 @@ export function paramsProblems(params: ParamsT, count: number, at: string, plann
     case "fill": {
       if (params.maxWords != null && (params.maxWords < 1 || params.maxWords > 10)) p.push(`${at}：maxWords 要在 1–10 之间`);
       const bank = params.bank ?? [];
-      if (bank.length > 0 && (bank.length < 2 || !distinct(bank))) p.push(`${at}：选词池要至少 2 个不重复的词`);
+      if (bank.length > 0 && (bank.length < 2 || bank.length > 40 || !distinct(bank) || bank.some(w => !w.trim()))) p.push(`${at}：选词池要 2–40 个不重复的词`);
       if (params.layout) {
         const m = markers(params.layout).sort((a, b) => a - b);
         const want = Array.from({ length: count }, (_, i) => i + 1);
@@ -155,39 +167,68 @@ export function paramsProblems(params: ParamsT, count: number, at: string, plann
       break;
     }
     case "write":
-      if (params.rubric.criteria.length < 1 || params.rubric.criteria.length > 6) p.push(`${at}：评分维度要 1–6 个`);
-      if (params.rubric.criteria.some(c => !(c.max > 0))) p.push(`${at}：每个评分维度的满分要大于 0`);
+      p.push(...rubricProblems(params.rubric, at));
+      if (params.minWords != null && params.maxWords != null && params.minWords > params.maxWords) p.push(`${at}：minWords 不能大于 maxWords`);
+      if (params.maxWords != null && (params.maxWords < 1 || params.maxWords > 3000)) p.push(`${at}：maxWords 要在 1–3000 之间`);
       break;
     case "speak":
       if (params.speakSec < 5 || params.speakSec > 600) p.push(`${at}：speakSec 要在 5–600 之间`);
       if (params.mode === "read_aloud" && params.speakSec > 30) p.push(`${at}：朗读题 speakSec 最多 30`);
-      if (params.mode === "respond" && !params.rubric) p.push(`${at}：回答题要有评分维度 rubric`);
+      if (params.prepSec != null && params.prepSec > 600) p.push(`${at}：prepSec 最多 600`);
+      if (params.rubric) p.push(...rubricProblems(params.rubric, at));
+      else if (params.mode === "respond") p.push(`${at}：回答题要有评分维度 rubric`);
       break;
   }
   return p;
 }
 
+/** 与 Rust exam::validate 的上限一致 */
+const MAX_SECTIONS = 12;
+const MAX_GROUPS_PER_SECTION = 20;
+const MAX_POINTS = 100;
+const MAX_TYPE_NAME_CHARS = 60;
+const MAX_TABLE_STEPS = 40;
+const MAX_PLAYS = 5;
+const MIN_TIME_LIMIT_SEC = 60;
+const MAX_TIME_LIMIT_SEC = 4 * 3600;
+
 export function planProblems(plan: PlanT): string[] {
   const p: string[] = [];
   if (!plan.understanding.trim()) p.push("缺少 understanding（你对这场考试的理解）");
   if (plan.sections.length === 0) p.push("至少要有一个部分");
+  if (plan.sections.length > MAX_SECTIONS) p.push(`最多 ${MAX_SECTIONS} 个部分（现在 ${plan.sections.length} 个）`);
   const briefs = new Map<string, string>();
   plan.sections.forEach((s, i) => {
     const sat = `第 ${i + 1} 部分「${s.title}」`;
+    if (!s.title.trim()) p.push(`第 ${i + 1} 部分缺少 title`);
+    if (s.timeLimitSec != null && (s.timeLimitSec < MIN_TIME_LIMIT_SEC || s.timeLimitSec > MAX_TIME_LIMIT_SEC)) {
+      p.push(`${sat}：timeLimitSec 要在 ${MIN_TIME_LIMIT_SEC}–${MAX_TIME_LIMIT_SEC} 秒之间（1 分钟到 4 小时）`);
+    }
     if (s.groups.length === 0) p.push(`${sat}：至少要有一组题`);
+    if (s.groups.length > MAX_GROUPS_PER_SECTION) p.push(`${sat}：最多 ${MAX_GROUPS_PER_SECTION} 组题`);
+    if (s.conversion?.kind === "linear" && !(s.conversion.max > 0)) p.push(`${sat}：conversion 的 max 要大于 0`);
     if (s.conversion?.kind === "table") {
       const steps = s.conversion.steps;
-      if (steps.length === 0 || steps[steps.length - 1].min !== 0) p.push(`${sat}：换算表最后一档的 min 要是 0`);
-      if (steps.some((st, k) => k > 0 && st.min >= steps[k - 1].min)) p.push(`${sat}：换算表的 min 要从高到低`);
+      if (steps.length === 0 || steps.length > MAX_TABLE_STEPS) p.push(`${sat}：换算表要有 1–${MAX_TABLE_STEPS} 档`);
+      else {
+        if (steps.some(st => !(st.min >= 0 && st.min <= 1))) p.push(`${sat}：换算表的 min 是得分率，要在 0 到 1 之间`);
+        if (steps[steps.length - 1].min !== 0) p.push(`${sat}：换算表最后一档的 min 要是 0`);
+        if (steps.some((st, k) => k > 0 && st.min >= steps[k - 1].min)) p.push(`${sat}：换算表的 min 要从高到低、不能重复`);
+        if (steps.some((st, k) => k > 0 && st.value > steps[k - 1].value)) p.push(`${sat}：换算表的 value 不能随 min 降低而变高`);
+      }
     }
     s.groups.forEach((g, j) => {
       const at = `${sat}第 ${j + 1} 组「${g.typeName}」`;
       if (!g.typeName.trim()) p.push(`${at}：缺少 typeName`);
+      else if ([...g.typeName.trim()].length > MAX_TYPE_NAME_CHARS) p.push(`${at}：typeName 最多 ${MAX_TYPE_NAME_CHARS} 个字，写题型的短名称`);
       if (g.count < 1 || g.count > 60) p.push(`${at}：count 要在 1–60 之间`);
-      if (!(g.points > 0)) p.push(`${at}：points 要大于 0`);
+      if (!(g.points > 0) || g.points > MAX_POINTS) p.push(`${at}：points 要大于 0、不超过 ${MAX_POINTS}`);
       if (!PROTOTYPES.includes(g.params.prototype)) p.push(`${at}：未知的原型`);
       if ((s.skill === "speaking") !== (g.params.prototype === "speak")) p.push(`${at}：口头作答只能放在口语部分，口语部分也只能是口头作答`);
-      if (g.plays != null && s.skill !== "listening") p.push(`${at}：plays 只用于听力部分`);
+      if (g.plays != null) {
+        if (s.skill !== "listening") p.push(`${at}：plays 只用于听力部分`);
+        else if (g.plays < 1 || g.plays > MAX_PLAYS) p.push(`${at}：plays 要在 1–${MAX_PLAYS} 之间`);
+      }
       if (s.skill === "listening" && g.material.source === "none") p.push(`${at}：听力题组要有材料`);
       if (g.material.source === "passage" && g.material.passageId == null) p.push(`${at}：material 缺少 passageId`);
       if (g.material.source === "word_book" && g.material.bookId == null) p.push(`${at}：material 缺少 bookId`);
@@ -206,7 +247,15 @@ export function planProblems(plan: PlanT): string[] {
     const key = g.material.source === "new_passage" ? g.material.key?.trim() : undefined;
     if (key && !briefs.has(key)) p.push(`新文章「${key}」没有一组写了 brief`);
   }));
-  if (plan.scale?.aggregate.kind === "average" && plan.sections.some(s => !s.conversion)) p.push("scale 取平均时每个部分都要有 conversion");
+  if (plan.scale) {
+    if (!plan.scale.label.trim()) p.push("scale 缺少 label（参考分的名字）");
+    const agg = plan.scale.aggregate;
+    if (agg.kind === "average") {
+      if (agg.roundTo != null && !(agg.roundTo > 0)) p.push("scale 的 roundTo（取整单位）要大于 0");
+      if (plan.sections.some(s => !s.conversion)) p.push("scale 取平均时每个部分都要有 conversion");
+    }
+    if (agg.kind === "linear" && !(agg.max > 0)) p.push("scale 的 max 要大于 0");
+  }
   return p;
 }
 
@@ -483,6 +532,7 @@ export const submitExamItemsTool = defineTool({
 // ==================== submit_exam_grade ====================
 
 const ExamGradeParams = Type.Object({
+  expected_count: Type.Integer({ description: "copy of the number of answers to grade, given in the user message" }),
   grades: Type.Array(
     Type.Object({
       index: Type.Integer({ description: "the answer number from the user message, starting at 1" }),
@@ -493,6 +543,30 @@ const ExamGradeParams = Type.Object({
   ),
 });
 
+type GradeT = Static<typeof ExamGradeParams>;
+
+/** 评分：题号正好覆盖 1..expected_count、不重复，每题有分数和评语 */
+export function gradeProblems(sub: GradeT): string[] {
+  const p: string[] = [];
+  const n = sub.expected_count;
+  if (!(n >= 1)) p.push("expected_count 要照抄用户消息里要评的答案数");
+  if (sub.grades.length === 0) p.push("grades 为空");
+  const seen = new Set<number>();
+  sub.grades.forEach(g => {
+    if (seen.has(g.index)) p.push(`第 ${g.index} 题评了不止一次，每题只交一条`);
+    seen.add(g.index);
+    if (n >= 1 && (g.index < 1 || g.index > n)) p.push(`没有第 ${g.index} 题：index 要在 1–${n} 之间`);
+    if (g.criteria.length === 0) p.push(`第 ${g.index} 题缺少 criteria`);
+    if (g.criteria.some(c => !(c.score >= 0))) p.push(`第 ${g.index} 题的分数不能为负`);
+    if (!g.comment.trim()) p.push(`第 ${g.index} 题缺少 comment`);
+  });
+  if (n >= 1) {
+    const missing = Array.from({ length: n }, (_, i) => i + 1).filter(i => !seen.has(i));
+    if (missing.length > 0) p.push(`漏评了第 ${missing.join("、")} 题：要评全部 ${n} 题`);
+  }
+  return p;
+}
+
 export const submitExamGradeTool = defineTool({
   name: "submit_exam_grade",
   label: "提交评分",
@@ -500,13 +574,7 @@ export const submitExamGradeTool = defineTool({
   parameters: ExamGradeParams,
   prepareArguments: (args: unknown) => normalizeExamArgs(args) as never,
   async execute(_toolCallId, params) {
-    const p: string[] = [];
-    if (params.grades.length === 0) p.push("grades 为空");
-    params.grades.forEach(g => {
-      if (g.criteria.length === 0) p.push(`第 ${g.index} 题缺少 criteria`);
-      if (g.criteria.some(c => !(c.score >= 0))) p.push(`第 ${g.index} 题的分数不能为负`);
-      if (!g.comment.trim()) p.push(`第 ${g.index} 题缺少 comment`);
-    });
+    const p = gradeProblems(params);
     if (p.length > 0) fail(p);
     return { content: [{ type: "text", text: "Accepted." }], details: params, terminate: true };
   },
@@ -570,6 +638,7 @@ const LayoutSection = Type.Object({
   skill: SkillLit,
   title: Type.String({ description: "section heading copied as printed" }),
   instructions: Type.Optional(Type.String({ description: "the section's own printed instructions (one or two sentences), copied exactly; null if none. Never put study notes, word tables or grammar summaries here — they are not part of the exam" })),
+  handout: Type.Optional(Type.Boolean({ description: "true only if the text in instructions is a handout (word list, grammar summary, study notes) rather than how to answer this section; it is then left out. false or omitted otherwise" })),
   timeLimitSec: Type.Optional(Type.Union([Type.Integer(), Type.Null()], { description: "only if a time is printed for this section" })),
   groups: Type.Array(LayoutGroup),
 });

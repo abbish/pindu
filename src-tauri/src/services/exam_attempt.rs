@@ -196,11 +196,13 @@ impl ExamAttemptService {
             .collect();
         let section_ids: Vec<String> = exam.sections.iter().map(|s| s.id.to_string()).collect();
         let mut tx = self.repo.begin().await?;
+        let mut skipped: Vec<Id> = Vec::new();
         for r in &request.responses {
+            // 题目在考试中途被换掉（重新出题 / 重录）：这道的作答存不了，跳过它，其余照存；
+            // 整批报错的话界面会一直重试，之后的作答全都存不上
             let Some(prototype) = items.get(&r.item_id) else {
-                return Err(AppError::ValidationError(
-                    "试卷里没有这道题，可能已经改过题；请重新打开试卷".to_string(),
-                ));
+                skipped.push(r.item_id);
+                continue;
             };
             match &r.response {
                 Some(response) => {
@@ -233,24 +235,50 @@ impl ExamAttemptService {
             .or(attempt.current_section);
         ExamAttemptRepository::update_progress_conn(&mut tx, attempt.id, &elapsed, current).await?;
         tx.commit().await?;
+        if !skipped.is_empty() {
+            self.logger.warn(
+                "EXAM",
+                &format!(
+                    "作答 {} 有 {} 道题已不在试卷里（可能改过题），这几道的作答没有保存",
+                    attempt.id,
+                    skipped.len()
+                ),
+                Some(&format!("item_ids: {skipped:?}")),
+            );
+        }
         Ok(())
     }
 
     /// 交卷：客观题当场判分；有书面 / 口头作答时成绩等评分任务（返回值里 status 为 submitted）
+    #[cfg(test)]
     pub async fn submit(&self, attempt_id: Id) -> AppResult<ExamAttempt> {
+        Ok(self.submit_once(attempt_id).await?.0)
+    }
+
+    /// 交卷；第二个值是不是这一次交上的。已经交过卷（含两次交卷同时到达时后到的那次）
+    /// 不再判分，直接返回现在的结果，调用方据此决定要不要开评分任务
+    pub async fn submit_once(&self, attempt_id: Id) -> AppResult<(ExamAttempt, bool)> {
         let attempt = self.attempt_row(attempt_id).await?;
         if attempt.status != "in_progress" {
-            return self.get(attempt_id).await;
+            return Ok((self.get(attempt_id).await?, false));
         }
         let exam = self.exams().get(attempt.exam_id).await?;
-        let responses: HashMap<Id, ItemResponse> = self
-            .repo
-            .responses(attempt_id)
-            .await?
-            .into_iter()
-            .map(|r| (r.item_id, r.response))
-            .collect();
         let mut tx = self.repo.begin().await?;
+        // 先在事务里把状态改成已交卷（同时只有一个能改到），再读作答判分：判分用的就是交卷那一刻的作答
+        if !ExamAttemptRepository::mark_submitted_conn(&mut tx, attempt_id).await? {
+            tx.rollback().await?;
+            self.logger.info(
+                "EXAM",
+                &format!("作答 {attempt_id} 已经交过卷，不再重复判分"),
+            );
+            return Ok((self.get(attempt_id).await?, false));
+        }
+        let responses: HashMap<Id, ItemResponse> =
+            ExamAttemptRepository::responses_conn(&mut tx, attempt_id)
+                .await?
+                .into_iter()
+                .map(|r| (r.item_id, r.response))
+                .collect();
         let mut subjective = 0usize;
         for g in exam.sections.iter().flat_map(|s| &s.groups) {
             for item in &g.items {
@@ -279,7 +307,6 @@ impl ExamAttemptService {
                 }
             }
         }
-        ExamAttemptRepository::mark_submitted_conn(&mut tx, attempt_id).await?;
         tx.commit().await?;
         self.logger.info(
             "EXAM",
@@ -289,7 +316,17 @@ impl ExamAttemptService {
             ),
         );
         self.recompute(attempt_id, subjective == 0, None).await?;
-        self.get(attempt_id).await
+        Ok((self.get(attempt_id).await?, true))
+    }
+
+    /// 重新评分前：要已经交卷
+    pub async fn ensure_submitted(&self, attempt_id: Id) -> AppResult<()> {
+        if self.attempt_row(attempt_id).await?.status == "in_progress" {
+            return Err(AppError::ValidationError(
+                "这次考试还没交卷，交卷后才能评分".to_string(),
+            ));
+        }
+        Ok(())
     }
 
     /// 按逐题得分重算成绩与参考分；`graded` 为真时成绩已出

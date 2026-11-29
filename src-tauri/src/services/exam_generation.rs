@@ -32,6 +32,8 @@ pub const FEEDBACK_MAX: usize = 1000;
 const BOOK_WORDS: i64 = 60;
 /// 小题不合格时最多重出几次
 const ITEM_RETRIES: usize = 1;
+/// 规划没通过 Rust 校验时最多重交几次
+const PLAN_RETRIES: usize = 1;
 
 /// `submit_exam_plan` 的参数
 #[derive(Debug, Deserialize)]
@@ -224,47 +226,69 @@ impl ExamGenerationService {
         };
         let profile = PromptProfileService::load(&self.pool).await?;
         let model = self.model().await?;
-        let message = exam_tasks::plan_message(
-            &exam.direction,
-            &self.materials_text(&exam).await?,
-            previous.as_deref().map(|p| (p, feedback.unwrap_or(""))),
-            &exam_tasks::prototypes_text(&prototypes()),
-        );
-        let details = exam_tasks::run_submit(
-            paths,
-            &exam_tasks::exam_plan_task(&profile),
-            &model,
-            &message,
-            "submit_exam_plan",
-            &self.logger,
-            &cancelled,
-            "没有规划出试卷结构，请再试一次",
-        )
-        .await?;
-        stop_if_cancelled(&cancelled)?;
-        let submission: PlanSubmission = serde_json::from_value(details)
-            .map_err(|e| AppError::ExternalServiceError(format!("规划的格式不对：{e}")))?;
-        let mut outline = ExamOutline {
-            sections: submission.sections,
-            scale: submission.scale,
-        };
-        fill_shared_briefs(&mut outline);
-        merge_single_group_notes(&mut outline);
-        tidy_section_titles(&mut outline);
-        let problems = validate_outline(&outline);
-        if !problems.is_empty() {
+        let materials = self.materials_text(&exam).await?;
+        let prototypes_text = exam_tasks::prototypes_text(&prototypes());
+        // 工具校验过一遍；Rust 校验（`exam::validate`）仍不过时把问题交回模型重交，和出题一样
+        let mut problems = String::new();
+        let mut planned = None;
+        for attempt in 0..=PLAN_RETRIES {
+            let message = exam_tasks::plan_message(
+                &exam.direction,
+                &materials,
+                previous.as_deref().map(|p| (p, feedback.unwrap_or(""))),
+                &prototypes_text,
+                &problems,
+            );
+            let details = exam_tasks::run_submit(
+                paths,
+                &exam_tasks::exam_plan_task(&profile),
+                &model,
+                &message,
+                "submit_exam_plan",
+                &self.logger,
+                &cancelled,
+                "没有规划出试卷结构，请再试一次",
+            )
+            .await?;
+            stop_if_cancelled(&cancelled)?;
+            let submission: PlanSubmission = match serde_json::from_value(details) {
+                Ok(s) => s,
+                Err(e) => {
+                    problems = format!("提交的格式不对：{e}");
+                    continue;
+                }
+            };
+            let mut outline = ExamOutline {
+                sections: submission.sections,
+                scale: submission.scale,
+            };
+            fill_shared_briefs(&mut outline);
+            merge_single_group_notes(&mut outline);
+            tidy_section_titles(&mut outline);
+            let found = validate_outline(&outline);
+            if found.is_empty() {
+                planned = Some((outline, submission.understanding, submission.title));
+                break;
+            }
+            self.logger.warn(
+                "EXAM",
+                &format!("试卷 {exam_id} 的规划没通过校验（第 {} 次）", attempt + 1),
+                Some(&found.join("；")),
+            );
+            problems = found.join("\n");
+        }
+        let Some((outline, understanding, title)) = planned else {
             return Err(AppError::ExternalServiceError(format!(
                 "规划的结构有问题：{}",
-                problems.join("；")
+                problems.lines().collect::<Vec<_>>().join("；")
             )));
-        }
+        };
         self.exams()
             .save_outline(&SaveExamOutlineRequest { exam_id, outline })
             .await?;
         // 名字还是默认的（没自己改过）时用规划起的
         let default_title = crate::services::exam::default_title(&exam.direction);
-        let title = submission
-            .title
+        let title = title
             .as_deref()
             .map(str::trim)
             .filter(|t| !t.is_empty() && t.chars().count() <= crate::services::exam::TITLE_MAX)
@@ -273,7 +297,7 @@ impl ExamGenerationService {
         ExamRepository::set_plan_meta_conn(
             &mut tx,
             exam_id,
-            submission.understanding.trim(),
+            understanding.trim(),
             Some(model.display_name.as_str()),
             title,
         )

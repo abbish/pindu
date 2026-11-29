@@ -165,12 +165,40 @@ pub fn start_job(app: &AppHandle, attempt_id: Id) -> AppResult<String> {
         )),
     };
     let jobs = app.state::<Jobs>();
+    // 同一次作答已经在评分：不再开第二个（两边会同时写逐题得分）
+    let grading = jobs.list().into_iter().any(|j| {
+        j.kind == "exam_grade"
+            && matches!(
+                j.status,
+                crate::jobs::JobStatus::Queued | crate::jobs::JobStatus::Running
+            )
+            && j.link
+                .as_ref()
+                .and_then(|l| l.params.get("attemptId"))
+                .and_then(|v| v.as_i64())
+                == Some(attempt_id)
+    });
+    if grading {
+        return Err(AppError::ValidationError(
+            "这次考试正在评分，等评完再重新评分".to_string(),
+        ));
+    }
     Ok(jobs.spawn(spec, move |ctx| async move {
         let grader = ExamGradingService::new(pool.clone(), logger.clone());
         if let Err(e) = grader
             .grade(attempt_id, &paths, &data, || ctx.is_cancelled())
             .await
         {
+            // 没交卷（或已被删掉）的作答不出成绩：出成绩会把它标成已评分
+            let submitted = ExamAttemptRepository::new(pool.clone())
+                .find(attempt_id)
+                .await
+                .ok()
+                .flatten()
+                .is_some_and(|a| a.status != "in_progress");
+            if !submitted {
+                return Err(e);
+            }
             // 不管哪一步出错（含取消）都要出成绩：没评上的按 0 分记、写明原因，可以重新评分；
             // 不能让这次作答一直停在「评分中」
             let reason = if ctx.is_cancelled() {
@@ -213,6 +241,8 @@ struct CriterionEntry {
 
 #[derive(Debug, Deserialize)]
 struct GradeSubmission {
+    #[serde(default)]
+    expected_count: Option<usize>,
     grades: Vec<GradeEntry>,
 }
 
@@ -498,7 +528,7 @@ impl ExamGradingService {
             paths,
             &exam_tasks::exam_grade_task(&profile),
             &model,
-            &exam_tasks::grade_message(exam_style, &answers.join("\n\n")),
+            &exam_tasks::grade_message(exam_style, items.len(), &answers.join("\n\n")),
             "submit_exam_grade",
             &self.logger,
             cancelled,
@@ -507,6 +537,18 @@ impl ExamGradingService {
         .await?;
         let sub: GradeSubmission = serde_json::from_value(details)
             .map_err(|e| AppError::ExternalServiceError(format!("评分的格式不对：{e}")))?;
+        // 工具按 expected_count 核对过题号；模型抄错题数时，题号对不上的题不采用（按 0 分记，可以重新评分）
+        if sub.expected_count != Some(items.len()) {
+            self.logger.warn(
+                "EXAM",
+                "评分提交的题数和要评的不一样",
+                Some(&format!(
+                    "要评 {} 题，expected_count {:?}",
+                    items.len(),
+                    sub.expected_count
+                )),
+            );
+        }
         Ok(sub.grades)
     }
 

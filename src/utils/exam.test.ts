@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { examFacts, examStatusText, formatExamDuration, formatScore } from './exam.ts';
+import { examFacts, examStatusText, formatExamDuration, formatScore, hasOpenAttempt } from './exam.ts';
 
 test('时长按分钟与小时写', () => {
   assert.equal(formatExamDuration(null), '');
@@ -25,4 +25,15 @@ test('摘要与状态', () => {
   assert.equal(examStatusText({ status: 'draft', pendingGroups: 1, sectionCount: 3, origin: 'transcribed' }), '1 组待录入');
   assert.equal(examStatusText({ status: 'draft', pendingGroups: 0, sectionCount: 0, origin: 'transcribed' }), '录入中');
   assert.equal(examStatusText({ status: 'ready', pendingGroups: 0, sectionCount: 3, origin: 'transcribed' }), '已完成');
+});
+
+test('没交卷的作答只看同一个计划里的', () => {
+  const list = [
+    { status: 'graded' as const, planId: 3 },
+    { status: 'in_progress' as const, planId: null },
+  ];
+  assert.equal(hasOpenAttempt(list, 3), false);
+  assert.equal(hasOpenAttempt(list, null), true);
+  assert.equal(hasOpenAttempt([...list, { status: 'in_progress' as const, planId: 3 }], 3), true);
+  assert.equal(hasOpenAttempt([{ status: 'submitted' as const, planId: 3 }], 3), false);
 });

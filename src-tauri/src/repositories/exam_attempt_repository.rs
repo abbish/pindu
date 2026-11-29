@@ -241,16 +241,21 @@ impl ExamAttemptRepository {
         Ok(())
     }
 
-    /// 交卷：记下交卷时刻与当时的状态
-    pub async fn mark_submitted_conn(conn: &mut SqliteConnection, attempt_id: Id) -> AppResult<()> {
-        sqlx::query(
+    /// 交卷：记下交卷时刻与当时的状态。只改还没交卷的；返回是不是这一次交上的
+    /// （false：已经交过卷，或者作答不存在）
+    pub async fn mark_submitted_conn(
+        conn: &mut SqliteConnection,
+        attempt_id: Id,
+    ) -> AppResult<bool> {
+        let affected = sqlx::query(
             "UPDATE exam_attempts SET status = 'submitted', submitted_at = ? WHERE id = ? AND status = 'in_progress'",
         )
         .bind(crate::time::now_utc())
         .bind(attempt_id)
         .execute(&mut *conn)
-        .await?;
-        Ok(())
+        .await?
+        .rows_affected();
+        Ok(affected == 1)
     }
 
     /// 写成绩；`graded` 为真时成绩已出（记评分完成时刻）

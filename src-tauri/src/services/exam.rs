@@ -434,6 +434,38 @@ impl ExamService {
         let current = self.get(request.exam_id).await?;
         let current_groups: Vec<&ExamGroupDetail> =
             current.sections.iter().flat_map(|s| &s.groups).collect();
+        let existing_of = |group: &OutlineGroup| {
+            group
+                .id
+                .and_then(|id| current_groups.iter().find(|g| g.group.id == Some(id)))
+                .copied()
+        };
+        // 考过的试卷：新加的题组会让满分变了、以前的成绩对不上（和复制题组进来一样不允许）
+        let adds_group = outline
+            .sections
+            .iter()
+            .flat_map(|s| &s.groups)
+            .any(|g| existing_of(g).is_none());
+        if adds_group && self.repo.exam_answered(request.exam_id).await? {
+            return Err(AppError::ValidationError(
+                "这份试卷已经考过，加题会让以前的成绩对不上。可以用「照这份的结构新建…」另出一份再加".to_string(),
+            ));
+        }
+        // 保留下来的题组改了分值或参数：已交卷的成绩要按新的重算（评分中改，评完的分会按旧的算）
+        let rescored: Vec<(Id, f64)> = outline
+            .sections
+            .iter()
+            .flat_map(|s| &s.groups)
+            .filter_map(|g| {
+                let old = existing_of(g)?;
+                let changed = (old.group.points - g.points).abs() > f64::EPSILON
+                    || old.group.params != g.params;
+                changed.then(|| (old.group.id.unwrap_or_default(), old.group.points))
+            })
+            .collect();
+        if !rescored.is_empty() && self.repo.exam_grading(request.exam_id).await? {
+            return Err(AppError::ValidationError(GRADING_IN_PROGRESS.to_string()));
+        }
 
         let mut tx = self.repo.begin().await?;
         let mut kept_sections = Vec::new();
@@ -455,10 +487,7 @@ impl ExamService {
             };
             kept_sections.push(section_id);
             for (gi, group) in section.groups.iter().enumerate() {
-                let existing = group
-                    .id
-                    .and_then(|id| current_groups.iter().find(|g| g.group.id == Some(id)));
-                match existing {
+                match existing_of(group) {
                     Some(old) => {
                         let id = old.group.id.unwrap_or_default();
                         let items = drafts_of(old);
@@ -496,6 +525,14 @@ impl ExamService {
         tx.commit().await?;
         // 还没定考试时长：照各部分的限时定下（AI 规划或原卷上印着的），之后学习者可以改
         self.repo.fill_time_limit(request.exam_id).await?;
+        if !rescored.is_empty() {
+            let attempts = ExamAttemptService::new(self.pool.clone(), self.logger.clone());
+            for (group_id, old_points) in &rescored {
+                attempts
+                    .regrade_group(request.exam_id, *group_id, *old_points)
+                    .await?;
+            }
+        }
         self.logger.info(
             "EXAM",
             &format!(
@@ -897,6 +934,14 @@ impl ExamService {
                 .await?;
         }
         self.get(exam_id).await
+    }
+
+    /// 题组属于哪份试卷
+    pub async fn exam_of_group(&self, group_id: Id) -> AppResult<Id> {
+        self.repo
+            .group_exam(group_id)
+            .await?
+            .ok_or_else(|| AppError::NotFound("题组不存在，可能已被删除".to_string()))
     }
 
     /// 删一组题；部分里没题了连同部分删掉

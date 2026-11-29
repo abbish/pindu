@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { BarChart3, MoreHorizontal, Play, X } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -8,6 +8,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { cn } from '@/lib/utils';
 import { formatDate, formatWeekday } from '@/utils/datetime';
 import { PLAN_EXAM_STATUS, canTakePlanExam } from '@/utils/examDisplay';
+import { hasOpenAttempt } from '@/utils/exam';
+import { examService } from '@/services/examService';
 import type { PlanExamTask } from '@/types/exam';
 
 export interface PlanExamsViewProps {
@@ -32,6 +34,28 @@ export interface PlanExamsViewProps {
 export const PlanExamsView: React.FC<PlanExamsViewProps> = ({ items, editable, onOpenExam, onStart, onViewResult, onRemove }) => {
   const [removing, setRemoving] = useState<number | null>(null);
   const done = items.filter((i) => i.status === 'completed').length;
+
+  // 考到一半离开的（有没交卷的作答）：按钮写「继续考试」。读不到就照常写「开始考试」
+  const [resumable, setResumable] = useState<Set<number>>(() => new Set());
+  const pendingKey = items
+    .filter((i) => i.status !== 'completed')
+    .map((i) => `${i.id}:${i.examId}:${i.planId}`)
+    .join(',');
+  useEffect(() => {
+    const pending = items.filter((i) => i.status !== 'completed');
+    if (pending.length === 0) return setResumable(new Set());
+    let alive = true;
+    const examIds = [...new Set(pending.map((i) => i.examId))];
+    void Promise.all(examIds.map((id) => examService.getAttempts(id))).then((results) => {
+      if (!alive) return;
+      const byExam = new Map(examIds.map((id, k) => [id, results[k].success ? results[k].data : []]));
+      setResumable(new Set(pending.filter((i) => hasOpenAttempt(byExam.get(i.examId) ?? [], i.planId)).map((i) => i.id)));
+    });
+    return () => {
+      alive = false;
+    };
+    // 只在要考的场次变了时重读
+  }, [pendingKey]);
 
   return (
     <section className="space-y-3">
@@ -83,7 +107,7 @@ export const PlanExamsView: React.FC<PlanExamsViewProps> = ({ items, editable, o
                         canTake && (
                           <Button size="sm" onClick={() => onStart(item)}>
                             <Play />
-                            开始考试
+                            {resumable.has(item.id) ? '继续考试' : '开始考试'}
                           </Button>
                         )
                       )}

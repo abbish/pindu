@@ -80,8 +80,9 @@ pub async fn submit_exam_attempt(app: AppHandle, attempt_id: i64) -> AppResult<E
         Some(&format!("attempt_id: {attempt_id}")),
     );
     let result = async {
-        let attempt = attempts(&app).submit(attempt_id).await?;
-        if attempt.brief.status == "submitted" {
+        // 只有这一次真的交上卷的才开评分（同时点两次交卷时，后一次直接拿结果）
+        let (attempt, newly) = attempts(&app).submit_once(attempt_id).await?;
+        if newly && attempt.brief.status == "submitted" {
             // 交卷已经生效：评分开不起来也不能让交卷报错（前端会以为没交上），出成绩并写明原因，可以重新评分
             if let Err(e) = crate::services::exam_grading::start_job(&app, attempt_id) {
                 logger.warn(
@@ -114,7 +115,7 @@ pub async fn regrade_exam_attempt(app: AppHandle, attempt_id: i64) -> AppResult<
         Some(&format!("attempt_id: {attempt_id}")),
     );
     let result = async {
-        attempts(&app).get(attempt_id).await?;
+        attempts(&app).ensure_submitted(attempt_id).await?;
         crate::services::exam_grading::start_job(&app, attempt_id)
     }
     .await;

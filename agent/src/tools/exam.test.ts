@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fixPrototypeNames, groupCheckProblems, groupCopyProblems, inferParamsPrototype, itemsProblems, layoutProblems, normalizeExamArgs, paramsShapeProblems, planProblems } from './exam.ts';
+import { fixPrototypeNames, gradeProblems, groupCheckProblems, groupCopyProblems, inferParamsPrototype, itemsProblems, layoutProblems, normalizeExamArgs, paramsShapeProblems, planProblems } from './exam.ts';
 
 type Plan = Parameters<typeof planProblems>[0];
 type Items = Parameters<typeof itemsProblems>[0];
@@ -247,4 +247,47 @@ test('核对一组：全对不带 copy；改了要写改了什么和改好的整
   const dup = copy();
   dup.items[1].label = '3';
   assert.ok(groupCheckProblems({ verdict: 'fixed', fixes: ['x'], copy: dup }).some(x => x.startsWith('copy：') && x.includes('重复')));
+});
+test('规划：Rust 端的上限工具当场退回（限时、分值、播放次数、换算表、评分维度、题型名、部分与题组数量、参考分）', () => {
+  const p = plan();
+  const s = p.sections[0];
+  s.timeLimitSec = 30;
+  s.conversion = { kind: 'table', steps: [{ min: 1.5, value: 9 }, { min: 0, value: 1 }] };
+  s.groups[0].points = 150;
+  s.groups[0].typeName = 'x'.repeat(61);
+  p.sections.push({
+    skill: 'listening',
+    title: 'Listening',
+    conversion: { kind: 'linear', max: 9 },
+    groups: [{ typeName: 'Form completion', instructions: '', params: { prototype: 'fill' }, count: 3, points: 1, plays: 9, material: { source: 'new_passage', brief: 'a phone call' } }],
+  });
+  p.sections.push({
+    skill: 'writing',
+    title: 'Writing',
+    conversion: { kind: 'linear', max: 9 },
+    groups: [{ typeName: 'Task 1', instructions: '', params: { prototype: 'write', rubric: { criteria: [{ name: 'Task', max: 9 }, { name: ' task ', max: 9 }] } }, count: 1, points: 9, material: { source: 'none' } }],
+  });
+  p.scale = { label: ' ', aggregate: { kind: 'average', roundTo: 0 } };
+  const problems = planProblems(p).join('\n');
+  for (const want of [/timeLimitSec 要在 60–14400/, /points 要大于 0、不超过 100/, /typeName 最多 60 个字/, /plays 要在 1–5/, /得分率，要在 0 到 1/, /评分维度的 name 不能重复/, /scale 缺少 label/, /roundTo/]) {
+    assert.match(problems, want);
+  }
+  const many = plan();
+  many.scale = undefined;
+  many.sections = Array.from({ length: 13 }, () => ({ ...plan().sections[0], groups: Array.from({ length: 21 }, () => plan().sections[0].groups[1]) }));
+  const tooMany = planProblems(many).join('\n');
+  assert.match(tooMany, /最多 12 个部分/);
+  assert.match(tooMany, /最多 20 组题/);
+  const steps = plan();
+  steps.sections[0].conversion = { kind: 'table', steps: Array.from({ length: 41 }, (_, i) => ({ min: (40 - i) / 40, value: 40 - i })) };
+  assert.match(planProblems(steps).join('\n'), /换算表要有 1–40 档/);
+});
+
+test('评分：题号要正好是 1 到 expected_count，不重复、不漏', () => {
+  const g = (index: number) => ({ index, criteria: [{ name: 'Content', score: 3 }], comment: '写得清楚' });
+  assert.deepEqual(gradeProblems({ expected_count: 2, grades: [g(1), g(2)] }), []);
+  const bad = gradeProblems({ expected_count: 3, grades: [g(1), g(1), g(4)] }).join('\n');
+  assert.match(bad, /第 1 题评了不止一次/);
+  assert.match(bad, /没有第 4 题/);
+  assert.match(bad, /漏评了第 2、3 题/);
 });

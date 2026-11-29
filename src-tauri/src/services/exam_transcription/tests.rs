@@ -14,6 +14,7 @@ fn layout() -> Value {
                 "skill": "language",
                 "title": "Section I Vocabulary | 词汇",
                 "instructions": "| 单词 | 释义 |\n|---|---|\n| leather | 皮革 |",
+                "handout": true,
                 "groups": [{
                     "typeName": "单项选择",
                     "instructions": "Choose the best answer. / 选择最佳答案。",
@@ -82,7 +83,7 @@ fn layout_becomes_an_outline_without_adding_anything() {
     assert_eq!(outline.sections.len(), 3, "原卷几部分就几部分");
     let vocab = &outline.sections[0];
     assert_eq!(vocab.skill, Skill::Language);
-    // 放进说明的词汇表是讲义，不进试卷，录入说明里提一句
+    // 模型标成讲义的说明（词汇表）不进试卷，录入说明里提一句
     assert_eq!(vocab.instructions, None);
     assert!(notes.iter().any(|n| n == HANDOUT_NOTE));
     assert_eq!(vocab.groups[0].points, 1.0, "没印分值按 1 分");
@@ -676,23 +677,36 @@ fn material_title_drops_the_instructions() {
 }
 
 #[test]
-fn handout_never_becomes_section_instructions() {
-    // 真实试跑：模型把练习前面的词汇表、语法总结放进了部分说明
-    let table = "**Part A 课文词汇表**\n\n| 单词 | 音标 | 释义 |\n| --- | --- | --- |\n| Lian | /liːˈæn/ | 莉安 |";
-    assert!(is_handout(table));
-    let summary = "**Part B 语法总结**\n\n1. 被动语态\n\nam/is/are + past participle\n\n2. 主动与被动转换\n\nPeople make clothes from cotton.";
-    assert!(is_handout(summary));
-    assert!(is_handout("## Grammar notes\nbe + done"));
-    // 原卷印的一两句作答说明照留
-    assert!(!is_handout(
-        "Read the text and answer Questions 16–20. / 阅读以下短文并回答问题。"
-    ));
-    assert!(!is_handout("Choose the best answer.\n选择最佳答案。"));
-    // 回归（代码审查）：长、多行的正式说明不是讲义
-    let long = "第一部分 听力（共两节，满分 30 分）\n做题时，先将答案标在试卷上。\n第一节（共 5 小题；每小题 1.5 分，满分 7.5 分）\n听下面 5 段对话。每段对话后有一个小题，从题中所给的 A、B、C 三个选项中选出最佳选项。听完每段对话后，你都有 10 秒钟的时间来回答有关小题和阅读下一小题。每段对话仅读一遍。";
-    assert!(!is_handout(long));
-    assert!(!is_handout("Questions 1–5\nFor each question, choose the correct answer.\nYou will hear each conversation twice.\nLook at question 1."));
-    assert!(!is_handout("请在 **答题卡** 上作答"), "行内加粗不算标题");
+fn only_sections_the_model_marked_as_handout_lose_their_instructions() {
+    // 回归（代码审查）：以前按格式猜（表格、# 标题、单独一行的加粗标题），会把真正的作答说明当讲义丢掉。
+    // 现在只看模型标的 handout：标了才丢，没标（含旧格式）照留
+    let with = |instructions: &str, handout: Option<bool>| {
+        let mut v = layout();
+        v["sections"][0]["instructions"] = json!(instructions);
+        match handout {
+            Some(h) => v["sections"][0]["handout"] = json!(h),
+            None => {
+                v["sections"][0].as_object_mut().unwrap().remove("handout");
+            }
+        }
+        outline_from_layout(&parse_layout(v), 3).unwrap()
+    };
+    let table = "**Part A 课文词汇表**\n\n| 单词 | 释义 |\n| --- | --- |\n| Lian | 莉安 |";
+    let (outline, _, notes) = with(table, Some(true));
+    assert_eq!(outline.sections[0].instructions, None);
+    assert!(notes.iter().any(|n| n == HANDOUT_NOTE));
+    // 有表格、标题、加粗标题的正式说明，模型没标讲义就照留
+    let formal =
+        "## Part A 词汇\n**每小题 1 分，共 10 分**\n| 题号 | 1-5 | 6-10 |\n| --- | --- | --- |";
+    for handout in [Some(false), None] {
+        let (outline, _, notes) = with(formal, handout);
+        assert_eq!(
+            outline.sections[0].instructions.as_deref(),
+            Some(formal),
+            "{handout:?}"
+        );
+        assert!(!notes.iter().any(|n| n == HANDOUT_NOTE));
+    }
 }
 
 #[test]

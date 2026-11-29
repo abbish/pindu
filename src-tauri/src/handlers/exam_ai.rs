@@ -28,7 +28,7 @@ fn logger(app: &AppHandle) -> Arc<Logger> {
 }
 
 /// 同一份试卷已有在跑的规划 / 出题 / 样卷分析时不再提交（结构会被两边同时改）
-fn check_not_busy(app: &AppHandle, exam_id: i64) -> AppResult<()> {
+pub(crate) fn check_not_busy(app: &AppHandle, exam_id: i64) -> AppResult<()> {
     let busy = app.state::<Jobs>().list().into_iter().any(|j| {
         matches!(
             j.kind.as_str(),
@@ -45,7 +45,7 @@ fn check_not_busy(app: &AppHandle, exam_id: i64) -> AppResult<()> {
     });
     if busy {
         return Err(AppError::ValidationError(
-            "这份试卷正在规划或出题，等它完成或停止后再试".to_string(),
+            "这份试卷正在规划、出题或录入，等它完成或停止后再试".to_string(),
         ));
     }
     Ok(())
