@@ -35,7 +35,7 @@ description: 写一篇练习用的短文、把一段英文存成短文、给短�
 - 词汇：`mcp__pindu__set_passage_vocabulary`（add 的词要出现在正文里；remove 去掉）。
 - 题组：`mcp__pindu__get_question_set` 看题目和答案（可以和学习者一起讲题）；`rename_question_set` 改名。
 - 删除短文、题组：`mcp__pindu__delete_passage` / `mcp__pindu__delete_question_set`，界面会请学习者确认；没结束的计划还在用的删不了。
-- 练习成绩：总体看 `mcp__pindu__passage_results`；每一次作答（短文、场景片段、词汇本的词汇理解题，计划里做的和自由练习都在）看 `mcp__pindu__practice_records`，可按素材、题组、练习方式、来源筛，同时给出平均 / 最好 / 最近成绩、各题型正确率、词汇理解常错的词。
+- 练习成绩：总体看 `mcp__pindu__passage_results`；每一次作答（短文、场景片段、词汇本的词汇理解题，计划里做的和自由练习都在）看 `mcp__pindu__practice_records`，可按素材、题组、练习方式、来源、做完没做完筛（多的用 offset 翻页），同时给出平均 / 最好 / 最近成绩、各题型正确率、词汇理解常错的词。`awaitingGrade` 的那次开放题还没评出分，成绩只算了客观题。
 - 讲某一次哪里错了：`mcp__pindu__practice_attempt`（attemptId 来自 practice_records）逐题看学习者的答案和正确答案，挑错的讲清原因；想让学习者自己看那一次，用 `open_page` 的 `practice_attempt`，全部记录是 `practice_records`。
 - 短文里还不在词汇本的重点词：`mcp__pindu__passage_new_words`；收进词汇本：`mcp__pindu__add_passage_words_to_book`（后台做拼读分析，之后成为这篇短文关联词汇本的词汇）。只想读的时候点得开单词卡：`mcp__pindu__prepare_word_cards`。
 - 重新挑这篇的词汇：你读完正文自己挑（值得学、水平合适、和场景相关），用 `set_passage_vocabulary` 加 / 去。

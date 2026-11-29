@@ -468,7 +468,7 @@ impl PinduTools {
     }
 
     #[tool(
-        description = "Question set practice records (passages, scene clips and word books' vocab sets; in study plans and free practice): each attempt's date, score %, time, where it was done, unfinished ones first. Also stats for the same scope: average / best / latest score, accuracy per question type, words got wrong most in vocab sets. Use practice_attempt to go through one attempt question by question.",
+        description = "Question set practice records (passages, scene clips and word books' vocab sets; in study plans and free practice): each attempt's date, score %, time, where it was done, unfinished ones first (status filters; total + offset to page). Also stats for the same scope: average / best / latest score, accuracy per question type, words got wrong most in vocab sets. Use practice_attempt to go through one attempt question by question.",
         annotations(read_only_hint = true)
     )]
     async fn practice_records(
@@ -482,8 +482,9 @@ impl PinduTools {
             kind: args.kind.clone(),
             mode: args.mode.clone(),
             source: args.source.clone(),
+            status: args.status.clone(),
             limit: Some(args.limit.unwrap_or(10).clamp(1, 50)),
-            ..Default::default()
+            offset: args.offset.filter(|o| *o > 0),
         };
         // 统计与列表同一范围（素材种类、来源也跟着筛）
         let stats_query = crate::types::passage::PracticeStatsQuery {
@@ -511,6 +512,8 @@ impl PinduTools {
                         "plan": r.plan_name, "inPlan": r.plan_id.is_some(), "percent": r.percent.map(f64::round),
                         "objective": format!("{}/{}", r.objective_correct, r.objective_total),
                         "open": r.open_total.map(|t| format!("{}/{}", r.open_score.map(|s| s.to_string()).unwrap_or("?".into()), t)),
+                        // 开放题还没评出分数：成绩只算了客观题，不算高分（D93）
+                        "awaitingGrade": r.status == "completed" && r.open_total.is_some() && r.open_score.is_none(),
                         "minutes": (r.active_time as f64 / 60000.0 * 10.0).round() / 10.0,
                         "at": r.completed_at.as_ref().unwrap_or(&r.started_at) })
             })

@@ -146,7 +146,7 @@ export function registerPindu(pi: ExtensionAPI) {
     // 按需加载（pi 的 deferred）：常用的直接声明给模型，其余不占每次请求的上下文，模型用 tool_search 找到再加载
     exposure: "deferred",
     toolExposure: Object.fromEntries(DIRECT_TOOLS.map(name => [name, "direct"])),
-    description: "Pindu features not yet in your tool list (editing / deleting materials, plan adjustments, video cutting, tags, detailed statistics). Search with English tool names or English keywords, e.g. delete_words, plan_cuts.",
+    description: "Pindu features not yet in your tool list (editing / deleting materials, plan adjustments, mock exams, practice records and attempts, video cutting, tags, sending to other computers, detailed statistics). Search with English tool names or English keywords, e.g. delete_words, plan_cuts, list_exams, practice_records.",
     timeout: 120,
   });
   pi.on("tool_result", event => {

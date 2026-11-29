@@ -30,5 +30,6 @@ description: 查单词、讲单词；把单词、词组收进词汇本（新建�
 - 从学习者给的文字或材料里挑词：你自己读、自己挑（值得学、和场景相关），再 `add_words` / `create_word_book`；不需要别的工具。
 - 一个词在哪些短文里出现：`mcp__pindu__word_materials`。
 - 统计（总词数、已学、各词性）：`mcp__pindu__word_book_stats`。
+- 想在纸上听写一遍：`open_page`（target `word_dictation`，词汇本 id）打开线下听写（逐词读三遍，最后看答案）。
 - 删除或大改之前，`mcp__pindu__material_plans` 看哪些计划在用它。
 - 删除词汇本、删词：`mcp__pindu__delete_word_book` / `mcp__pindu__delete_words`，界面会请学习者确认；词汇本删除后可以 `restore_word_book` 恢复。计划还在用的词汇本删不了，告诉学习者先结束或调整计划。

@@ -19,6 +19,7 @@ use sqlx::SqlitePool;
 use std::sync::Arc;
 use tauri::{AppHandle, Manager};
 
+mod dialogues;
 mod exams;
 mod organize;
 mod passages;
@@ -328,9 +329,15 @@ pub struct PracticeRecordsArgs {
     /// plan (done in a study plan) / free (free practice)
     #[serde(default)]
     pub source: Option<String>,
+    /// completed / in_progress (unfinished ones that can be continued)
+    #[serde(default)]
+    pub status: Option<String>,
     /// How many (default 10, at most 50)
     #[serde(default)]
     pub limit: Option<i64>,
+    /// Skip this many records (next page: offset = records already seen)
+    #[serde(default)]
+    pub offset: Option<i64>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -458,6 +465,7 @@ impl PinduTools {
             + Self::videos_router()
             + Self::organize_router()
             + Self::exams_router()
+            + Self::dialogues_router()
     }
 
     /// 给模型的工具清单：展开嵌套 schema 的引用，加上 `reason`

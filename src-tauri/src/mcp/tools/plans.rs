@@ -32,7 +32,7 @@ pub struct PlanPassage {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct CreatePlanArgs {
-    /// Plan name in Chinese
+    /// Plan name in Chinese (kept as given: use the learner's name if they gave one)
     pub name: String,
     #[serde(default)]
     pub description: Option<String>,
@@ -337,7 +337,7 @@ impl PinduTools {
     }
 
     #[tool(
-        description = "One study plan in detail: status, progress, practice method and plan days, the next days' schedule (new / review words), its words (mastered / skipped with 我已掌握), word books and practice tasks.",
+        description = "One study plan in detail: status, progress, practice method and plan days, the next days' schedule (new / review words), its words (mastered / skipped with 我已掌握), practice tasks (waitingForQuestions = questions still being generated) and mock exams.",
         annotations(read_only_hint = true)
     )]
     async fn get_plan(
@@ -383,27 +383,33 @@ impl PinduTools {
             .iter()
             .map(|p| json!({ "passageId": p.passage_id, "title": p.title, "setId": p.set_id, "mode": p.mode, "date": p.scheduled_date, "done": p.completed_at.is_some(), "waitingForQuestions": p.awaiting_set }))
             .collect();
+        let exams = match crate::handlers::get_plan_exams(self.app.clone(), args.plan_id).await {
+            Ok(e) => e,
+            Err(e) => return failed("没能查看计划里的模拟考试", e),
+        };
+        let exam_list: Vec<Value> = exams.iter().map(exam_task_json).collect();
         done(
             json!({ "id": plan.id, "name": plan.name, "description": plan.description,
                     "status": status_text(&plan.unified_status), "progress": format!("{:.0}%", plan.progress_percentage),
                     "dailyNewWords": plan.daily_new_words, "content": plan.practice_content,
                     "method": mode_text(&plan.practice_mode), "planDays": plan.study_period_days, "start": plan.start_date, "end": plan.end_date,
                     "skippedWords": words.iter().filter(|w| w.known).count(),
-                    "upcoming": upcoming, "words": word_list, "totalWords": words.len(), "passages": passage_list }),
+                    "upcoming": upcoming, "words": word_list, "totalWords": words.len(), "passages": passage_list, "exams": exam_list }),
             format!("看了学习计划《{}》", plan.name),
             None,
         )
     }
 
     #[tool(
-        description = "What to study today: each plan's words for today (new / review, done or not, overdue days) and passage tasks due.",
+        description = "What to study today: each plan's words for today (new / review, done or not, overdue days), passage tasks due, and mock exams scheduled for today or overdue (open them with open_page exam_practice + plan_id; the plan's Start button does not include exams).",
         annotations(read_only_hint = true)
     )]
     async fn today(&self) -> Result<CallToolResult, ErrorData> {
         let words = crate::handlers::get_today_study_schedules(self.app.clone()).await;
         let passages = crate::handlers::get_today_passage_tasks(self.app.clone()).await;
-        match (words, passages) {
-            (Ok(words), Ok(passages)) => {
+        let exams = crate::handlers::get_today_exam_tasks(self.app.clone()).await;
+        match (words, passages, exams) {
+            (Ok(words), Ok(passages), Ok(exams)) => {
                 let word_tasks: Vec<Value> = words
                     .iter()
                     .map(|s| json!({ "planId": s.plan_id, "plan": s.plan_name, "newWords": s.new_words_count,
@@ -414,17 +420,22 @@ impl PinduTools {
                     .map(|t| json!({ "planId": t.plan_id, "plan": t.plan_name, "passageId": t.passage_id, "title": t.title,
                                      "mode": t.mode, "setId": t.set_id, "status": t.status }))
                     .collect();
+                let exam_tasks: Vec<Value> = exams.iter().map(exam_task_json).collect();
+                let mut step = format!(
+                    "看了今天的任务：{} 个计划要学单词，{} 篇短文",
+                    words.len(),
+                    passages.len()
+                );
+                if !exams.is_empty() {
+                    step.push_str(&format!("，{} 场模拟考试", exams.len()));
+                }
                 done(
-                    json!({ "words": word_tasks, "passages": passage_tasks }),
-                    format!(
-                        "看了今天的任务：{} 个计划要学单词，{} 篇短文",
-                        words.len(),
-                        passages.len()
-                    ),
+                    json!({ "words": word_tasks, "passages": passage_tasks, "exams": exam_tasks }),
+                    step,
                     None,
                 )
             }
-            (Err(e), _) | (_, Err(e)) => failed("没能查看今天的任务", e),
+            (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => failed("没能查看今天的任务", e),
         }
     }
 
@@ -492,7 +503,10 @@ impl PinduTools {
             start_date: args.start_date.clone(),
         };
         let plan_id =
-            match crate::handlers::create_plan_from_materials(self.app.clone(), request).await {
+            // AI 老师已经按对话起好了名字和说明：不再在后台另起一个（会把学习者定的名字换掉）
+            match crate::handlers::create_plan_from_materials_with(self.app.clone(), request, false)
+                .await
+            {
                 Ok(id) => id,
                 Err(e) => return failed("没能新建计划", e),
             };
@@ -772,7 +786,7 @@ impl PinduTools {
     }
 
     #[tool(
-        description = "Learning statistics and achievements: how many English words the learner knows (known: practised in spelling or answered right in vocabulary questions; mastered: can spell) and the next milestone, words read, total study time and days, streak, the weekly goal (3 days of 10+ minutes) this week, this week vs last week, recent improvements, the levelled badges (level 0-5 each, what the next level needs and how much is left); plus accuracy, words practised / mastered per day over the last N days (default 14) and the words got wrong most in that period. Use it to praise progress with real numbers.",
+        description = "Learning statistics and achievements: how many English words the learner knows (known: practised in spelling or answered right in vocabulary questions; mastered: can spell) and the next milestone, words read, total study time and days, streak, the weekly goal (3 days of 10+ minutes) this week, this week vs last week, recent improvements, the levelled badges (level 0-5 each, what the next level needs and how much is left), the note shown on the home page (「AI 老师的观察」); plus accuracy, words practised / mastered per day over the last N days (default 14) and the words got wrong most in that period. Use it to praise progress with real numbers.",
         annotations(read_only_hint = true)
     )]
     async fn study_stats(
@@ -798,6 +812,13 @@ impl PinduTools {
         let days = crate::handlers::get_daily_learning_activity(self.app.clone(), days_back).await;
         let growth = crate::handlers::get_learning_growth(self.app.clone()).await;
         let badges = crate::handlers::get_badges(self.app.clone()).await;
+        // 首页「AI 老师的观察」现在显示的那段话（学习者可能就是看了它来问的）；读不到不影响统计
+        let home_note = crate::handlers::get_growth_note(self.app.clone())
+            .await
+            .ok()
+            .and_then(|s| s.note)
+            .map(|n| json!({ "text": n.text, "at": n.generated_at }))
+            .unwrap_or(Value::Null);
         match (stats, days, growth, badges) {
             (Ok(stats), Ok(days), Ok(g), Ok(b)) => done(
                 {
@@ -806,6 +827,7 @@ impl PinduTools {
                     v["averageAccuracy"] = json!(stats.average_accuracy);
                     v["daily"] = serde_json::to_value(&days).unwrap_or(Value::Null);
                     v["troubleWords"] = json!(trouble);
+                    v["homeNote"] = home_note;
                     v
                 },
                 "看了学习统计".to_string(),
@@ -1097,6 +1119,12 @@ impl PinduTools {
             Err(e) => failed("没能放弃这次练习", e),
         }
     }
+}
+
+/// 计划里的一场模拟考试（今天的任务、计划详情）
+fn exam_task_json(t: &crate::types::exam::PlanExamTask) -> Value {
+    json!({ "planId": t.plan_id, "plan": t.plan_name, "examId": t.exam_id, "title": t.title, "date": t.scheduled_date,
+            "status": t.status, "examReady": t.exam_status == "ready", "attemptId": t.attempt_id })
 }
 
 /// 学习统计里的词汇量与成就（D87 / D88）：给 AI 老师用真实数字夸进步

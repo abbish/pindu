@@ -9,7 +9,7 @@ use crate::types::exam::{
 use serde_json::json;
 
 /// 一份两部分的试卷：阅读（判断 2 题，每题 2 分）+ 写作（1 题 10 分），参考分按比例换成 100；题目都出好
-async fn ready_exam(pool: &Arc<SqlitePool>) -> ExamDetail {
+pub(crate) async fn ready_exam(pool: &Arc<SqlitePool>) -> ExamDetail {
     let exams = ExamService::new(pool.clone(), test_logger());
     let exam = exams
         .create(&CreateExamRequest {
@@ -98,7 +98,7 @@ async fn ready_exam(pool: &Arc<SqlitePool>) -> ExamDetail {
     exams.get(exam.summary.id).await.unwrap()
 }
 
-fn item_ids(exam: &ExamDetail) -> (Id, Id, Id) {
+pub(crate) fn item_ids(exam: &ExamDetail) -> (Id, Id, Id) {
     let s = &exam.sections[0].groups[0].items;
     (s[0].id, s[1].id, exam.sections[1].groups[0].items[0].id)
 }

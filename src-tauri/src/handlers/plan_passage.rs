@@ -125,6 +125,15 @@ pub async fn create_plan_from_materials(
     app: AppHandle,
     request: crate::services::plan_materials::CreatePlanFromMaterialsRequest,
 ) -> AppResult<i64> {
+    create_plan_from_materials_with(app, request, true).await
+}
+
+/// 同 `create_plan_from_materials`；`ai_name` 为 false 时不在后台另起名字（AI 老师建计划时已经按对话起好了名字）
+pub(crate) async fn create_plan_from_materials_with(
+    app: AppHandle,
+    request: crate::services::plan_materials::CreatePlanFromMaterialsRequest,
+    ai_name: bool,
+) -> AppResult<i64> {
     let logger = app.state::<Logger>();
     logger.api_request(
         "create_plan_from_materials",
@@ -155,8 +164,10 @@ pub async fn create_plan_from_materials(
             }
         }
         // 起名字和说明（D78）：新建页不再填，建好后由 AI 起；失败时沿用按素材起的名字
-        if let Err(e) = start_plan_naming(&app, created.plan_id, auto_name).await {
-            logger.warn("API", "计划建好了，没能开始起名字", Some(&e.to_string()));
+        if ai_name {
+            if let Err(e) = start_plan_naming(&app, created.plan_id, auto_name).await {
+                logger.warn("API", "计划建好了，没能开始起名字", Some(&e.to_string()));
+            }
         }
         // 缺题的练习：后台自动出题（D71），出题失败不影响计划
         if let Err(e) = start_awaiting_question_sets(&app, created.plan_id).await {

@@ -38,14 +38,14 @@ pub struct ExamDirectionArgs {
     /// Other requirements: duration, number of questions, focus
     #[serde(default)]
     pub requirements: Option<String>,
-    /// The learner's own materials to use first: passages / clips (list_passages, get_clips) and word books
+    /// The learner's own materials to use first: passages / scene clips (list_passages, list_clips) and word books
     #[serde(default)]
     pub materials: Vec<ExamMaterialArg>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct ExamMaterialArg {
-    /// passage (a passage or a video clip) / word_book
+    /// passage (a passage or a scene clip, from list_passages / list_clips) / word_book
     pub kind: String,
     pub id: i64,
 }
@@ -163,6 +163,24 @@ pub struct AnalyzeSampleArgs {
 pub struct ExamAttemptArgs {
     /// Attempt id (from exam_results)
     pub attempt_id: i64,
+    /// Only the questions that lost points (to go through mistakes)
+    #[serde(default)]
+    pub wrong_only: bool,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ExamAttemptIdArgs {
+    /// Attempt id (from exam_results)
+    pub attempt_id: i64,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct GetExamArgs {
+    /// Exam id (from list_exams)
+    pub exam_id: i64,
+    /// true = only the structure (sections, groups, status, counts) without the questions; enough to talk about or change the outline
+    #[serde(default)]
+    pub outline_only: bool,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -224,6 +242,20 @@ impl ExamDirectionArgs {
 
 /// 给模型看的试卷：结构、状态、题目（含答案）
 fn exam_data(exam: &ExamDetail) -> Value {
+    exam_view(exam, true)
+}
+
+/// 给模型看的试卷；不带题目时只给结构（每组只留题数），长卷子不用整份读进来
+fn exam_view(exam: &ExamDetail, with_items: bool) -> Value {
+    let sections = if with_items {
+        serde_json::to_value(&exam.sections).unwrap_or_default()
+    } else {
+        let mut sections = exam.sections.clone();
+        for group in sections.iter_mut().flat_map(|s| s.groups.iter_mut()) {
+            group.items.clear();
+        }
+        serde_json::to_value(&sections).unwrap_or_default()
+    };
     json!({
         "id": exam.summary.id,
         "title": exam.summary.title,
@@ -238,7 +270,86 @@ fn exam_data(exam: &ExamDetail) -> Value {
         "sourceNote": exam.source_note,
         "sourcePages": exam.source_pages,
         "toCheck": exam.sections.iter().flat_map(|s| &s.groups).flat_map(|g| &g.items).filter(|i| i.source.doubt.is_some()).count(),
-        "sections": exam.sections,
+        "sections": sections,
+    })
+}
+
+/// 一次模拟考试的作答，按试卷的顺序逐题：题目、学习者的回答、得分、标准答案与解析、主观题评语。
+/// 作答里只有题目编号，题目内容取自试卷（考完后改过的题按现在的内容）
+fn attempt_view(
+    attempt: &crate::types::exam::ExamAttempt,
+    exam: &ExamDetail,
+    wrong_only: bool,
+) -> Value {
+    let mut number = 0;
+    let sections: Vec<Value> = exam
+        .sections
+        .iter()
+        .map(|section| {
+            let score = attempt
+                .brief
+                .sections
+                .iter()
+                .find(|s| s.section_id == section.id);
+            let elapsed = attempt
+                .section_elapsed
+                .get(&section.id.to_string())
+                .copied()
+                .unwrap_or(0);
+            let groups: Vec<Value> = section
+                .groups
+                .iter()
+                .filter_map(|group| {
+                    let items: Vec<Value> = group
+                        .items
+                        .iter()
+                        .filter_map(|item| {
+                            number += 1;
+                            let response = attempt.responses.iter().find(|r| r.item_id == item.id);
+                            let answer = attempt.answers.iter().find(|a| a.item_id == item.id);
+                            let score = response.and_then(|r| r.score);
+                            let max = response
+                                .and_then(|r| r.max_score)
+                                .unwrap_or(group.group.points);
+                            if wrong_only && score.is_some_and(|s| s >= max) {
+                                return None;
+                            }
+                            Some(json!({
+                                "n": item.source.label.clone().unwrap_or_else(|| number.to_string()),
+                                "content": item.content,
+                                "response": response.map(|r| &r.response),
+                                "score": score,
+                                "max": max,
+                                "answer": answer.map(|a| &a.answer),
+                                "explanation": answer.and_then(|a| a.explanation.as_ref()),
+                                "reference": answer.and_then(|a| a.reference.as_ref()),
+                                "feedback": response.and_then(|r| r.feedback.as_ref()),
+                            }))
+                        })
+                        .collect();
+                    (!items.is_empty()).then(|| {
+                        json!({ "typeName": group.group.type_name, "instructions": group.group.instructions,
+                                "params": group.group.params, "items": items })
+                    })
+                })
+                .collect();
+            json!({ "title": section.title, "skill": section.skill,
+                    "score": score.map(|s| s.raw), "full": score.map(|s| s.full), "converted": score.and_then(|s| s.converted),
+                    "minutes": (elapsed as f64 / 60000.0).round(), "groups": groups })
+        })
+        .collect();
+    json!({
+        "id": attempt.brief.id,
+        "exam": exam.summary.title,
+        "status": attempt.brief.status,
+        "inPlan": attempt.brief.plan_id.is_some(),
+        "score": attempt.brief.score,
+        "total": attempt.brief.total,
+        "reported": attempt.brief.reported,
+        "submittedAt": attempt.brief.submitted_at,
+        "gradingError": attempt.grading_error,
+        "note": "select answers and responses are option indexes (0-based)",
+        "sections": sections,
     })
 }
 
@@ -254,7 +365,7 @@ impl PinduTools {
     }
 
     #[tool(
-        description = "List the learner's mock exams (id, title, referenced exam, skills, status draft/ready, sections, questions, total score).",
+        description = "List the learner's mock exams (id, title, origin generated = written by AI / transcribed = copied from a paper, referenced exam, skills, status draft / ready, sections, questions, total score, duration, tags).",
         annotations(read_only_hint = true)
     )]
     async fn list_exams(
@@ -279,9 +390,11 @@ impl PinduTools {
                         })
                     })
                     .map(|e| {
-                        json!({ "id": e.id, "title": e.title, "examStyle": e.exam_style, "skills": e.skills,
+                        json!({ "id": e.id, "title": e.title, "origin": e.origin, "examStyle": e.exam_style, "skills": e.skills,
                                 "status": e.status, "sections": e.section_count, "questions": e.item_count,
-                                "pendingGroups": e.pending_groups, "totalScore": e.total_score })
+                                "pendingGroups": e.pending_groups, "totalScore": e.total_score,
+                                "minutes": e.time_limit_sec.map(|s| s / 60),
+                                "tags": e.tags.iter().map(|t| t.name.as_str()).collect::<Vec<_>>() })
                     })
                     .collect();
                 let n = data.len();
@@ -292,16 +405,16 @@ impl PinduTools {
     }
 
     #[tool(
-        description = "Read one mock exam: its direction, the model's understanding of the referenced exam, the outline (sections → question groups with ids, params, status) and every question with answers.",
+        description = "Read one mock exam: its direction, the model's understanding of the referenced exam, duration, the outline (sections → question groups with ids, params, status) and every question with answers (outline_only = true leaves the questions out).",
         annotations(read_only_hint = true)
     )]
     async fn get_exam(
         &self,
-        Parameters(args): Parameters<ExamArgs>,
+        Parameters(args): Parameters<GetExamArgs>,
     ) -> Result<CallToolResult, ErrorData> {
         match crate::handlers::get_exam(self.app.clone(), args.exam_id).await {
             Ok(exam) => done(
-                exam_data(&exam),
+                exam_view(&exam, !args.outline_only),
                 format!("看了试卷《{}》", exam.summary.title),
                 None,
             ),
@@ -682,7 +795,7 @@ impl PinduTools {
     }
 
     #[tool(
-        description = "The learner's attempts at a mock exam, oldest first: status (in_progress / submitted = grading writing and speaking / graded), total and reference score, section scores. Use it to compare attempts.",
+        description = "The learner's attempts at a mock exam, oldest first: id, status (in_progress = not handed in yet / submitted = writing and speaking still being graded / graded), plan_id when it was a plan task, total and reference score, section scores. Use it to compare attempts; exam_attempt goes through one.",
         annotations(read_only_hint = true)
     )]
     async fn exam_results(
@@ -703,20 +816,79 @@ impl PinduTools {
     }
 
     #[tool(
-        description = "One attempt in detail: every answer, its score, the correct answer and explanation, and for writing / speaking the criterion scores, comment, suggestion and transcript. Use it to go through mistakes with the learner.",
+        description = "One attempt question by question in paper order: the question, the learner's answer, score / max, the correct answer and explanation, and for writing / speaking the criterion scores, comment, suggestion and transcript; section scores and minutes spent. wrong_only = true gives only the questions that lost points. Use it to go through mistakes with the learner.",
         annotations(read_only_hint = true)
     )]
     async fn exam_attempt(
         &self,
         Parameters(args): Parameters<ExamAttemptArgs>,
     ) -> Result<CallToolResult, ErrorData> {
-        match crate::handlers::get_exam_attempt(self.app.clone(), args.attempt_id).await {
-            Ok(attempt) => done(
-                serde_json::to_value(&attempt).unwrap_or_default(),
-                "看了一次模拟考试的作答".to_string(),
+        let attempt =
+            match crate::handlers::get_exam_attempt(self.app.clone(), args.attempt_id).await {
+                Ok(a) => a,
+                Err(e) => return failed("没能查看这次作答", e),
+            };
+        let exam = match crate::handlers::get_exam(self.app.clone(), attempt.brief.exam_id).await {
+            Ok(e) => e,
+            Err(e) => return failed("没能查看这次作答的试卷", e),
+        };
+        done(
+            attempt_view(&attempt, &exam, args.wrong_only),
+            format!("看了《{}》的一次作答", exam.summary.title),
+            None,
+        )
+    }
+
+    #[tool(
+        description = "Grade the writing / speaking answers of a handed-in attempt again in the background (when grading failed or the learner thinks the score is wrong). You get a notice when it is done.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    async fn regrade_exam_attempt(
+        &self,
+        Parameters(args): Parameters<ExamAttemptIdArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        match crate::handlers::regrade_exam_attempt(self.app.clone(), args.attempt_id).await {
+            Ok(job) => {
+                crate::mcp::job_notice::track(&job, true);
+                done(json!({ "jobId": job }), "后台在重新评分".to_string(), None)
+            }
+            Err(e) => failed("没能重新评分", e),
+        }
+    }
+
+    #[tool(
+        description = "Discards an unfinished (not handed in) attempt of a mock exam, so the next start begins a fresh paper. Its answers so far are dropped. The learner is asked to confirm.",
+        annotations(read_only_hint = false, destructive_hint = true)
+    )]
+    async fn discard_exam_attempt(
+        &self,
+        Parameters(args): Parameters<ExamAttemptIdArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        match crate::handlers::discard_exam_attempt(self.app.clone(), args.attempt_id).await {
+            Ok(()) => done(
+                json!({ "discarded": true }),
+                "放弃了这次没交卷的模拟考试".to_string(),
                 None,
             ),
-            Err(e) => failed("没能查看这次作答", e),
+            Err(e) => failed("没能放弃这次考试", e),
+        }
+    }
+
+    #[tool(
+        description = "Deletes one handed-in attempt (its score report and recordings) of a mock exam. The learner is asked to confirm.",
+        annotations(read_only_hint = false, destructive_hint = true)
+    )]
+    async fn delete_exam_attempt(
+        &self,
+        Parameters(args): Parameters<ExamAttemptIdArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        match crate::handlers::delete_exam_attempt(self.app.clone(), args.attempt_id).await {
+            Ok(()) => done(
+                json!({ "deleted": true }),
+                "删除了一次模拟考试的成绩".to_string(),
+                None,
+            ),
+            Err(e) => failed("没能删除这次成绩", e),
         }
     }
 
@@ -801,5 +973,71 @@ impl PinduTools {
             ),
             Err(e) => failed("没能删除试卷", e),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::services::exam_attempt::tests::{item_ids, ready_exam};
+    use crate::services::exam_attempt::ExamAttemptService;
+    use crate::test_support::{memory_pool, test_logger};
+    use crate::types::exam::{ItemResponse, ResponseInput, SaveExamResponsesRequest};
+
+    /// 一次作答按试卷顺序逐题给出题目、回答、得分与标准答案；只看错题时去掉拿满分的
+    #[tokio::test]
+    async fn attempt_view_lists_questions_with_answers_in_paper_order() {
+        let pool = memory_pool().await;
+        let exam = ready_exam(&pool).await;
+        let (a, b, _) = item_ids(&exam);
+        let svc = ExamAttemptService::new(pool.clone(), test_logger());
+        let attempt = svc.start(exam.summary.id, None).await.unwrap();
+        svc.save(&SaveExamResponsesRequest {
+            attempt_id: attempt.brief.id,
+            responses: vec![
+                ResponseInput {
+                    item_id: a,
+                    response: Some(ItemResponse::Select { chosen: vec![0] }),
+                },
+                ResponseInput {
+                    item_id: b,
+                    response: Some(ItemResponse::Select { chosen: vec![0] }),
+                },
+            ],
+            section_elapsed: [(exam.sections[0].id.to_string(), 125_000)]
+                .into_iter()
+                .collect(),
+            listen_plays: Default::default(),
+            current_section: None,
+        })
+        .await
+        .unwrap();
+        let submitted = svc.submit(attempt.brief.id).await.unwrap();
+
+        let view = attempt_view(&submitted, &exam, false);
+        let reading = &view["sections"][0];
+        assert_eq!(reading["title"], "Reading");
+        assert_eq!(reading["minutes"], 2.0);
+        let items = reading["groups"][0]["items"].as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        // 没有原题号时连续编号；题目内容、回答、标准答案、解析都在
+        assert_eq!(items[0]["n"], "1");
+        assert_eq!(items[0]["content"]["stem"], "A");
+        assert_eq!(items[0]["score"], 2.0);
+        assert_eq!(items[1]["n"], "2");
+        assert_eq!(items[1]["score"], 0.0);
+        assert_eq!(items[1]["answer"]["correct"], json!([1]));
+        assert_eq!(items[1]["explanation"], "原文第一句");
+        assert!(items[1]["response"].to_string().contains('0'));
+        // 写作题号接着阅读往下编
+        assert_eq!(view["sections"][1]["groups"][0]["items"][0]["n"], "3");
+
+        // 只看丢分的：阅读只剩第 2 题，写作没评分也算（还没得分）
+        let wrong = attempt_view(&submitted, &exam, true);
+        let items = wrong["sections"][0]["groups"][0]["items"]
+            .as_array()
+            .unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["n"], "2");
     }
 }

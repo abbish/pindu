@@ -997,6 +997,27 @@ impl DialogueService {
             .await
     }
 
+    /// 最近的对话练习（AI 老师查记录用）：给了素材只列这份素材的，否则全部（可按种类筛）
+    pub async fn records(
+        &self,
+        kind: Option<&str>,
+        ref_id: Option<Id>,
+        limit: i64,
+    ) -> AppResult<Vec<DialogueSession>> {
+        let limit = limit.clamp(1, MAX_HISTORY);
+        match (kind, ref_id) {
+            (Some(kind), Some(ref_id)) => {
+                self.repository().recent_for(kind, ref_id, "", limit).await
+            }
+            _ => self.repository().recent(kind, limit).await,
+        }
+    }
+
+    /// 一次练习的记录（AI 老师读小结用）
+    pub async fn get(&self, id: &str) -> AppResult<DialogueSession> {
+        self.record(id).await
+    }
+
     /// 记一段有效时长（界面在页面可见、学生在练时计时，隔一会儿交一次）：计入学习时长
     pub async fn add_time(&self, id: &str, ms: i64) -> AppResult<()> {
         check_id(id)?;

@@ -651,4 +651,4 @@ fn hide_reference(content: &ItemContent) -> ItemContent {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

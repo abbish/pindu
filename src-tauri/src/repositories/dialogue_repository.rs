@@ -190,4 +190,19 @@ impl DialogueRepository {
         .await?;
         Ok(rows.iter().map(session_of).collect())
     }
+
+    /// 最近的对话练习（学生说过话的，新的在前；`kind` 为空时不限素材种类）
+    pub async fn recent(&self, kind: Option<&str>, limit: i64) -> AppResult<Vec<DialogueSession>> {
+        let rows = sqlx::query(&format!(
+            "SELECT {} FROM dialogue_sessions
+             WHERE sentences > 0 AND (?1 IS NULL OR kind = ?1)
+             ORDER BY started_at DESC LIMIT ?2",
+            COLUMNS
+        ))
+        .bind(kind)
+        .bind(limit)
+        .fetch_all(self.pool.as_ref())
+        .await?;
+        Ok(rows.iter().map(session_of).collect())
+    }
 }
