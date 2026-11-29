@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { GraduationCap } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import type { DialogueUse } from '@/types/dialogue';
 import { markUses, type CallLine } from '@/utils/callSpeech';
@@ -83,9 +84,11 @@ export const CallStage: React.FC<{
   /** 老师请学生读的那句 */
   reading: string | null;
   suggestions: string[];
+  /** 不读这句（交回给老师「跳过了」） */
+  onSkipReading: () => void;
   /** 一闪而过的提示（没听清、模型没下载等） */
   note: string | null;
-}> = ({ status, level, lines, uses, subtitles, reading, suggestions, note }) => {
+}> = ({ status, level, lines, uses, subtitles, reading, onSkipReading, suggestions, note }) => {
   const recent = lines.filter((l) => (l.who === 'teacher' ? l.en : l.text)).slice(-VISIBLE_LINES);
   return (
     <div className="flex h-full flex-col items-center px-6">
@@ -113,6 +116,9 @@ export const CallStage: React.FC<{
           <div className="flex flex-col items-center gap-1 rounded-xl border border-primary/40 bg-primary/5 px-5 py-3 text-center">
             <span className="text-xs text-muted-foreground">跟读</span>
             <span className="select-text text-xl font-medium">{reading}</span>
+            <Button variant="ghost" size="sm" className="mt-1 h-7 text-muted-foreground" onClick={onSkipReading}>
+              跳过
+            </Button>
           </div>
         )}
         {subtitles &&

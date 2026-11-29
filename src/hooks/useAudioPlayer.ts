@@ -51,6 +51,8 @@ export interface PlayOptions {
   speed?: SpeechSpeed;
   /** 同时取逐词时间（写入 state.words，用于逐词高亮） */
   withTimings?: boolean;
+  /** 失败时不弹提示（调用方自己提示，如对话练习每次通话只提示一次） */
+  quiet?: boolean;
 }
 
 /** 一段已生成的语音：音频 URL + 逐词时间 */
@@ -211,7 +213,7 @@ export const useAudioPlayer = (options: UseAudioPlayerOptions = {}) => {
     voiceId?: string,
     playOptions: PlayOptions = {}
   ): Promise<boolean> => {
-    const { signal, style, speed, withTimings } = playOptions;
+    const { signal, style, speed, withTimings, quiet } = playOptions;
     if (signal?.aborted) return false;
     const key = speechKey(text, style, speed);
 
@@ -228,7 +230,7 @@ export const useAudioPlayer = (options: UseAudioPlayerOptions = {}) => {
       const errorMessage = error instanceof Error && error.message ? error.message : '语音生成失败，请再试一次';
       updateState({ isLoading: false, error: errorMessage, activeKey: null });
       // 练习页会连续自动朗读：同一条提示只保留一条，不刷屏
-      toastRef.current.showToast({ type: 'error', id: 'audio-playback', title: '无法播放发音', message: errorMessage });
+      if (!quiet) toastRef.current.showToast({ type: 'error', id: 'audio-playback', title: '无法播放发音', message: errorMessage });
       throw error;
     }
 
@@ -274,7 +276,7 @@ export const useAudioPlayer = (options: UseAudioPlayerOptions = {}) => {
         detach();
         if (settleRef.current === finish) settleRef.current = null;
         updateState({ isPlaying: false, isLoading: false, error: message, activeKey: null });
-        toastRef.current.showToast({ type: 'error', id: 'audio-playback', title: '无法播放发音', message });
+        if (!quiet) toastRef.current.showToast({ type: 'error', id: 'audio-playback', title: '无法播放发音', message });
         reject(error);
       };
 

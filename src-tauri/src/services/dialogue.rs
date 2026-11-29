@@ -29,7 +29,27 @@ use std::sync::Arc;
 
 /// 对话练习的会话表：与 AI 老师的 `ChatHub` 分开（Tauri 状态按类型区分）
 #[derive(Clone, Default)]
-pub struct DialogueHub(pub ChatHub);
+pub struct DialogueHub(pub ChatHub, HungUp);
+
+/// 学生已经挂断的练习（只在内存）：挂断后迟到的录音、提示不再发给 AI，只接受「总结一下」
+#[derive(Clone, Default)]
+pub struct HungUp(Arc<std::sync::Mutex<std::collections::HashSet<String>>>);
+
+impl DialogueHub {
+    fn hang_up(&self, id: &str) {
+        if let Ok(mut set) = self.1 .0.lock() {
+            set.insert(id.to_string());
+        }
+    }
+
+    fn hung_up(&self, id: &str) -> bool {
+        self.1
+             .0
+            .lock()
+            .map(|set| set.contains(id))
+            .unwrap_or(false)
+    }
+}
 
 impl std::ops::Deref for DialogueHub {
     type Target = ChatHub;
@@ -56,6 +76,14 @@ pub fn action_text(action: &str) -> Option<String> {
         _ => return None,
     };
     Some(format!("{ACTION_MARKER}「{button}」〕{ask}"))
+}
+
+/// 挂断以后学生的话、提示不再发给 AI 时的说明
+const HUNG_UP: &str = "通话已经结束了";
+
+/// 学生已经挂断：这次挂断过，或者练习已结束却没有小结（只有挂断会这样；老师收尾都交小结）
+fn hung_up(hub: &DialogueHub, record: &DialogueSession) -> bool {
+    hub.hung_up(&record.id) || (record.status == "completed" && record.summary.is_none())
 }
 
 /// 一次最多记多少有效时长（毫秒）：界面每隔一会儿交一次，超出的多半是电脑休眠后醒来的时间
@@ -824,9 +852,17 @@ impl DialogueService {
     /// 打开一次练习：记录 + pi 的消息 + 正在进行的现状
     pub async fn open(&self, env: &DialogueEnv<'_>, id: &str) -> AppResult<DialogueOpened> {
         let record = self.record(id).await?;
-        let profile =
-            crate::services::prompt_profile::PromptProfileService::load(&self.pool).await?;
-        let session = self.session(env, id, true, &profile).await?;
+        // 回看以前的练习：只读库，不启动 AI（没配模型也能看小结）；要补小结时再启动
+        let Some(session) = env.hub.get(id).await else {
+            return Ok(DialogueOpened {
+                session: record,
+                messages: json!([]),
+                running: false,
+                pending_asks: Vec::new(),
+                seq: 0,
+                replay: Vec::new(),
+            });
+        };
         let live = session.snapshot();
         let data = session.request("get_messages", Value::Null).await?;
         Ok(DialogueOpened {
@@ -849,6 +885,9 @@ impl DialogueService {
             let text = action_text(action)
                 .ok_or_else(|| AppError::ValidationError("没有这个操作".to_string()))?;
             let record = self.record(&request.dialogue_id).await?;
+            if action != "finish" && hung_up(env.hub, &record) {
+                return Err(AppError::ValidationError(HUNG_UP.to_string()));
+            }
             let profile =
                 crate::services::prompt_profile::PromptProfileService::load(&self.pool).await?;
             let session = self.session(env, &record.id, true, &profile).await?;
@@ -872,6 +911,10 @@ impl DialogueService {
         let (record, status) = {
             let _guard = WRITE.lock().await;
             let mut record = self.record(&request.dialogue_id).await?;
+            // 挂断时还在说的那句（录音晚到）：不再算进这次练习
+            if hung_up(env.hub, &record) {
+                return Err(AppError::ValidationError(HUNG_UP.to_string()));
+            }
             let now = crate::time::now_utc();
             let index = record.sentences + 1;
             let this_turn = uses_in(message, index, &record.targets, &now);
@@ -882,7 +925,7 @@ impl DialogueService {
                 text: message.to_string(),
                 at: now.clone(),
             });
-            // 收尾以后学生又接着说：练习回到进行中（总结留着，再收尾时换掉）
+            // 老师收尾以后学生又接着说（还没挂断）：练习回到进行中（总结留着，再收尾时换掉）
             record.status = "active".to_string();
             // 练了多久：有效时长（界面在学生操作、老师回答时计时），不含离开的时间
             let minutes = Some(record.active_ms / 60_000).filter(|m| *m > 0);
@@ -1022,8 +1065,12 @@ impl DialogueService {
     }
 
     /// 学生结束通话：停下 AI 正在说的话，练习标为已结束（没有小结；之后学生要小结时再请 AI 交）。返回练习记录
+    ///
+    /// 停下以后关掉进程：被停的那一轮不会再有迟到的事件，之后的录音、提示一律不收；学生要小结时
+    /// 「总结一下」重新启动进程（接着原来的会话），那时是空闲的新一轮，不会按插话发出被丢掉。
     pub async fn end(&self, hub: &DialogueHub, id: &str) -> AppResult<DialogueSession> {
         check_id(id)?;
+        hub.hang_up(id);
         if let Some(session) = hub.get(id).await {
             if let Err(e) = session.abort().await {
                 self.logger.warn(
@@ -1033,6 +1080,7 @@ impl DialogueService {
                 );
             }
         }
+        hub.close(id).await;
         let now = crate::time::now_utc();
         let ((), record) = self
             .change(id, |s| {
@@ -1074,6 +1122,17 @@ impl DialogueService {
         } else {
             Err(AppError::NotFound("这次对话练习不存在".to_string()))
         }
+    }
+
+    /// 离开练习页面：关掉这次练习的进程（AI 正在回答时留给闲置回收，不打断它）
+    pub async fn close(&self, hub: &DialogueHub, id: &str) -> AppResult<()> {
+        check_id(id)?;
+        if hub.get(id).await.is_some_and(|s| !s.is_running()) {
+            hub.close(id).await;
+            self.logger
+                .info("DIALOGUE", &format!("关闭对话练习进程：{id}"));
+        }
+        Ok(())
     }
 
     /// 停止 AI 正在说的话，返回被清掉的排队消息
@@ -1357,6 +1416,40 @@ mod tests {
         let again = service.end(&hub, "d1").await.unwrap();
         assert_eq!(again.completed_at, ended.completed_at);
         assert!(service.end(&hub, "nope").await.is_err());
+
+        // 挂断后迟到的那句、提示：不收；「总结一下」照常发（这里没有 AI 进程，所以在启动进程时失败）
+        let paths = AgentPaths {
+            program: std::path::PathBuf::from("no-such-agent"),
+            root: std::env::temp_dir().join("pindu-dialogue-hangup-test"),
+        };
+        let mcp = crate::mcp::McpEndpoint {
+            url: String::new(),
+            token: String::new(),
+        };
+        let env = DialogueEnv {
+            paths: &paths,
+            hub: &hub,
+            mcp: &mcp,
+            emit: Arc::new(|_, _, _| {}),
+        };
+        let say = |message: &str, action: Option<&str>| DialogueSendRequest {
+            dialogue_id: "d1".into(),
+            message: message.into(),
+            action: action.map(str::to_string),
+        };
+        let late = service.send(&env, &say("I reserved a table.", None)).await;
+        assert!(matches!(late, Err(AppError::ValidationError(m)) if m == HUNG_UP));
+        let hint = service.send(&env, &say("", Some("hint"))).await;
+        assert!(matches!(hint, Err(AppError::ValidationError(m)) if m == HUNG_UP));
+        let summary = service.send(&env, &say("", Some("finish"))).await;
+        assert!(!matches!(summary, Err(AppError::ValidationError(m)) if m == HUNG_UP));
+        let kept = service.record("d1").await.unwrap();
+        assert_eq!((kept.sentences, kept.status.as_str()), (1, "completed"));
+
+        // 回看：没有进程时只读库，不启动 AI
+        let opened = service.open(&env, "d1").await.unwrap();
+        assert_eq!(opened.session.id, "d1");
+        assert!(!opened.running && hub.get("d1").await.is_none());
 
         // 没说过话的（d2）不列出来
         let history = service.history("passage", 7).await.unwrap();

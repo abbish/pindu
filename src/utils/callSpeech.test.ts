@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { callLines, clock, durationText, isEcho, markUses, splitReply, spokenSentences, turnText } from './callSpeech.ts';
+import { callLines, clock, durationText, isEcho, markUses, speechSentences, splitReply, spokenSentences, turnText } from './callSpeech.ts';
 import type { DialogueUse } from '../types/dialogue.ts';
 
 test('老师的回答：英文朗读，「中：」一行做字幕', () => {
@@ -33,6 +33,11 @@ test('回声：录到的是老师刚说的话', () => {
   // 学生只用到老师的个别词，不算回声
   assert.equal(isEcho('I saw monkeys too.', spoken), false);
   assert.equal(isEcho('', spoken), false);
+  // 插嘴回答时沿用问题里的词：有自己的话，不算回声
+  assert.equal(isEcho('I saw monkeys jumping from branch to branch', spoken), false);
+  assert.equal(isEcho('I think the monkeys were jumping', spoken), false);
+  // 回声里识别错一个词也还是回声
+  assert.equal(isEcho('the monkeys were jumping from branch to branch what else did you see', spoken), true);
 });
 
 test('字幕标出用到的目标词', () => {
@@ -90,4 +95,26 @@ test('老师把刚才的话原样再说一遍：不重复', () => {
   assert.equal(turnText(turn([said, 'Wonderful! What do'])), said);
   // 新的话照常接上
   assert.deepEqual(turnText(turn([said, 'Great reading!'])).split(/\r?\n/), [said, 'Great reading!']);
+});
+
+test('朗读：一段后面已经有工具调用或「中：」行，最后一句不等整轮结束', () => {
+  const agent = (items: ({ kind: 'text'; text: string } | { kind: 'steps' })[], running: boolean) => ({
+    role: 'agent' as const,
+    key: 't',
+    items: items.map((it, i) => (it.kind === 'text' ? { kind: 'text' as const, key: String(i), text: it.text } : { kind: 'steps' as const, key: String(i), steps: [] })),
+    steps: [],
+    suggestions: [],
+    running,
+  });
+  // 还在写：最后一句先不读
+  assert.deepEqual(speechSentences(agent([{ kind: 'text', text: 'Great job! You used giraffe.' }], true)), []);
+  // 写出了「中：」：英文写完了
+  assert.deepEqual(speechSentences(agent([{ kind: 'text', text: 'Great job! You used giraffe.\n中：真棒' }], true)), ['Great job! You used giraffe.']);
+  // 后面在调用工具：这段写完了；接着写的下一段另算，前面的不变
+  const first = speechSentences(agent([{ kind: 'text', text: 'Nice, okay.' }, { kind: 'steps' }], true));
+  assert.deepEqual(first, ['Nice, okay.']);
+  const later = speechSentences(agent([{ kind: 'text', text: 'Nice, okay.' }, { kind: 'steps' }, { kind: 'text', text: 'Now tell me more. What' }], true));
+  assert.deepEqual(later, ['Nice, okay.', 'Now tell me more.']);
+  // 原样重复的一段不读
+  assert.deepEqual(speechSentences(agent([{ kind: 'text', text: 'Say it again.' }, { kind: 'steps' }, { kind: 'text', text: 'Say it again.' }], false)), ['Say it again.']);
 });

@@ -64,8 +64,14 @@ export function spokenSentences(en: string, done: boolean): string[] {
   return merged;
 }
 
+/** 回声：录到的词有这么多出现在老师的话里（识别会错一两个词） */
+const ECHO_IN_SOURCE = 0.85;
+/** 回声：和老师的话连着对得上的一段占录到的这么多 */
+const ECHO_RUN_SHARE = 0.6;
+
 /**
- * 录到的话是不是老师刚说的（回声）：录到的词大多出现在老师这几句里，而且有好几个词连着对得上。
+ * 录到的话是不是老师刚说的（回声）：录到的词几乎都出现在老师这几句里，而且连着对得上的一段占了这句的大部分。
+ * 学生插嘴回答时常沿用问题里的词（「I saw monkeys jumping from branch to branch」），但有自己的词、连着的只是一部分，不算回声。
  * 学生复述老师的话（跟我读）也会很像，所以只在老师正在说的时候录到的才用它判断。
  */
 export function isEcho(heard: string, spoken: string): boolean {
@@ -74,14 +80,17 @@ export function isEcho(heard: string, spoken: string): boolean {
   const source = wordsOf(spoken.toLowerCase());
   if (source.length === 0) return false;
   const vocab = new Set(source);
-  const inSource = said.filter((w) => vocab.has(w)).length / said.length;
-  if (inSource < 0.7) return false;
-  // 连着三个词（太短的话两个）在老师的话里也是连着的
-  const n = Math.min(3, said.length);
-  const grams = new Set<string>();
-  for (let i = 0; i + n <= source.length; i += 1) grams.add(source.slice(i, i + n).join(' '));
-  for (let i = 0; i + n <= said.length; i += 1) if (grams.has(said.slice(i, i + n).join(' '))) return true;
-  return false;
+  if (said.filter((w) => vocab.has(w)).length / said.length < ECHO_IN_SOURCE) return false;
+  // 最长的一段：录到的连着几个词，在老师的话里也是连着的
+  let run = 0;
+  for (let i = 0; i < said.length; i += 1) {
+    for (let j = 0; j < source.length; j += 1) {
+      let k = 0;
+      while (i + k < said.length && j + k < source.length && said[i + k] === source[j + k]) k += 1;
+      run = Math.max(run, k);
+    }
+  }
+  return run >= Math.min(3, said.length) && run / said.length >= ECHO_RUN_SHARE;
 }
 
 /** 字幕的一段：普通文字，或学生用到的目标词（带老师的评价） */
@@ -160,17 +169,35 @@ export function callLines(turns: ViewTurn[]): CallLine[] {
   return lines;
 }
 
+/** 老师这一轮里算数的文字段（`at` 是它在 items 里的位置）：和前面某段相同、或是它的开头（还在写）的段落去掉 */
+function keptTexts(turn: Extract<ViewTurn, { role: 'agent' }>): { text: string; at: number }[] {
+  const kept: { text: string; at: number }[] = [];
+  turn.items.forEach((item, at) => {
+    if (item.kind !== 'text') return;
+    const text = item.text.trim();
+    if (!text || kept.some((k) => k.text.startsWith(text))) return;
+    kept.push({ text, at });
+  });
+  return kept;
+}
+
 /**
  * 老师这一轮说的全部文字（几段之间夹着工具调用）。
  * 有的模型调用完记录工具后会把刚才的话原样再说一遍：和前面某段相同、或是它的开头（还在写）的段落不算，不读也不显示。
  */
 export function turnText(turn: Extract<ViewTurn, { role: 'agent' }>): string {
-  const kept: string[] = [];
-  for (const item of turn.items) {
-    if (item.kind !== 'text') continue;
-    const text = item.text.trim();
-    if (!text || kept.some((k) => k.startsWith(text))) continue;
-    kept.push(text);
-  }
-  return kept.join('\n');
+  return keptTexts(turn)
+    .map((k) => k.text)
+    .join('\n');
+}
+
+/**
+ * 老师这一轮要朗读的句子（随回答变长只往后加，前面的不变）。按段切：一段后面已经有别的内容（工具调用、下一段），
+ * 或这段已经写出「中：」那一行，这段的英文就写完了，最后一句不用等整轮结束就能读。
+ */
+export function speechSentences(turn: Extract<ViewTurn, { role: 'agent' }>): string[] {
+  return keptTexts(turn).flatMap(({ text, at }) => {
+    const done = !turn.running || at < turn.items.length - 1 || text.split('\n').some((line) => ZH_LINE.test(line));
+    return spokenSentences(splitReply(text).en, done);
+  });
 }

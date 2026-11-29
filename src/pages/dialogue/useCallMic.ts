@@ -9,42 +9,54 @@ const MAX_MS = 60_000;
 /**
  * 通话的麦克风：`listen` 为真时一直听，学生说完（停顿）自动交出一段录音 `onTake`，处理完接着听；不用按键。
  * - 老师正在说时也在听（`speaking`）：听到声音先调 `onHeard`（页面先停一停朗读），录音交出时 `overlap` 为真，页面据此排除回声；
+ *   这段最后没交出去（太短、静音时丢掉）时调 `onDropped`，页面让老师接着说；
  * - `listen` 变假时：还没听到声音就停掉；已经在说的让他说完；
- * - `mute` 为真时立即停掉、丢掉这段。
+ * - `active` 为假（不在通话中：挂断、看小结）或 `mute` 为真时关掉麦克风（正在录的丢掉，系统的录音指示随之熄灭）。
  * 麦克风打不开时 `error` / `problem` 说明原因，`retry()` 再试。
  */
 export function useCallMic({
+  active,
   listen,
   mute,
   speaking,
   onHeard,
+  onDropped,
   onTake,
 }: {
+  active: boolean;
   listen: boolean;
   mute: boolean;
   speaking: boolean;
   onHeard: () => void;
+  onDropped: () => void;
   onTake: (take: Take, overlap: boolean) => Promise<void>;
 }) {
   const recorder = useRecorder({ silenceStopMs: SILENCE_MS, maxMs: MAX_MS, voiceProcessing: true });
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
+  /** 这段录音期间老师在说、学生开了口（朗读已经停一停了） */
   const overlap = useRef(false);
+  /** 这段录音交给了页面 */
+  const handed = useRef(false);
   const discard = useRef(false);
-  const handlers = useRef({ onHeard, onTake });
-  handlers.current = { onHeard, onTake };
+  const handlers = useRef({ onHeard, onDropped, onTake });
+  handlers.current = { onHeard, onDropped, onTake };
   const speakingRef = useRef(speaking);
   speakingRef.current = speaking;
+  const on = active && !mute;
+  const onRef = useRef(on);
+  onRef.current = on;
 
   // 录完一段：交给页面（没听到说话的丢掉）
-  const { take, heard, state } = recorder;
+  const { take, heard, state, ended } = recorder;
   useEffect(() => {
     if (!take) return;
-    if (discard.current || !heard) {
+    if (discard.current || !heard || !on) {
       discard.current = false;
       return;
     }
+    handed.current = true;
     busyRef.current = true;
     setBusy(true);
     void handlers.current.onTake(take, overlap.current).finally(() => {
@@ -52,6 +64,14 @@ export function useCallMic({
       setBusy(false);
     });
   }, [take]);
+
+  // 一段录音结束：打断了老师、录音却没交出去（太短、静音、挂断）：让老师接着说
+  useEffect(() => {
+    if (ended === 0) return;
+    if (overlap.current && !handed.current) handlers.current.onDropped();
+    overlap.current = false;
+    handed.current = false;
+  }, [ended]);
 
   // 听到声音：老师正在说就先停一停
   useEffect(() => {
@@ -64,25 +84,33 @@ export function useCallMic({
 
   // 该听的时候开始听
   useEffect(() => {
-    if (!listen || mute || failed || busyRef.current || busy || state !== 'idle') return;
+    if (!on || !listen || failed || busyRef.current || busy || state !== 'idle') return;
     overlap.current = false;
+    handed.current = false;
     discard.current = false;
-    void recorder.start().then((ok) => {
-      if (!ok) setFailed(true);
+    // 先打开麦克风：打不开才算失败（期间挂断、静音关掉的不算；开始前被停下的 start 也返回 false，不算）
+    void recorder.open().then((ok) => {
+      if (!ok) {
+        if (onRef.current) setFailed(true);
+        return;
+      }
+      if (onRef.current) void recorder.start();
     });
-  }, [listen, mute, failed, busy, state, recorder.ended]);
+  }, [on, listen, failed, busy, state, ended]);
 
-  // 不该听了：没开口的停掉；静音时连同正在说的一起丢掉
+  // 不在通话中、静音：关掉麦克风（正在录的不交出）
   useEffect(() => {
-    if (state === 'idle') return;
-    if (mute) {
-      discard.current = true;
-      recorder.stop();
-    } else if (!listen && !heard) {
+    if (!on) recorder.close();
+  }, [on]);
+
+  // 不该听了：没开口的停掉
+  useEffect(() => {
+    if (state === 'idle' || !on) return;
+    if (!listen && !heard) {
       discard.current = true;
       recorder.stop();
     }
-  }, [listen, mute, state, heard]);
+  }, [listen, on, state, heard]);
 
   // 离开页面：关掉麦克风
   useEffect(() => () => recorder.close(), []);

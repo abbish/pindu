@@ -174,6 +174,15 @@ pub async fn end_dialogue(app: AppHandle, dialogue_id: String) -> AppResult<Dial
     finish(&logger, "end_dialogue", result)
 }
 
+/// 离开练习页面：关掉这次练习的 AI 进程（AI 正在回答时不打断，留给闲置回收）
+#[tauri::command]
+pub async fn close_dialogue(app: AppHandle, dialogue_id: String) -> AppResult<()> {
+    let logger = app.state::<Logger>();
+    logger.api_request("close_dialogue", Some(&dialogue_id));
+    let result = service(&app).close(&hub(&app), &dialogue_id).await;
+    finish(&logger, "close_dialogue", result)
+}
+
 /// 一份素材的对话练习记录（学生说过话的，新的在前）
 #[tauri::command]
 pub async fn get_dialogues(

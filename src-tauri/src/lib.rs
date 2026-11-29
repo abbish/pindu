@@ -293,6 +293,7 @@ pub fn run() {
                 add_dialogue_time,
                 answer_dialogue_question,
                 end_dialogue,
+                close_dialogue,
                 get_dialogues,
                 rename_tutor_conversation,
                 set_tutor_conversation_flags,

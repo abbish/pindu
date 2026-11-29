@@ -16,6 +16,8 @@ export function useDialogue() {
   const [record, setRecord] = useState<DialogueSession | null>(null);
   const [transcript, setTranscript] = useState<TranscriptState>(emptyTranscript());
   const [opening, setOpening] = useState(false);
+  /** 收到过几次「老师开始回答」（agent_start）：按它判断某个请求对应的那一轮开始了没有（被停的那一轮迟到的结束不算） */
+  const [starts, setStarts] = useState(0);
   const activeRef = useRef<string | null>(null);
   /** 打开时的快照序号：不大于它的事件已经算在快照里 */
   const seqFloor = useRef(0);
@@ -33,6 +35,8 @@ export function useDialogue() {
       const events = pending.current.filter((p) => p.id === activeRef.current).map((p) => p.event);
       pending.current = [];
       if (events.length > 0) setTranscript((s) => events.reduce(applyEvent, s));
+      const started = events.filter((e) => e.type === 'agent_start').length;
+      if (started > 0) setStarts((n) => n + started);
     });
   }, []);
 
@@ -180,5 +184,5 @@ export function useDialogue() {
   const current = useMemo(() => latestRecord(transcript, record), [transcript, record]);
   const turns = useMemo(() => dialogueTurns(transcript), [transcript]);
 
-  return { record: current, transcript, turns, opening, start, open, send, act, stop, answer, expireAsk, reset, setRecord };
+  return { record: current, transcript, turns, starts, opening, start, open, send, act, stop, answer, expireAsk, reset, setRecord };
 }

@@ -27,9 +27,9 @@ export function useSpeechQueue(audio: ReturnType<typeof useAudioPlayer>) {
       const next = queue.current[0];
       if (next) audioRef.current.prefetch(next, 'sentence');
       try {
-        await audioRef.current.playSentence(sentence);
+        await audioRef.current.playSentence(sentence, undefined, { quiet: true });
       } catch (e) {
-        // 朗读不了（语音服务没配好、网络）：字幕照常显示，提示一次
+        // 朗读不了（语音服务没配好、网络）：字幕照常显示；页面每次通话只提示一次
         setError(e instanceof Error ? e.message : String(e));
       }
     }

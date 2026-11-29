@@ -46,6 +46,11 @@ export class DialogueService extends BaseService {
     return this.executeWithLoading(() => this.client.invoke<DialogueSession>('end_dialogue', { dialogueId }));
   }
 
+  /** 离开练习页面：关掉这次练习的 AI 进程（AI 正在回答时后端不打断它） */
+  async close(dialogueId: string): Promise<ApiResult<void>> {
+    return this.executeWithLoading(() => this.client.invoke<void>('close_dialogue', { dialogueId }));
+  }
+
   /** 一份素材的对话练习记录（新的在前） */
   async history(kind: DialogueKind, refId: number): Promise<ApiResult<DialogueSession[]>> {
     return this.executeWithLoading(() => this.client.invoke<DialogueSession[]>('get_dialogues', { kind, refId }));
