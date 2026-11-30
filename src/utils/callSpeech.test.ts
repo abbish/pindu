@@ -189,6 +189,33 @@ test('老师刚说完：两三个词的短答照常发，残音的幻听短句�
   assert.equal(takeDecision('speaking', 'A little.', spoken).send, false);
 });
 
+test('老师刚说完、隔一会儿才开口的是学生在回答：一个词也发（v0.7.2 用户日志）', () => {
+  const spoken = 'Have you ever tried durian? Is it sweet or sour?';
+  // 22:16:40「Durian.」、22:19:50「Sour.」：学生用一个词回答，被当成余音 / 回声丢掉
+  assert.deepEqual(takeDecision('tail', 'Durian.', spoken, 900), { send: true, kind: 'speech' });
+  assert.deepEqual(takeDecision('tail', 'Sour.', spoken, 800), { send: true, kind: 'speech' });
+  // 紧跟着老师最后一个字的：仍按余音、回声判断
+  assert.equal(takeDecision('tail', 'Sour.', spoken, 200).send, false);
+  assert.equal(takeDecision('tail', 'Durian.', spoken, 300).send, false);
+  // 隔得久，但是残音的幻听短句、反复的识别结果：不发
+  for (const heard of ['I am.', 'I.', 'The.', '']) assert.equal(takeDecision('tail', heard, spoken, 1000).send, false, heard);
+  assert.equal(takeDecision('tail', 'What do, What do you mean.', spoken, 1000).send, false);
+});
+
+test('老师在说时：「Okay, I see.」这类附和不打断老师（v0.7.2 用户日志）', () => {
+  const spoken = 'Gravy is a hot sauce made from meat juices. People pour it on rice.';
+  for (const heard of ['Okay, I see.', 'Oh, I see.', 'I got it.', 'That makes sense.', 'OK, thank you.']) {
+    assert.equal(bargeIn(heard, spoken), 'backchannel', heard);
+    assert.equal(takeDecision('speaking', heard, spoken).send, false, heard);
+  }
+  // 带着自己的话、提问的：照常打断
+  assert.equal(takeDecision('speaking', 'Okay, I see, but what is gravy?', spoken).send, true);
+  assert.equal(takeDecision('speaking', 'What do you mean juicy?', spoken).send, true);
+  // 老师说完以后的附和照常发出去（轮到学生了）
+  assert.equal(takeDecision('free', 'Okay, I see.', spoken).send, true);
+  assert.equal(takeDecision('tail', 'Okay, I see.', spoken, 900).send, true);
+});
+
 test('识别前裁掉前后的静音（日志里 12–17 秒的录音，说话只有一两秒）', () => {
   // 「No, I don't like sweet food.」12843ms：假设前 9 秒在想，说了 2 秒，后面等 1.1 秒
   assert.deepEqual(speechWindow({ startMs: 9000, endMs: 11700 }, 12843), { fromMs: 8600, toMs: 12100 });

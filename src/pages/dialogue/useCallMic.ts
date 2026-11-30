@@ -31,7 +31,8 @@ export function useCallMic({
   speaking: boolean;
   onHeard: () => void;
   onDropped: () => void;
-  onTake: (take: Take, timing: TakeTiming) => Promise<void>;
+  /** `gapMs`：tail 时老师说完到听到声音隔了多久 */
+  onTake: (take: Take, timing: TakeTiming, gapMs?: number) => Promise<void>;
 }) {
   const recorder = useRecorder({ silenceStopMs: SILENCE_MS, maxMs: MAX_MS, voiceProcessing: true });
   const [failed, setFailed] = useState(false);
@@ -41,6 +42,8 @@ export function useCallMic({
   const overlap = useRef(false);
   /** 这段录音是老师刚说完时听到声音的 */
   const tail = useRef(false);
+  /** tail：老师说完到听到声音隔了多久 */
+  const tailGap = useRef<number | undefined>(undefined);
   /** 老师上次说完的时刻 */
   const spokeAt = useRef(0);
   /** 交出过的最后一段（同一段不交第二次） */
@@ -71,7 +74,8 @@ export function useCallMic({
     handed.current = true;
     busyRef.current = true;
     setBusy(true);
-    void handlers.current.onTake(take, overlap.current ? 'speaking' : tail.current ? 'tail' : 'free').finally(() => {
+    const timing = overlap.current ? 'speaking' : tail.current ? 'tail' : 'free';
+    void handlers.current.onTake(take, timing, timing === 'tail' ? tailGap.current : undefined).finally(() => {
       busyRef.current = false;
       setBusy(false);
     });
@@ -93,8 +97,9 @@ export function useCallMic({
       overlap.current = true;
       handlers.current.onHeard();
     } else if (Date.now() - spokeAt.current < TAIL_MS) {
-      // 老师刚说完：可能是余音、回声的尾巴
+      // 老师刚说完：可能是余音、回声的尾巴（隔得久的是学生在回答，页面按间隔判断）
       tail.current = true;
+      tailGap.current = Date.now() - spokeAt.current;
     }
   }, [heard]);
 

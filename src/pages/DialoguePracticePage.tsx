@@ -202,15 +202,15 @@ export const DialoguePracticePage: React.FC<Props> = ({ kind, refId, dialogueId,
 
   /** 学生说完一段 */
   const onTake = useCallback(
-    async (take: Take, timing: TakeTiming) => {
+    async (take: Take, timing: TakeTiming, gapMs?: number) => {
       // 已经挂断（结束时正好录完、或识别期间挂断）：丢掉
       if (!inCallRef.current) return;
       touch();
       const text = await transcribe(take);
       if (text === null) return;
       // 老师在说、刚说完时录到的：只有学生真的开口了才发（回声、环境声、余音不发）；老师在说时一个词的附和也不发
-      const decision = takeDecision(timing, text, speech.spokenText());
-      apiClient.log('DEBUG', 'dialogue', `录到一段（${timing}）：${decision.send ? '发出' : '不发'}（${decision.kind}）`, `${Math.round(take.durationMs)}ms（说话 ${take.voice ? `${Math.round(take.voice.startMs)}–${Math.round(take.voice.endMs)}ms` : '—'}，结束等待 ${take.voice ? Math.round(take.durationMs - take.voice.endMs) : '—'}ms）「${text.slice(0, 80)}」`);
+      const decision = takeDecision(timing, text, speech.spokenText(), gapMs);
+      apiClient.log('DEBUG', 'dialogue', `录到一段（${timing}${gapMs !== undefined ? `，老师说完 ${Math.round(gapMs)}ms 后` : ''}）：${decision.send ? '发出' : '不发'}（${decision.kind}）`, `${Math.round(take.durationMs)}ms（说话 ${take.voice ? `${Math.round(take.voice.startMs)}–${Math.round(take.voice.endMs)}ms` : '—'}，结束等待 ${take.voice ? Math.round(take.durationMs - take.voice.endMs) : '—'}ms）「${text.slice(0, 80)}」`);
       if (!decision.send) {
         // 轮到学生时没识别出字、老师刚说完时的短句：请他再说一遍（老师在说时录到的不提示，老师接着说）
         if (timing === 'free' || (timing === 'tail' && decision.kind === 'backchannel')) setNote('没听清，再说一遍');

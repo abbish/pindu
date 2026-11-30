@@ -654,7 +654,7 @@ impl DialogueService {
                 id,
                 resume,
                 &workspace,
-                env.emit.clone(),
+                timed_emit(env.emit.clone(), self.logger.clone()),
             )
             .await?;
         self.logger.info(
@@ -1149,10 +1149,126 @@ impl DialogueService {
     }
 }
 
+/// 一轮回答的耗时：从开始到第一个字、思考了多久、第一个字以前调用了哪些工具（老师接话慢时据此判断慢在哪里）
+#[derive(Debug, Default)]
+struct TurnClock {
+    start: Option<std::time::Instant>,
+    thinking: Option<(u128, u128)>,
+    first_text: Option<u128>,
+    tools_before_text: Vec<String>,
+    tools: usize,
+}
+
+impl TurnClock {
+    fn ms(&self) -> u128 {
+        self.start.map(|t| t.elapsed().as_millis()).unwrap_or(0)
+    }
+
+    /// 看一个事件；一轮结束时返回要记的那一行
+    fn observe(&mut self, event: &Value) -> Option<String> {
+        match event.get("type").and_then(Value::as_str) {
+            Some("agent_start") => {
+                *self = TurnClock {
+                    start: Some(std::time::Instant::now()),
+                    ..Default::default()
+                };
+            }
+            Some("message_update") if self.start.is_some() => {
+                let kind = event
+                    .pointer("/assistantMessageEvent/type")
+                    .and_then(Value::as_str);
+                let now = self.ms();
+                match kind {
+                    Some("thinking_delta") => {
+                        let first = self.thinking.map_or(now, |(f, _)| f);
+                        self.thinking = Some((first, now));
+                    }
+                    Some("text_delta") if self.first_text.is_none() => self.first_text = Some(now),
+                    _ => {}
+                }
+            }
+            Some("tool_execution_start") if self.start.is_some() => {
+                self.tools += 1;
+                if self.first_text.is_none() {
+                    let name = event.get("toolName").and_then(Value::as_str).unwrap_or("?");
+                    self.tools_before_text.push(name.to_string());
+                }
+            }
+            Some("agent_end") if self.start.is_some() => {
+                let line = self.summary();
+                self.start = None;
+                return Some(line);
+            }
+            _ => {}
+        }
+        None
+    }
+
+    fn summary(&self) -> String {
+        let first = self
+            .first_text
+            .map_or("没有说话".to_string(), |ms| format!("{}ms", ms));
+        let thinking = self.thinking.map_or("没有".to_string(), |(from, to)| {
+            format!("{}–{}ms", from, to)
+        });
+        let before = if self.tools_before_text.is_empty() {
+            "无".to_string()
+        } else {
+            self.tools_before_text.join("、")
+        };
+        format!(
+            "这一轮：第一个字 {}，思考 {}，说话前调用的工具 {}，工具共 {} 次，整轮 {}ms",
+            first,
+            thinking,
+            before,
+            self.tools,
+            self.ms()
+        )
+    }
+}
+
+/// 转发练习事件的同时，每轮回答结束记一行耗时（INFO）
+fn timed_emit(emit: Emit, logger: Arc<Logger>) -> Emit {
+    let clock = std::sync::Mutex::new(TurnClock::default());
+    Arc::new(move |id: &str, seq: u64, event: Value| {
+        let line = clock.lock().ok().and_then(|mut c| c.observe(&event));
+        if let Some(line) = line {
+            logger.info("DIALOGUE", &format!("[{}] {}", id, line));
+        }
+        emit(id, seq, event)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::services::dialogue_material::Section;
+
+    #[test]
+    fn turn_clock_reports_first_text_thinking_and_tools_before_speaking() {
+        let mut clock = TurnClock::default();
+        let update = |kind: &str| json!({ "type": "message_update", "assistantMessageEvent": { "type": kind } });
+        assert!(
+            clock.observe(&update("text_delta")).is_none(),
+            "没开始的轮不记"
+        );
+        assert!(clock.observe(&json!({ "type": "agent_start" })).is_none());
+        clock.observe(&update("thinking_delta"));
+        clock.observe(&json!({ "type": "tool_execution_start", "toolName": "give_feedback" }));
+        clock.observe(&update("text_delta"));
+        clock.observe(&json!({ "type": "tool_execution_start", "toolName": "suggest_answers" }));
+        let line = clock.observe(&json!({ "type": "agent_end" })).unwrap();
+        assert!(
+            line.contains("说话前调用的工具 give_feedback，工具共 2 次"),
+            "{line}"
+        );
+        assert!(
+            !line.contains("没有说话") && !line.contains("思考 没有"),
+            "{line}"
+        );
+        // 结束后再来的事件不重复记
+        assert!(clock.observe(&json!({ "type": "agent_end" })).is_none());
+    }
 
     fn target(word: &str, status: &str) -> DialogueTarget {
         DialogueTarget {

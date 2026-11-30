@@ -122,8 +122,23 @@ export function bargeIn(heard: string, spoken: string): BargeIn {
   // 请老师停一下（Wait / Sorry, what? / Excuse me）：短也算
   if (STOP_WORDS.has(words[0])) return 'interrupt';
   if (words.length < MIN_BARGE_IN_WORDS) return 'backchannel';
+  // 边听边附和（Okay, I see / Got it）：不是要老师停下（v0.7.2 用户日志：老师说到一半被「Okay, I see.」打断）
+  if (ACKNOWLEDGEMENTS.has(words.join(' '))) return 'backchannel';
   return 'interrupt';
 }
+
+/** 边听边附和的说法（三个词以上也不算打断老师） */
+const ACKNOWLEDGEMENTS = new Set(
+  [
+    'okay i see', 'ok i see', 'oh i see', 'yeah i see', 'yes i see', 'ah i see', 'oh okay i see',
+    'i got it', 'okay got it', 'ok got it', 'yeah got it', 'oh got it',
+    'that makes sense', 'okay that makes sense', 'oh that makes sense',
+    'okay i understand', 'ok i understand', 'yes i understand', 'oh i understand',
+    'yeah that is right', "yeah that's right", 'yes that is right', "yes that's right",
+    'okay thank you', 'ok thank you', 'oh thank you', 'yeah thank you',
+    'uh huh yeah', 'mm hmm yeah', 'yeah yeah yeah', 'okay okay okay',
+  ].map((p) => wordsOf(p).join(' '))
+);
 
 /** 通话里老师的状态（界面文案见 pages/dialogue/CallStage.tsx） */
 export type CallStatus = 'connecting' | 'speaking' | 'listening' | 'thinking' | 'muted' | 'idle';
@@ -158,17 +173,33 @@ export type TakeTiming = 'speaking' | 'tail' | 'free';
 
 /** 老师说完后多久之内听到的声音还要防回声（毫秒） */
 export const TAIL_MS = 1500;
+/**
+ * 老师说完后过了这么久才听到的声音，是学生在回答：回声、余音紧跟着老师的最后一个字（几百毫秒内），
+ * 人听完再开口至少要这么久（v0.7.2 用户日志：「Durian.」「Sour.」这样一个词的回答被当成余音丢掉，只好再说一遍）
+ */
+export const REPLY_GAP_MS = 600;
 
 /**
  * 录到的一段要不要当成学生说的话发出去：
  * - 老师在说时：只有学生真的开口（`bargeIn` 是 interrupt）才发，老师停下；
- * - 老师刚说完：同老师在说时一样严格（余音也会被识别成短句），只多放行一个词的回答（Yes / No / OK）；
+ * - 老师刚说完、紧跟着听到的：同老师在说时一样严格（余音也会被识别成短句），只多放行短答（Yes / No / OK、两三个词）；
+ * - 老师刚说完、隔了 `REPLY_GAP_MS` 以上才听到的：是学生在回答，一个词也发（残音的幻听短句除外）；
  * - 轮到学生说：识别出字就发。
+ * @param gapMs 老师说完到听到这段声音隔了多久（tail 时有）
  */
-export function takeDecision(timing: TakeTiming, heard: string, spoken: string): { send: boolean; kind: BargeIn | 'speech' } {
+export function takeDecision(
+  timing: TakeTiming,
+  heard: string,
+  spoken: string,
+  gapMs?: number
+): { send: boolean; kind: BargeIn | 'speech' } {
   if (timing === 'free') return { send: wordsOf(heard.toLowerCase()).length > 0, kind: 'speech' };
-  const kind = bargeIn(heard, spoken);
   const words = wordsOf(heard.toLowerCase());
+  if (timing === 'tail' && gapMs !== undefined && gapMs >= REPLY_GAP_MS) {
+    const reply = words.length > 0 && !HALLUCINATIONS.has(words.join(' ')) && !looksRepeated(words);
+    return { send: reply, kind: reply ? 'speech' : 'noise' };
+  }
+  const kind = bargeIn(heard, spoken);
   // 老师刚说完：两三个词的短答（A little / Not really / I think so）照常发，一个词的只认 Yes / No / OK 这类；
   // 回声残音常被识别成的那几句（v0.7.0 / v0.7.1 用户日志）不发
   const answer =
