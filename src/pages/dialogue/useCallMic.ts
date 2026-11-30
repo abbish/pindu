@@ -3,7 +3,7 @@ import { useRecorder, type Take } from '@/hooks/useRecorder';
 import { TAIL_MS, type TakeTiming } from '@/utils/callSpeech';
 
 /** 说完停顿多久算说完（毫秒，再按麦克风设置里的「等多久」放宽） */
-const SILENCE_MS = 1300;
+const SILENCE_MS = 1100;
 /** 一句最长录多久 */
 const MAX_MS = 60_000;
 

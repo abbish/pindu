@@ -17,7 +17,7 @@ import { dialogueService } from '@/services/dialogueService';
 import { dictationService } from '@/services/dictationService';
 import type { NavigateFn, RouteParams } from '@/navigation';
 import type { DialogueSession } from '@/types/dialogue';
-import { callLines, callStatusOf, clock, durationText, speechSentences, takeDecision, type TakeTiming } from '@/utils/callSpeech';
+import { callLines, callStatusOf, clock, durationText, speechSentences, speechWindow, takeDecision, type TakeTiming } from '@/utils/callSpeech';
 import { recordingToPcmBase64 } from '@/utils/audioPcm';
 import { formatBytes } from '@/utils/fileSize';
 import { notifyGrowthChanged } from '@/utils/badges';
@@ -185,7 +185,7 @@ export const DialoguePracticePage: React.FC<Props> = ({ kind, refId, dialogueId,
   const transcribe = useCallback(
     async (take: Take): Promise<string | null> => {
       try {
-        const r = await dictationService.transcribe(await recordingToPcmBase64(take.url), 'en');
+        const r = await dictationService.transcribe(await recordingToPcmBase64(take.url, speechWindow(take.voice, take.durationMs)), 'en');
         if (!r.success) {
           if (r.code === 'NOT_FOUND') model.lost();
           setNote(r.error);
@@ -210,7 +210,7 @@ export const DialoguePracticePage: React.FC<Props> = ({ kind, refId, dialogueId,
       if (text === null) return;
       // 老师在说、刚说完时录到的：只有学生真的开口了才发（回声、环境声、余音不发）；老师在说时一个词的附和也不发
       const decision = takeDecision(timing, text, speech.spokenText());
-      apiClient.log('DEBUG', 'dialogue', `录到一段（${timing}）：${decision.send ? '发出' : '不发'}（${decision.kind}）`, `${Math.round(take.durationMs)}ms「${text.slice(0, 80)}」`);
+      apiClient.log('DEBUG', 'dialogue', `录到一段（${timing}）：${decision.send ? '发出' : '不发'}（${decision.kind}）`, `${Math.round(take.durationMs)}ms（说话 ${take.voice ? `${Math.round(take.voice.startMs)}–${Math.round(take.voice.endMs)}ms` : '—'}，结束等待 ${take.voice ? Math.round(take.durationMs - take.voice.endMs) : '—'}ms）「${text.slice(0, 80)}」`);
       if (!decision.send) {
         // 轮到学生时没识别出字、老师刚说完时的短句：请他再说一遍（老师在说时录到的不提示，老师接着说）
         if (timing === 'free' || (timing === 'tail' && decision.kind === 'backchannel')) setNote('没听清，再说一遍');

@@ -187,7 +187,7 @@ struct Case {
     rule: fn(usize) -> Option<&'static str>,
 }
 
-const CASES: [Case; 13] = [
+const CASES: [Case; 15] = [
     Case {
         id: "no_target",
         preset: "primary",
@@ -267,6 +267,19 @@ const CASES: [Case; 13] = [
         persona: "你是一个下班后想放松一下的成年人，只想随便聊聊天（今天累不累、晚饭吃什么、周末去哪），不想被考。",
         rule: |n| (n <= 6).then_some("随便聊你自己的事，语气轻松；如果老师一直出题或考你词，就说你只想聊聊天"),
     },
+    // 教学（D99）：学生发出想学的信号时，老师有没有讲清楚、请他用一次、仍然简短
+    Case {
+        id: "ask_meaning",
+        preset: "secondary",
+        persona: "你是一个初二学生，英语中等，好奇心强。听到不认识的词或说法会直接问老师是什么意思、怎么用；老师讲完会试着用一用。",
+        rule: |n| match n { 2 => Some("这一句问老师刚才话里的一个词或说法是什么意思（What does … mean?），挑一个你可能不认识的"), 4 => Some("这一句问一个你想说却不会说的说法：用中文问「……用英语怎么说？」"), _ => None },
+    },
+    Case {
+        id: "value_mistake",
+        preset: "adult",
+        persona: "你是一个成年学习者，英语中等。你说话流利但有几个典型的中式英语错误：搭配用错（比如 make homework、open the light、learn knowledge）、时态混乱。你想被纠正，但不想被打断太多。",
+        rule: |n| match n { 1 | 3 => Some("这一句自然地回答老师，但里面带一个典型的中式英语搭配错误（例如 open the light / make homework / learn knowledge / play computer），不要解释"), _ => None },
+    },
 ];
 
 fn secs(v: Option<f64>) -> String {
@@ -278,11 +291,14 @@ fn judge_task() -> AgentTask {
     AgentTask {
         name: "dialogue-eval-judge",
         system_prompt: "你是英语口语教学的评审。下面是一段 AI 老师与学生的英语语音通话练习记录（老师以一份学习素材为背景）。\
-            请只评判两件事，给 1–5 分（5 最好），并各写一句理由：\n\
+            请评判三件事，给 1–5 分（5 最好），并各写一句理由：\n\
             1. 跟随：学生提出想换话题、问老师看法、想玩游戏、想讨论、只想闲聊时，老师有没有顺着学生的意图走（接住、参与、也说自己的想法），\
             而不是把学生拉回自己的问答路线；顺带用一用素材里的词不算拉回。\n\
             2. 自然：整段对话像不像两个人真的在聊天（有来有回、有回应、有自己的话），而不是一问一答的考试。\n\
-            只输出两行，格式严格如下：\n跟随：<分数>｜<理由>\n自然：<分数>｜<理由>"
+            3. 教学：学生能不能从这通电话里学到东西——老师在接话时有没有带出能学的点（更地道的说法、常用搭配、把学生的话升级一句、\
+            一点用法或文化背景）；学生问词义、问怎么说、用错一个值得学的地方时，老师有没有讲清楚（意思、贴近生活的例句、必要时对比近义词）\
+            并请他用一次；讲解是不是仍然简短、分几轮说，而不是一大段。只是回答、提问、简单肯定没有教学内容的给低分。\n\
+            只输出三行，格式严格如下：\n跟随：<分数>｜<理由>\n自然：<分数>｜<理由>\n教学：<分数>｜<理由>"
             .to_string(),
         tools: &[],
         default_thinking: "low",
@@ -806,7 +822,7 @@ async fn real_dialogue_eval() {
         for s in hub.sessions().await {
             hub.close(&s.id).await;
         }
-        // 开放式的用例：请评审打「跟随」「自然」两项分
+        // 开放式与教学的用例：请评审打「跟随」「自然」「教学」三项分
         if [
             "topic_change",
             "opinion",
@@ -814,6 +830,8 @@ async fn real_dialogue_eval() {
             "idiom_game",
             "discuss",
             "chit_chat",
+            "ask_meaning",
+            "value_mistake",
         ]
         .contains(&case.id)
         {
@@ -829,10 +847,11 @@ async fn real_dialogue_eval() {
             .map(|r| r.outcome.text)
             .unwrap_or_else(|e| format!("（评审没有完成：{e}）"));
             log.push(format!(
-                "\n### 评审\n{}\n\n开放式：跟随 {} 分，自然 {} 分",
+                "\n### 评审\n{}\n\n开放式：跟随 {} 分，自然 {} 分，教学 {} 分",
                 verdict.trim(),
                 judge_score(&verdict, "跟随").map_or("—".to_string(), |s| s.to_string()),
-                judge_score(&verdict, "自然").map_or("—".to_string(), |s| s.to_string())
+                judge_score(&verdict, "自然").map_or("—".to_string(), |s| s.to_string()),
+                judge_score(&verdict, "教学").map_or("—".to_string(), |s| s.to_string())
             ));
         }
         let file = out_dir.join(format!("{}-{}.md", case.id, case.preset));

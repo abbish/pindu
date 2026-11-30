@@ -169,12 +169,32 @@ export function takeDecision(timing: TakeTiming, heard: string, spoken: string):
   if (timing === 'free') return { send: wordsOf(heard.toLowerCase()).length > 0, kind: 'speech' };
   const kind = bargeIn(heard, spoken);
   const words = wordsOf(heard.toLowerCase());
-  const answer = timing === 'tail' && words.length === 1 && ANSWER_WORDS.has(words[0]);
+  // 老师刚说完：两三个词的短答（A little / Not really / I think so）照常发，一个词的只认 Yes / No / OK 这类；
+  // 回声残音常被识别成的那几句（v0.7.0 / v0.7.1 用户日志）不发
+  const answer =
+    timing === 'tail' &&
+    kind === 'backchannel' &&
+    !HALLUCINATIONS.has(words.join(' ')) &&
+    (words.length > 1 || ANSWER_WORDS.has(words[0]));
   return { send: kind === 'interrupt' || answer, kind };
 }
 
 /** 老师刚说完时，一个词就照常发出去的回答 */
-const ANSWER_WORDS = new Set(['yes', 'no', 'yeah', 'yep', 'nope', 'ok', 'okay', 'sure', 'right']);
+const ANSWER_WORDS = new Set(['yes', 'no', 'yeah', 'yep', 'nope', 'ok', 'okay', 'sure', 'right', 'maybe']);
+
+/** 老师说话时、刚说完时，回声残音常被识别成的短句（用户日志里实际出现过的） */
+const HALLUCINATIONS = new Set(['i', 'i am', 'i mean', 'by', 'and', 'the', 'oh', 'well', 'the over', 'because', 'i amyeah']);
+
+/** 识别前留下的那一段：第一次到最后一次听到说话，前后各多留一点（开头、结尾的静音不拿去识别：更快，也少幻听） */
+export function speechWindow(voice: { startMs: number; endMs: number } | undefined, durationMs: number): { fromMs: number; toMs: number } | undefined {
+  if (!voice) return undefined;
+  const fromMs = Math.max(0, voice.startMs - SPEECH_MARGIN_MS);
+  const toMs = Math.min(durationMs, voice.endMs + SPEECH_MARGIN_MS);
+  return toMs > fromMs ? { fromMs, toMs } : undefined;
+}
+
+/** 裁静音时前后多留的（毫秒）：音量检测比实际开口晚一点、说完的尾音也要留 */
+const SPEECH_MARGIN_MS = 400;
 
 /** 字幕的一段：普通文字，或学生用到的目标词（带老师的评价） */
 export type SubtitlePiece = { text: string; use?: DialogueVerdict | 'used' };

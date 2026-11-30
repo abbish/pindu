@@ -4,8 +4,16 @@
  */
 const TARGET_RATE = 16000;
 
-export async function recordingToPcmBase64(url: string): Promise<string> {
-  return pcmToBase64(await recordingToPcm(url));
+export async function recordingToPcmBase64(url: string, keep?: { fromMs: number; toMs: number }): Promise<string> {
+  const pcm = await recordingToPcm(url);
+  return pcmToBase64(keep ? trimPcm(pcm, keep.fromMs, keep.toMs) : pcm);
+}
+
+/** 只留 [fromMs, toMs) 这一段（16kHz）；超出范围的截到两头 */
+export function trimPcm(pcm: Int16Array, fromMs: number, toMs: number): Int16Array {
+  const from = Math.max(0, Math.floor((fromMs * TARGET_RATE) / 1000));
+  const to = Math.min(pcm.length, Math.ceil((toMs * TARGET_RATE) / 1000));
+  return to > from ? pcm.subarray(from, to) : pcm;
 }
 
 /** 录音 → 16kHz 单声道 16 位 PCM */

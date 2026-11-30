@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bargeIn, callLines, callStatusOf, looksRepeated, takeDecision, clock, durationText, isEcho, markUses, speechSentences, splitReply, spokenSentences, turnText } from './callSpeech.ts';
+import { bargeIn, callLines, callStatusOf, looksRepeated, speechWindow, takeDecision, clock, durationText, isEcho, markUses, speechSentences, splitReply, spokenSentences, turnText } from './callSpeech.ts';
 import type { DialogueUse } from '../types/dialogue.ts';
 
 test('老师的回答：英文朗读，「中：」一行做字幕', () => {
@@ -178,4 +178,20 @@ test('老师在说时：回声消除后的残音被识别成的短句不算打�
   assert.equal(takeDecision('tail', 'Yes.', spoken).send, true);
   assert.equal(looksRepeated(['what', 'do', 'what', 'do', 'you', 'mean']), true);
   assert.equal(looksRepeated(['i', 'like', 'mango', 'and', 'pineapple']), false);
+});
+
+test('老师刚说完：两三个词的短答照常发，残音的幻听短句不发（v0.7.1 用户日志）', () => {
+  const spoken = 'Do you like sweet fruit? I love mangoes.';
+  // 14:16:47 学生答「A little.」被吞，只好再说一遍
+  for (const heard of ['A little.', 'Not really.', 'I think so.', 'Yes.', 'Maybe.']) assert.equal(takeDecision('tail', heard, spoken).send, true, heard);
+  for (const heard of ['I am.', 'I.', 'I amYeah.', 'The over.', 'Because.']) assert.equal(takeDecision('tail', heard, spoken).send, false, heard);
+  // 老师还在说时不变：两三个词仍不算打断
+  assert.equal(takeDecision('speaking', 'A little.', spoken).send, false);
+});
+
+test('识别前裁掉前后的静音（日志里 12–17 秒的录音，说话只有一两秒）', () => {
+  // 「No, I don't like sweet food.」12843ms：假设前 9 秒在想，说了 2 秒，后面等 1.1 秒
+  assert.deepEqual(speechWindow({ startMs: 9000, endMs: 11700 }, 12843), { fromMs: 8600, toMs: 12100 });
+  assert.deepEqual(speechWindow({ startMs: 100, endMs: 1000 }, 1200), { fromMs: 0, toMs: 1200 }, '截到两头');
+  assert.equal(speechWindow(undefined, 5000), undefined, '没听到说话：整段');
 });

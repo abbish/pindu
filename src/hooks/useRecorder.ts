@@ -15,6 +15,8 @@ export interface Take {
   tag?: string;
   /** 录音开始的时刻（performance.now）：边放边录时据此算原声在录音里的位置 */
   startedAt: number;
+  /** 第一次听到说话、最后一次听到说话，离录音开始多少毫秒（没听到说话时为空）：识别前裁掉前后的静音、排查「说完了才发」慢在哪 */
+  voice?: { startMs: number; endMs: number; voicedMs: number };
 }
 
 export interface RecorderOptions {
@@ -196,6 +198,8 @@ export function useRecorder(options: RecorderOptions = {}) {
     let voice = false;
     /** 有声音的总时长 */
     let voicedMs = 0;
+    /** 第一次听到说话的时刻 */
+    let firstVoice = 0;
     let lastTick = 0;
     /** 底噪：降得快（安静下来马上跟上）、升得慢（说话时不被拉上去） */
     let floor = Number.POSITIVE_INFINITY;
@@ -212,7 +216,8 @@ export function useRecorder(options: RecorderOptions = {}) {
       const durationMs = begun ? performance.now() - begun : 0;
       // 已经关掉（卸载）的不再生成录音地址：没人会释放它
       if (chunks.length > 0 && durationMs > 300 && generation === generationRef.current) {
-        setTake({ url: URL.createObjectURL(new Blob(chunks, { type: rec.mimeType })), durationMs, peaks, tag, startedAt: begun });
+        const span = firstVoice > 0 ? { startMs: firstVoice - begun, endMs: lastVoice - begun, voicedMs } : undefined;
+        setTake({ url: URL.createObjectURL(new Blob(chunks, { type: rec.mimeType })), durationMs, peaks, tag, startedAt: begun, voice: span });
       }
       setEnded((n) => n + 1);
     };
@@ -242,6 +247,7 @@ export function useRecorder(options: RecorderOptions = {}) {
         if (rms > Math.max(SPEAKING, floor * OVER_FLOOR)) {
           voicedMs += now - lastTick;
           lastVoice = now;
+          if (!firstVoice) firstVoice = now;
           if (!voice) {
             voice = true;
             setHeard(true);

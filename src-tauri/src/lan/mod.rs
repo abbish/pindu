@@ -1257,6 +1257,7 @@ impl Shared {
                 Ok((actual, resp))
                     if actual == fingerprint && resp.info.fingerprint == fingerprint =>
                 {
+                    confirm_failing(&address.to_string(), false);
                     let mut info = resp.info;
                     if let Some(alias) = clean_alias(&info.alias) {
                         info.alias = alias;
@@ -1264,7 +1265,12 @@ impl Shared {
                     }
                 }
                 Ok(_) => {}
-                Err(e) => tracing::debug!(component = "LAN", %address, error = %e, "确认设备失败"),
+                // 只在从能连上变成连不上时记一次（每隔一会儿重试，原先每次都记，把有用的日志淹没了）
+                Err(e) => {
+                    if confirm_failing(&address.to_string(), true) {
+                        tracing::debug!(component = "LAN", %address, error = %e, "确认设备失败（之后再失败不重复记）");
+                    }
+                }
             }
         });
     }
@@ -1550,6 +1556,8 @@ async fn recv_loop(
     let mut buf = vec![0u8; 4096];
     // 换了网络（连上别的 Wi-Fi、插上网线）后在新网卡上也加入组播
     let mut joined: HashSet<Ipv4Addr> = discovery::local_ipv4().into_iter().collect();
+    // 加入失败过的网卡：只记第一次（每个心跳都会重试）
+    let mut failed: HashSet<Ipv4Addr> = HashSet::new();
     let mut rejoin = tokio::time::interval(HEARTBEAT);
     rejoin.tick().await;
     loop {
@@ -1563,7 +1571,11 @@ async fn recv_loop(
                                 joined.insert(ip);
                                 shared.announce(true);
                             }
-                            Err(e) => tracing::debug!(component = "LAN", %ip, error = %e, "新网卡加入组播失败"),
+                            Err(e) => {
+                                if failed.insert(ip) {
+                                    tracing::debug!(component = "LAN", %ip, error = %e, "新网卡加入组播失败（之后再失败不重复记）");
+                                }
+                            }
                         }
                     }
                 }
@@ -1593,3 +1605,17 @@ async fn heartbeat(shared: Arc<Shared>, mut shutdown: watch::Receiver<bool>) {
 
 #[cfg(test)]
 mod tests;
+
+/// 正在确认失败的地址（只在内存）：失败状态变化时才记日志。返回这次是不是状态变了
+fn confirm_failing(address: &str, failing: bool) -> bool {
+    static FAILING: std::sync::Mutex<Option<HashSet<String>>> = std::sync::Mutex::new(None);
+    let Ok(mut guard) = FAILING.lock() else {
+        return failing;
+    };
+    let set = guard.get_or_insert_with(HashSet::new);
+    if failing {
+        set.insert(address.to_string())
+    } else {
+        set.remove(address)
+    }
+}

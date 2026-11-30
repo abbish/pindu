@@ -447,6 +447,79 @@ fn before_text(previous: &[DialogueSession], times: i64) -> String {
     text
 }
 
+/// 这个学生以前的情况（最近几次对话练习里记下的，D99）：纠正过的说法、用错或用得别扭的词、记下的新词；去重、限条数。
+/// 不加表：从练习记录里现取
+pub fn learner_history(recent: &[DialogueSession]) -> String {
+    const MAX_CARDS: usize = 6;
+    const MAX_WORDS: usize = 6;
+    const MAX_NEW: usize = 8;
+    let mut cards: Vec<String> = Vec::new();
+    let mut seen_cards: Vec<String> = Vec::new();
+    let mut words: Vec<String> = Vec::new();
+    let mut seen_words: Vec<String> = Vec::new();
+    let mut new_words: Vec<String> = Vec::new();
+    let mut seen_new: Vec<String> = Vec::new();
+    for session in recent {
+        for c in session.cards.iter().rev() {
+            let key = c.better.trim().to_lowercase();
+            if cards.len() >= MAX_CARDS || key.is_empty() || seen_cards.contains(&key) {
+                continue;
+            }
+            seen_cards.push(key);
+            let said = c.original.trim();
+            let mut line = if said.is_empty() {
+                format!("「{}」", c.better.trim())
+            } else {
+                format!("「{}」→「{}」", said, c.better.trim())
+            };
+            if !c.note.trim().is_empty() {
+                line.push_str(&format!("（{}）", c.note.trim()));
+            }
+            cards.push(line);
+        }
+        for u in session.uses.iter().rev() {
+            let bad = matches!(u.verdict.as_deref(), Some("wrong" | "awkward"));
+            let key = u.word.to_lowercase();
+            if !bad || words.len() >= MAX_WORDS || seen_words.contains(&key) {
+                continue;
+            }
+            seen_words.push(key);
+            words.push(
+                match u.note.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+                    Some(note) => format!("{}（{}）", u.word, note),
+                    None => u.word.clone(),
+                },
+            );
+        }
+        for w in session.new_words.iter().rev() {
+            let key = w.word.trim().to_lowercase();
+            if new_words.len() >= MAX_NEW || key.is_empty() || seen_new.contains(&key) {
+                continue;
+            }
+            seen_new.push(key);
+            new_words.push(if w.meaning.trim().is_empty() {
+                w.word.trim().to_string()
+            } else {
+                format!("{}（{}）", w.word.trim(), w.meaning.trim())
+            });
+        }
+    }
+    let mut lines = Vec::new();
+    if !cards.is_empty() {
+        lines.push(format!("纠正过的说法：{}", cards.join("；")));
+    }
+    if !words.is_empty() {
+        lines.push(format!("用错或用得别扭的词：{}", words.join("；")));
+    }
+    if !new_words.is_empty() {
+        lines.push(format!("需要过的新词：{}", new_words.join("、")));
+    }
+    lines.join(
+        "
+",
+    )
+}
+
 /// 开场消息：素材的全部资料（放不下的部分列出编号，老师用工具读）、优先练的词、以前练过的情况、玩法
 pub fn start_message(
     material: &Material,
@@ -454,6 +527,7 @@ pub fn start_message(
     previous: &[DialogueSession],
     times: i64,
     mode: &str,
+    history: &str,
 ) -> String {
     let focus = if targets.is_empty() {
         String::new()
@@ -484,6 +558,7 @@ pub fn start_message(
             ("words", &words),
             ("focus", &focus),
             ("before", &before),
+            ("history", history),
             ("mode", mode_text(mode)),
         ],
     )
@@ -649,7 +724,9 @@ impl DialogueService {
         let times = repository
             .count_for(&material.kind, material.ref_id, &id)
             .await?;
-        let message = start_message(&material, &targets, &previous, times, &mode);
+        // 这个学生以前的情况：最近几次对话练习（任何素材）里记下的
+        let history = learner_history(&repository.recent(None, 8).await?);
+        let message = start_message(&material, &targets, &previous, times, &mode, &history);
         repository
             .insert(&NewDialogue {
                 id: &id,
@@ -1561,7 +1638,7 @@ mod tests {
             completed_at: None,
         }];
         let targets = m.candidates.clone();
-        let text = start_message(&m, &targets, &previous, 7, "roleplay");
+        let text = start_message(&m, &targets, &previous, 7, "roleplay", "");
         assert!(text.contains("练过 7 次"), "次数按总数，不按取来的最近几次");
         assert!(text.starts_with(START_MARKER));
         assert!(text.contains("场景片段《At the Restaurant》"));
@@ -1584,13 +1661,87 @@ mod tests {
                 text: "1. What is the man doing? → 答案：Reading".into(),
             }],
         );
-        let text = start_message(&exam, &[], &[], 0, "auto");
+        let text = start_message(&exam, &[], &[], 0, "auto", "");
         assert!(text.contains("试卷《At the Restaurant》"));
         assert!(text.contains("What is the man doing?"));
         assert!(
             !text.contains("优先练") && !text.contains("以前的对话练习") && !text.contains("{{"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn learner_history_collects_past_corrections_without_repeats() {
+        let at = "2026-11-28T01:00:00.000Z";
+        let card = |original: &str, better: &str| DialogueCard {
+            kind: "better".into(),
+            index: 1,
+            original: original.into(),
+            better: better.into(),
+            note: "搭配".into(),
+            word: None,
+            at: at.into(),
+        };
+        let mut wrong = uses_in("I make homework.", 1, &[target("homework", "new")], at);
+        wrong[0].verdict = Some("wrong".into());
+        wrong[0].note = Some("do homework".into());
+        let mut good = uses_in("I like apples.", 2, &[target("apple", "new")], at);
+        good[0].verdict = Some("good".into());
+        let session = |cards: Vec<DialogueCard>, uses: Vec<DialogueUse>| DialogueSession {
+            id: "a".into(),
+            kind: "word_book".into(),
+            ref_id: 1,
+            title: "t".into(),
+            mode: "auto".into(),
+            targets: Vec::new(),
+            uses,
+            sentences: 3,
+            lines: Vec::new(),
+            cards,
+            new_words: vec![DialogueNewWord {
+                word: "snack".into(),
+                meaning: "零食".into(),
+                example: String::new(),
+            }],
+            summary: None,
+            active_ms: 0,
+            status: "completed".into(),
+            started_at: at.into(),
+            updated_at: at.into(),
+            completed_at: None,
+        };
+        let recent = vec![
+            session(
+                vec![card("open the light", "turn on the light")],
+                [wrong, good].concat(),
+            ),
+            session(
+                vec![
+                    card("open the light", "turn on the light"),
+                    card("", "I'm not a big fan of sweets"),
+                ],
+                Vec::new(),
+            ),
+        ];
+        let text = learner_history(&recent);
+        assert!(
+            text.contains("「open the light」→「turn on the light」（搭配）"),
+            "{text}"
+        );
+        assert_eq!(text.matches("turn on the light").count(), 1, "去重：{text}");
+        assert!(text.contains("「I'm not a big fan of sweets」"), "{text}");
+        assert!(
+            text.contains("用错或用得别扭的词：homework（do homework）"),
+            "{text}"
+        );
+        assert!(!text.contains("apple"), "用对的不列：{text}");
+        assert_eq!(text.matches("snack（零食）").count(), 1, "{text}");
+        assert!(learner_history(&[]).is_empty());
+        // 进开场消息
+        let m = material("word_book", "词汇本", Vec::new());
+        let msg = start_message(&m, &[], &[], 0, "auto", &text);
+        assert!(msg.contains("【这个学生以前的情况】"), "{msg}");
+        assert!(!start_message(&m, &[], &[], 0, "auto", "").contains("这个学生以前的情况"));
     }
 
     #[test]
