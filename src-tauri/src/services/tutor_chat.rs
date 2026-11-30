@@ -91,8 +91,13 @@ pub struct ChatEnv<'a> {
     pub emit: Emit,
 }
 
-/// 解析符号链接后的路径（pi 记录的工作目录是真实路径，如 macOS 的 /var → /private/var）
+/// 和 pi 记录的路径一样的写法：macOS 上解析符号链接（pi 记录的工作目录是真实路径，如 /var → /private/var）；
+/// Windows 上 pi 记录的就是传给它的路径，不解析（canonicalize 会加 `\\?\` 前缀，
+/// 在被重定向的打包环境里还会换成实际位置，都和 pi 记录的对不上，对话列表就成了空的）
 fn real_path(path: PathBuf) -> PathBuf {
+    if cfg!(windows) {
+        return path;
+    }
     std::fs::canonicalize(&path).unwrap_or(path)
 }
 
