@@ -72,6 +72,13 @@ jobs:
           if [ -n "${{ matrix.rust-targets }}" ]; then rustup target add $(echo "${{ matrix.rust-targets }}" | tr ',' ' '); fi
           rustc --version
 
+      # 第三方 Rust 依赖的编译结果按系统缓存（Cargo.lock 与工具链不变时复用，只重编应用本体）
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: release-${{ matrix.name }}
+
       # 随应用分发的 ffmpeg：macOS 在本机编译（scripts/ffmpeg/），Windows 用 ffmpeg-windows 任务的产物
       - name: Install ffmpeg build tools (macOS)
         if: runner.os == 'macOS'

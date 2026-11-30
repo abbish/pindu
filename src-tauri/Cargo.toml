@@ -70,7 +70,8 @@ tauri-plugin-updater = "2"
 
 # 发布构建：体积更小、运行更快（调试符号不随安装包分发）
 [profile.release]
-codegen-units = 1
-lto = true
+# 轻量链接期优化 + 默认并行编译单元：发版构建里应用本体预计从约 20 分钟降到几分钟（Windows），实测数字见 DECISIONS D97，
+# 换来的安装包稍大、运行速度差别感觉不到（界面与网络为主）。原为 lto = true + codegen-units = 1
+lto = "thin"
 opt-level = 3
 strip = true

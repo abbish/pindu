@@ -37,13 +37,13 @@ disable-model-invocation: true
    - `git diff <上个标签>..HEAD --stat src-tauri/migrations/` 只有新增；有新增时，`startup::tests` 的升级用例通过，并用上一版的真实库副本启动一次（`PINDU_DATA_DIR` 指向副本），确认先备份再升级、数据都在。
    - 第 2 步的整理已提交；需要应用内更新端到端的，已实测并留了证据。
 4. **定稿发布说明**：把 `docs/releases/UNRELEASED.md` 的内容整理成 `docs/releases/vX.Y.Z.md`，只写这一版的重点和亮点：按模块分几组、每条一句话，不写操作说明、升级注意事项和细节（不是新版本的说明书），措辞按 `../sdd-work/references/user-facing-writing.md`：不写路径、数据库、签名、组件名、构建与测试过程，发布前逐条自查；然后清空 UNRELEASED.md，只留标题。这份说明会出现在 Release 页面和应用的「更新内容」弹窗里。
-5. **改版本号并提交**：`npm version X.Y.Z --no-git-tag-version`（同时改 `package.json` 和 `package-lock.json`；`tauri.conf.json` 引用 `package.json`，`Cargo.toml` 的版本不影响应用），提交 `release: vX.Y.Z` 并推送 `main`，等这次推送的 CI 变绿。
-6. **打标签**（问用户确认后再执行）：`git tag -a vX.Y.Z -m "拼读 vX.Y.Z" && git push origin vX.Y.Z`。构建会在 macOS 和 Windows 上各跑一次（只支持这两个系统），大约 15–20 分钟，用后台任务等结果，不要轮询。
+5. **改版本号并提交**：`npm version X.Y.Z --no-git-tag-version`（同时改 `package.json` 和 `package-lock.json`；`tauri.conf.json` 引用 `package.json`，`Cargo.toml` 的版本不影响应用），提交 `release: vX.Y.Z` 并推送 `main`。这个提交只改版本号与更新说明（代码已在上一个提交的 CI 通过），不必等它的 CI 再打标签：CI 与构建同时跑，交用户发布（第 8 步）前确认这次 CI 变绿即可。
+6. **打标签**（问用户确认后再执行）：`git tag -a vX.Y.Z -m "拼读 vX.Y.Z" && git push origin vX.Y.Z`。构建会在 macOS 和 Windows 上各跑一次（只支持这两个系统），第三方依赖有缓存时大约 10–15 分钟（Cargo.lock 或工具链变了会全量重编），用后台任务等结果，不要轮询。
 7. **检查 Release 草稿**：
    - 两个系统的构建都成功，`release` 任务也成功。有一路失败时不会生成草稿：查日志、修好，先在本机复现验证，再推送修复，最后请用户挪标签（删除远端标签属于破坏性操作，由用户亲自执行）。
    - `gh release view vX.Y.Z --json assets,isDraft`：确认是草稿，附件齐全（mac `universal.dmg`、`universal.app.tar.gz(.sig)`，win `x64-setup.exe(.sig)`，以及 `latest.json`；不应再有 Linux 附件）。
    - 下载 `latest.json`：`version` 不带 v；`platforms` 恰好是 darwin-aarch64、darwin-x86_64、windows-x86_64 三项，每项都有 `url` 和 `signature`；`url` 指向本标签下的附件。
-8. **交用户发布**：请用户在网页上检查草稿后点「Publish release」。公开发布由用户决定，agent 不代为发布。
+8. **交用户发布**：先确认第 5 步那次推送的 CI 已变绿（没绿就不交，修好后回第 3 步），再请用户在网页上检查草稿后点「Publish release」。公开发布由用户决定，agent 不代为发布。
 9. **发布后核对**：
    - `curl -sL https://github.com/abbish/pindu/releases/latest/download/latest.json` 能取到新版本。
    - 用上一版的已安装应用「检查更新」，能看到提示（条件不允许时在交付物里写明未验证）。
