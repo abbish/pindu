@@ -89,6 +89,7 @@
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDhEMUU2MzJEMjRDRTM4M0IKUldRN09NNGtMV01lamJGK2RQZ21KNWVMWlpWSVk4Njh6bXhIcUUySEJ4MUl4Ly9NRCtnTFkrSWwK",
       "endpoints": [
+        "https://pindu-update-center.oss-cn-hongkong.aliyuncs.com/latest.json",
         "https://github.com/abbish/pindu/releases/latest/download/latest.json"
       ],
       "windows": {

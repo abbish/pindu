@@ -27,7 +27,12 @@ DB_FILE = "vocabulary.db"
 MIGRATIONS = ROOT / "src-tauri" / "migrations"
 LOCK = ROOT / "src-tauri" / "migrations.lock"
 UPDATER_PUBKEY = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDhEMUU2MzJEMjRDRTM4M0IKUldRN09NNGtMV01lamJGK2RQZ21KNWVMWlpWSVk4Njh6bXhIcUUySEJ4MUl4Ly9NRCtnTFkrSWwK"
-UPDATER_ENDPOINTS = ["https://github.com/abbish/pindu/releases/latest/download/latest.json"]
+# 镜像在前（国内连 GitHub 常常很慢，镜像由 .github/workflows/mirror.yml 同步），GitHub 兜底；
+# 已发布的旧版本只认 GitHub 那一个地址，所以 GitHub 的地址永远不能去掉
+UPDATER_ENDPOINTS = [
+    "https://pindu-update-center.oss-cn-hongkong.aliyuncs.com/latest.json",
+    "https://github.com/abbish/pindu/releases/latest/download/latest.json",
+]
 NAME = re.compile(r"^(\d{3})_[a-z0-9_]+\.sql$")
 
 

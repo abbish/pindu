@@ -1,7 +1,10 @@
 //! 应用内更新（tauri-plugin-updater）：检查 → 下载并安装（进度经 Channel 推送）→ 重启。
 //!
-//! 更新源是 GitHub Releases 上的 `latest.json`（tauri.conf.json `plugins.updater.endpoints`）；
-//! 下载的安装包用内置公钥验签，签名不对就拒绝安装。开发版可用环境变量 `PINDU_UPDATE_ENDPOINT` 临时换更新地址（本地测试）。
+//! 更新源（tauri.conf.json `plugins.updater.endpoints`）依次是阿里云 OSS 香港的镜像与 GitHub Releases：
+//! 国内连 GitHub 经常很慢或连不上，镜像由 `.github/workflows/mirror.yml` 在 Release 发布后同步（`scripts/mirror-release.mjs`），
+//! 镜像上的 `latest.json` 指向镜像里的更新包；从镜像下载失败时改从 GitHub 下同名文件。
+//! 下载的安装包用内置公钥验签，签名不对就拒绝安装，所以镜像只要求可用、不要求可信。
+//! 开发版测试：`PINDU_UPDATE_ENDPOINT` 换更新地址（几个用逗号隔开），`PINDU_UPDATE_NO_INSTALL` 下载并验签后不安装。
 //! 有 AI 任务（agent sidecar）在运行时不安装；开始安装后不再启动新的 sidecar（见 `agent::session`）。
 
 use crate::agent::session::{begin_update_install, cancel_update_install};
@@ -10,6 +13,7 @@ use crate::handlers::finish;
 use crate::logger::Logger;
 use crate::types::common::{UpdateInfo, UpdateProgress};
 use std::sync::Mutex;
+use std::time::Duration;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_updater::{Update, Updater, UpdaterExt};
@@ -22,24 +26,50 @@ pub struct PendingUpdate(pub Mutex<Option<Update>>);
 const CHECK_FAILED: &str = "检查更新失败";
 const INSTALL_FAILED: &str = "安装更新失败";
 
+/// 镜像上更新包的地址前缀（`<前缀>v<版本>/<文件名>`），与 GitHub 的下载地址一一对应
+const MIRROR_BASE: &str = "https://pindu-update-center.oss-cn-hongkong.aliyuncs.com/";
+const GITHUB_DOWNLOAD_BASE: &str = "https://github.com/abbish/pindu/releases/download/";
+/// 每个更新地址读 latest.json 的总时长上限：连不上时尽快换下一个地址、给出结果，不让界面一直「检查中」
+const CHECK_TIMEOUT: Duration = Duration::from_secs(15);
+/// 建立连接的上限（检查与下载都用）
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// 下载时多久收不到数据算断（只限停顿，不限总时长：网慢时大文件照样能下完）
+const READ_TIMEOUT: Duration = Duration::from_secs(30);
+
 fn updater(app: &AppHandle) -> AppResult<Updater> {
     #[allow(unused_mut)]
     let mut builder = app.updater_builder();
     #[cfg(debug_assertions)]
-    if let Some(url) = std::env::var("PINDU_UPDATE_ENDPOINT")
+    if let Some(urls) = std::env::var("PINDU_UPDATE_ENDPOINT")
         .ok()
         .filter(|v| !v.is_empty())
     {
-        let url = url
-            .parse()
+        // 可以写几个，用逗号隔开，按顺序试（同正式的镜像 → GitHub）
+        let urls = urls
+            .split(',')
+            .map(|u| u.trim().parse())
+            .collect::<Result<Vec<_>, _>>()
             .map_err(|e| AppError::ValidationError(format!("更新地址无效：{e}")))?;
         builder = builder
-            .endpoints(vec![url])
+            .endpoints(urls)
             .map_err(|e| AppError::ValidationError(format!("更新地址无效：{e}")))?;
     }
     builder
+        .timeout(CHECK_TIMEOUT)
+        .configure_client(|client| {
+            client
+                .connect_timeout(CONNECT_TIMEOUT)
+                .read_timeout(READ_TIMEOUT)
+        })
         .build()
         .map_err(|e| AppError::InternalError(format!("无法初始化更新：{e}")))
+}
+
+/// 镜像上的更新包在 GitHub 上的同名地址；不是镜像地址时返回 None
+fn github_fallback(url: &str) -> Option<String> {
+    url.strip_prefix(MIRROR_BASE)
+        .filter(|rest| !rest.is_empty())
+        .map(|rest| format!("{GITHUB_DOWNLOAD_BASE}{rest}"))
 }
 
 /// 能否在应用内安装：Linux 只有 AppImage 支持，deb / rpm 装的只提示去下载
@@ -107,23 +137,67 @@ pub async fn install_update(app: AppHandle, on_progress: Channel<UpdateProgress>
                 "有 {n} 项任务正在进行，等它们完成后再更新"
             )));
         }
-        let mut downloaded: u64 = 0;
-        let mut last_percent: Option<u64> = None;
-        let installed = update
-            .download_and_install(
-                |chunk, total| {
-                    downloaded += chunk as u64;
-                    // 按百分比节流，避免每个数据块都推一次
-                    let percent = total.map(|t| downloaded * 100 / t.max(1));
-                    if percent.is_none() || percent != last_percent {
-                        last_percent = percent;
-                        let _ = on_progress.send(UpdateProgress { downloaded, total });
-                    }
-                },
-                || {},
-            )
-            .await
-            .map_err(|e| AppError::ExternalServiceError(format!("{INSTALL_FAILED}：{e}")));
+        let progress =
+            |downloaded: &mut u64, last: &mut Option<u64>, chunk: usize, total: Option<u64>| {
+                *downloaded += chunk as u64;
+                // 按百分比节流，避免每个数据块都推一次
+                let percent = total.map(|t| *downloaded * 100 / t.max(1));
+                if percent.is_none() || percent != *last {
+                    *last = percent;
+                    let _ = on_progress.send(UpdateProgress {
+                        downloaded: *downloaded,
+                        total,
+                    });
+                }
+            };
+        let download = |update: Update| async move {
+            let (mut downloaded, mut last) = (0u64, None);
+            update
+                .download(|c, t| progress(&mut downloaded, &mut last, c, t), || {})
+                .await
+                .map(|bytes| (update, bytes))
+        };
+        let downloaded = match download(update.clone()).await {
+            Ok(done) => Ok(done),
+            Err(e) => match github_fallback(update.download_url.as_str())
+                .and_then(|url| url.parse().ok())
+            {
+                Some(url) => {
+                    logger.warn(
+                        "UPDATE",
+                        "镜像下载失败，改从 GitHub 下载",
+                        Some(&format!("{e}；{url}")),
+                    );
+                    let mut retry = update.clone();
+                    retry.download_url = url;
+                    download(retry).await
+                }
+                None => Err(e),
+            },
+        };
+        // 开发版测试用：下载并验签后停下，不真的安装（Windows 上安装会装上正式版并关掉应用）
+        #[cfg(debug_assertions)]
+        if std::env::var_os("PINDU_UPDATE_NO_INSTALL").is_some() {
+            if let Ok((update, bytes)) = &downloaded {
+                cancel_update_install();
+                logger.info(
+                    "UPDATE",
+                    &format!(
+                        "开发版测试：已从 {} 下载 {} 字节并通过验签，没有安装",
+                        update.download_url,
+                        bytes.len()
+                    ),
+                );
+                return Err(AppError::ValidationError(
+                    "开发版测试：已下载并通过验签，没有安装".to_string(),
+                ));
+            }
+        }
+        let installed = match downloaded {
+            Ok((update, bytes)) => update.install(bytes),
+            Err(e) => Err(e),
+        }
+        .map_err(|e| AppError::ExternalServiceError(format!("{INSTALL_FAILED}：{e}")));
         match installed {
             Ok(()) => {
                 *app.state::<PendingUpdate>().0.lock().unwrap() = None;
@@ -146,4 +220,25 @@ pub async fn restart_app(app: AppHandle) -> AppResult<()> {
     app.state::<Logger>()
         .info("UPDATE", "Restarting to finish update");
     app.restart()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mirror_url_maps_to_same_file_on_github() {
+        assert_eq!(
+            github_fallback(
+                "https://pindu-update-center.oss-cn-hongkong.aliyuncs.com/v0.7.3/Pindu_0.7.3_x64-setup.exe"
+            )
+            .as_deref(),
+            Some("https://github.com/abbish/pindu/releases/download/v0.7.3/Pindu_0.7.3_x64-setup.exe")
+        );
+        assert_eq!(
+            github_fallback("https://github.com/abbish/pindu/releases/download/v0.7.3/a.exe"),
+            None
+        );
+        assert_eq!(github_fallback(MIRROR_BASE), None);
+    }
 }

@@ -56,11 +56,28 @@ function set(patch: Partial<Snapshot>) {
   listeners.forEach((l) => l());
 }
 
+/** 正在进行的检查：再次检查（自动检查、菜单、按钮）直接等它的结果，不叠着发请求 */
+let inflight: Promise<CheckResult> | null = null;
+
 /** 检查更新。manual = 用户主动检查：忽略「跳过此版本」与「稍后」 */
 async function check(manual: boolean): Promise<CheckResult> {
   if (snapshot.state.kind === 'downloading' || snapshot.state.kind === 'ready') {
     return { kind: 'available', info: snapshot.state.info };
   }
+  if (!inflight) {
+    inflight = runCheck().finally(() => {
+      inflight = null;
+    });
+  }
+  const result = await inflight;
+  if (manual && result.kind === 'available') {
+    set({ dismissedVersion: null, skippedVersion: null });
+    write(SKIPPED_KEY, null);
+  }
+  return result;
+}
+
+async function runCheck(): Promise<CheckResult> {
   const previous = snapshot.state;
   set({ state: { kind: 'checking' } });
   const result = await updateService.checkForUpdate();
@@ -73,11 +90,7 @@ async function check(manual: boolean): Promise<CheckResult> {
     return { kind: 'latest' };
   }
   const info = result.data;
-  set({
-    state: { kind: 'available', info },
-    ...(manual ? { dismissedVersion: null, skippedVersion: null } : {}),
-  });
-  if (manual) write(SKIPPED_KEY, null);
+  set({ state: { kind: 'available', info } });
   return { kind: 'available', info };
 }
 

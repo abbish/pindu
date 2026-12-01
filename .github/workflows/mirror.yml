@@ -1,0 +1,57 @@
+name: Mirror
+
+# 在网页上点「Publish release」后，把这个版本的更新包同步到阿里云 OSS 香港的镜像（scripts/mirror-release.mjs）。
+# 应用先读镜像的 latest.json，连不上再读 GitHub（tauri.conf.json plugins.updater.endpoints）；国内连 GitHub 常常很慢或连不上。
+# 只有这个版本是 GitHub 上的「最新发布」时才换镜像的 latest.json：补发旧版本的修订不会把镜像改回旧版本。
+# 手动触发可指定标签：同步失败后重跑，或者撤下有问题的版本后把镜像改回上一个版本（docs/RELEASING.md「发错了怎么办」）。
+# 需要仓库 Secrets ALIYUN_OSS_ACCESS_KEY_ID / ALIYUN_OSS_ACCESS_KEY_SECRET 与 Variables ALIYUN_OSS_BUCKET / ALIYUN_OSS_ENDPOINT。
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '要同步的版本标签，如 v0.7.3'
+        required: true
+
+concurrency:
+  group: mirror
+  cancel-in-progress: false
+
+jobs:
+  oss:
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+
+      - name: Download release assets
+        # 只要 latest.json 与更新包（dmg / msi 不经应用内更新，不用同步）
+        run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir assets --pattern latest.json --pattern '*.app.tar.gz' --pattern '*-setup.exe'
+
+      - name: Is it the latest release
+        id: latest
+        run: |
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          echo "GitHub 上的最新发布：$latest，这次同步：$TAG"
+          if [ "$latest" = "$TAG" ]; then echo "flag=--latest" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Install OSS SDK
+        run: npm install --prefix "$RUNNER_TEMP/oss-sdk" --no-audit --no-fund ali-oss@6.23.0
+
+      - name: Upload to OSS
+        env:
+          OSS_SDK_DIR: ${{ runner.temp }}/oss-sdk
+          ALIYUN_OSS_ACCESS_KEY_ID: ${{ secrets.ALIYUN_OSS_ACCESS_KEY_ID }}
+          ALIYUN_OSS_ACCESS_KEY_SECRET: ${{ secrets.ALIYUN_OSS_ACCESS_KEY_SECRET }}
+          ALIYUN_OSS_BUCKET: ${{ vars.ALIYUN_OSS_BUCKET }}
+          ALIYUN_OSS_ENDPOINT: ${{ vars.ALIYUN_OSS_ENDPOINT }}
+        run: node scripts/mirror-release.mjs assets "$TAG" ${{ steps.latest.outputs.flag }}
