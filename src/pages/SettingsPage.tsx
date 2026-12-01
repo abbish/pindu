@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { SetupChecklist } from '@/components/SetupChecklist';
 import { AudioLines, Bot, Cpu, Database, GraduationCap, Laptop, Library, Mic, Search, Settings2, Sparkles, UserRound, type LucideIcon } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
@@ -81,7 +82,7 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
  * 设置（桌面应用的设置窗口模式，外壳由 AppShell 提供）：
  * 左栏 = 标题 + 搜索 + 分组导航；右栏 = 当前面板（分组卡片 + 设置行，见 SettingsLayout）。错误统一用 toast 提示。
  */
-export const SettingsPage: React.FC<SettingsPageProps> = () => {
+export const SettingsPage: React.FC<SettingsPageProps> = ({ onNavigate }) => {
   // 记住上次打开的分类（ui-interaction-patterns.md §5 状态保持）
   const [active, setActiveState] = useState<SettingsKey>(() => {
     try {
@@ -155,9 +156,15 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
 
       <div className="min-w-0 flex-1 overflow-y-auto">
         <div className="mx-auto w-full max-w-3xl px-10 py-9">
-          {active === 'general' && <GeneralSettings />}
+          {/* 还没设好的几项：换到哪个设置页都在最上面，去设置后回到设置；换页时重新读（可能刚在这里设好） */}
+          {onNavigate && (
+            <div className="mb-8 empty:hidden">
+              <SetupChecklist key={active} onNavigate={onNavigate} returnTo={{ page: 'settings' }} />
+            </div>
+          )}
+          {active === 'general' && <GeneralSettings onNavigate={onNavigate} />}
           {active === 'learner' && <LearnerSettings />}
-          {active === 'voice' && <VoiceSettings onOpenService={() => setActive('tts')} />}
+          {active === 'voice' && <VoiceSettings onOpenService={() => setActive('tts')} onOpenModels={() => setActive('local-models')} />}
           {active === 'materials' && <MaterialSettings />}
           {active === 'tutor' && <TutorSettings />}
           {active === 'ai-models' && <AIModelSettings />}

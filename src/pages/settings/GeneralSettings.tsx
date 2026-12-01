@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { getVersion } from '@tauri-apps/api/app';
 import { Loader2, Monitor, Moon, RefreshCw, Sun, type LucideIcon } from 'lucide-react';
+import type { NavigateFn } from '@/navigation';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
@@ -17,8 +18,8 @@ const THEME_OPTIONS: { value: ThemePreference; label: string; icon: LucideIcon }
   { value: 'dark', label: '深色', icon: Moon },
 ];
 
-/** 设置「通用」：外观（主题）、更新（版本与自动检查）、诊断（系统日志）。 */
-export const GeneralSettings: React.FC = () => {
+/** 设置「通用」：外观（主题）、设置向导、更新（版本与自动检查）、诊断（系统日志）。 */
+export const GeneralSettings: React.FC<{ onNavigate?: NavigateFn }> = ({ onNavigate }) => {
   const { preference, setPreference } = useTheme();
   const { state: updateState, autoCheck } = useUpdater();
   const checkForUpdates = useCheckForUpdates();
@@ -50,6 +51,16 @@ export const GeneralSettings: React.FC = () => {
           </ToggleGroup>
         </SettingsRow>
       </SettingsSection>
+
+      {onNavigate && (
+        <SettingsSection title="设置向导">
+          <SettingsRow label="首次使用引导">
+            <Button variant="outline" size="sm" onClick={() => onNavigate('setup', { returnTo: { page: 'settings' } })}>
+              打开
+            </Button>
+          </SettingsRow>
+        </SettingsSection>
+      )}
 
       <SettingsSection title="更新">
         <SettingsRow label={version ? `当前版本 ${version}` : '当前版本'}>

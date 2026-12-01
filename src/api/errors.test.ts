@@ -82,3 +82,10 @@ test('应用内更新的错误说成更新服务器的问题，而不是 AI 服�
     '更新文件没有通过安全检查，没有安装，请稍后再试',
   );
 });
+
+test('没连 AI 服务：识别错误码，去掉类别前缀', () => {
+  const raw = { code: 'AI_NOT_CONFIGURED', message: 'AI 服务未连接: 还没有连接 AI 服务，请先在「设置 → AI 服务」连接' };
+  const parsed = parseIpcError(raw);
+  assert.equal(parsed.code, 'AI_NOT_CONFIGURED');
+  assert.equal(toUserMessage(parsed.message, parsed.code), '还没有连接 AI 服务，请先在「设置 → AI 服务」连接');
+});

@@ -13,6 +13,8 @@ export interface RedLarkProvider {
   piProvider: string | null;
   name: string;
   baseUrl: string;
+  /** 内置 provider 调用时换用的地址（如智谱按量付费平台）；null / 缺省 = 用 pi 内置的地址 */
+  baseUrlOverride?: string | null;
   /** 自定义 provider 的接口类型 */
   api: string;
   /** 存放 API Key 的环境变量名（值不出现在任何文件里） */
@@ -95,6 +97,8 @@ export function toPiModelsJson(config: RedLarkAgentConfig, catalog: BuiltinCatal
 
   if (provider.piProvider !== null && provider.key === provider.piProvider && catalog.hasProvider(provider.piProvider)) {
     const entry: PiProviderEntry = { apiKey };
+    // pi：provider 的 baseUrl “Also applies to the provider's built-in models”
+    if (provider.baseUrlOverride) entry.baseUrl = provider.baseUrlOverride;
     if (catalog.hasModel(provider.piProvider, model.modelId)) {
       if (Object.keys(fields).length > 0) entry.modelOverrides = { [model.modelId]: fields };
     } else {

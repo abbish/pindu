@@ -207,6 +207,8 @@ fn request_body(
 pub struct TTSService {
     client: Client,
     cache_dir: PathBuf,
+    /// 本机朗读声音所在的数据目录（`with_local_voices`）；没有时只用豆包
+    local_dir: Option<PathBuf>,
     logger: Arc<Logger>,
     repository: TtsRepository,
     pool: Arc<SqlitePool>,
@@ -231,8 +233,21 @@ pub fn normalize_preferences(prefs: TtsPreferences) -> TtsPreferences {
             .collect(),
         pitch: prefs.pitch.clamp(-12, 12),
         loudness: prefs.loudness.clamp(-50, 100),
+        engine: if ENGINES.contains(&prefs.engine.as_str()) {
+            prefs.engine
+        } else {
+            "auto".to_string()
+        },
+        local_voice: if crate::local_tts::voice(&prefs.local_voice).is_some() {
+            prefs.local_voice
+        } else {
+            crate::local_tts::DEFAULT_VOICE.to_string()
+        },
     }
 }
+
+/// 朗读声音的来源：auto 连了豆包用豆包、没连用本机 / local 本机 / volcengine 豆包
+const ENGINES: [&str; 3] = ["auto", "local", "volcengine"];
 
 impl TTSService {
     /// `cache_dir`：音频缓存文件目录（`<app_cache_dir>/tts`）
@@ -243,10 +258,17 @@ impl TTSService {
                 .build()
                 .unwrap_or_default(),
             cache_dir,
+            local_dir: None,
             logger,
             repository: TtsRepository::new(pool.clone()),
             pool,
         }
+    }
+
+    /// 也能用本机朗读声音（模型在 `<数据目录>/models/kokoro/`）
+    pub fn with_local_voices(mut self, data_dir: PathBuf) -> Self {
+        self.local_dir = Some(data_dir);
+        self
     }
 
     /// 朗读偏好；没设置或读不出来时用默认（读失败记一条警告）
@@ -415,7 +437,8 @@ impl TTSService {
         fs::create_dir_all(&self.cache_dir)
             .await
             .map_err(|e| AppError::InternalError(format!("无法创建语音缓存目录：{}", e)))?;
-        let file_path = self.cache_dir.join(format!("{}.mp3", text_hash));
+        let ext = if is_wav(audio_data) { "wav" } else { "mp3" };
+        let file_path = self.cache_dir.join(format!("{}.{}", text_hash, ext));
         fs::write(&file_path, audio_data)
             .await
             .map_err(|e| AppError::InternalError(format!("无法保存语音缓存：{}", e)))?;
@@ -434,6 +457,148 @@ impl TTSService {
         slow: bool,
         with_timings: bool,
     ) -> AppResult<TTSResponse> {
+        validate_text(text)?;
+        let prefs = self.preferences().await;
+        let has_cloud = match self.repository.find_volcengine_config().await {
+            Ok(config) => config.is_some_and(|c| c.has_credentials()),
+            Err(e) => {
+                self.logger.warn(
+                    "TTS",
+                    "读取豆包语音配置失败，按没配置处理",
+                    Some(&e.to_string()),
+                );
+                false
+            }
+        };
+        // 指定了本机音色（设置里试听）就用本机；否则按偏好
+        let local_voice_asked =
+            voice_id.is_some_and(|v| crate::local_tts::voice(v.trim()).is_some());
+        let use_local = local_voice_asked
+            || match prefs.engine.as_str() {
+                "local" => true,
+                "volcengine" => false,
+                _ => !has_cloud,
+            };
+        if !use_local {
+            return self
+                .cloud_speech(text, voice_id, use_cache, style, slow, with_timings)
+                .await;
+        }
+        match &self.local_dir {
+            Some(dir) if crate::local_tts::ready(dir) => {
+                self.local_speech(dir.clone(), text, voice_id, use_cache, slow, &prefs)
+                    .await
+            }
+            // 这台电脑用不了本机模型（系统版本太低）：只能用豆包
+            _ if !crate::onnx_runtime::available() => Err(AppError::ValidationError(
+                "这台电脑的系统版本用不了本机朗读声音，请在「设置 → 语音服务」连接豆包语音"
+                    .to_string(),
+            )),
+            _ if prefs.engine == "local" || local_voice_asked => Err(AppError::NotFound(
+                "本机朗读声音还没有下载，请到「设置 → 本机模型」下载".to_string(),
+            )),
+            _ => Err(AppError::ValidationError(
+                "还没有朗读声音：到「设置 → 本机模型」下载本机朗读声音（免费），或在「设置 → 语音服务」连接豆包语音"
+                    .to_string(),
+            )),
+        }
+    }
+
+    /// 本机声音合成（不要账号）：音色与音量来自偏好，语速与豆包共用，慢速再慢 0.8 倍；没有风格、音调与逐词时间
+    async fn local_speech(
+        &self,
+        data_dir: PathBuf,
+        text: &str,
+        voice_id: Option<&str>,
+        use_cache: bool,
+        slow: bool,
+        prefs: &TtsPreferences,
+    ) -> AppResult<TTSResponse> {
+        let voice = voice_id
+            .map(str::trim)
+            .filter(|v| crate::local_tts::voice(v).is_some())
+            .unwrap_or(prefs.local_voice.as_str())
+            .to_string();
+        // 语速与豆包共用一个设置（[-50, 100] → 0.5–2 倍），慢速再乘 0.8
+        let rate = match self.repository.find_volcengine_config().await {
+            Ok(Some(c)) => c.speech_rate,
+            _ => 0,
+        };
+        let speed =
+            ((1.0 + rate as f32 / 100.0).clamp(0.5, 2.0) * if slow { 0.8 } else { 1.0 } * 100.0)
+                .round()
+                / 100.0;
+        // 音量 [-50, 100] → 0.5–2 倍
+        let gain = 1.0 + prefs.loudness as f32 / 100.0;
+        // 读音规则（g2p）改了要换版本号，已缓存的旧读音才不会一直被用
+        let variant = format!(
+            "local|kokoro-v1.0|g2p={}|speed={speed}|gain={gain:.2}",
+            crate::local_tts::G2P_VERSION
+        );
+        let voice_key = format!("local:{voice}");
+        let text_hash = self.generate_text_hash(text, &voice_key, &variant);
+        if use_cache {
+            if let Some(audio) = self.read_cached_audio(&text_hash).await {
+                return Ok(TTSResponse {
+                    audio_url: to_data_url(&audio),
+                    cached: true,
+                    duration_ms: None,
+                    words: None,
+                });
+            }
+        }
+        let owned_text = text.to_string();
+        let owned_voice = voice.clone();
+        let audio = tokio::task::spawn_blocking(move || {
+            crate::local_tts::synthesize(&data_dir, &owned_text, &owned_voice, speed, gain)
+        })
+        .await
+        .map_err(|e| AppError::InternalError(format!("本机朗读中断：{e}")))??;
+        // 合成完开始计时，空闲一阵后卸载模型（释放内存）
+        tauri::async_runtime::spawn(async {
+            tokio::time::sleep(crate::local_tts::IDLE_UNLOAD + Duration::from_secs(1)).await;
+            crate::local_tts::unload_if_idle();
+        });
+        if use_cache {
+            let file_path = self.save_audio_file(&audio, &text_hash).await?;
+            self.repository
+                .upsert_cache_entry(
+                    &text_hash,
+                    text,
+                    &voice_key,
+                    &variant,
+                    &file_path.to_string_lossy(),
+                    audio.len() as i64,
+                )
+                .await?;
+        }
+        self.logger.info(
+            "TTS",
+            &format!(
+                "Local voice generated: voice={}, text_length={}, bytes={}",
+                voice,
+                text.len(),
+                audio.len()
+            ),
+        );
+        Ok(TTSResponse {
+            audio_url: to_data_url(&audio),
+            cached: false,
+            duration_ms: None,
+            words: None,
+        })
+    }
+
+    /// 豆包语音合成（带缓存）
+    async fn cloud_speech(
+        &self,
+        text: &str,
+        voice_id: Option<&str>,
+        use_cache: bool,
+        style: SpeechStyle,
+        slow: bool,
+        with_timings: bool,
+    ) -> AppResult<TTSResponse> {
         self.logger.info(
             "TTS",
             &format!(
@@ -444,15 +609,7 @@ impl TTSService {
             ),
         );
 
-        if text.trim().is_empty() {
-            return Err(AppError::ValidationError("没有要朗读的文字".to_string()));
-        }
-        if text.chars().count() > 1000 {
-            return Err(AppError::ValidationError(
-                "要朗读的文字太长了（最多 1000 个字符）".to_string(),
-            ));
-        }
-
+        validate_text(text)?;
         let mut config = self.load_config().await?;
         // 慢速：在设置的语速上再慢一档（豆包 speech_rate：-50 = 0.5 倍，0 = 正常），单独缓存
         if slow {
@@ -601,6 +758,35 @@ impl TTSService {
             ));
         }
         Ok(())
+    }
+
+    /// 设置向导「连接豆包语音」：用换上新 API Key 的配置真实合成一个词，通过了才保存
+    /// （验证期间和失败时，原来能用的配置都不受影响）。不写缓存。
+    pub async fn connect_api_key(&self, api_key: &str) -> AppResult<()> {
+        let api_key = api_key.trim();
+        if api_key.is_empty() || api_key.chars().any(char::is_whitespace) {
+            return Err(AppError::ValidationError(
+                "请粘贴火山引擎控制台上复制的那一串密钥".to_string(),
+            ));
+        }
+        let mut config = self.load_config().await?;
+        config.api_key = api_key.to_string();
+        let voice = config.default_voice_id.clone();
+        validate_identifier("音色 ID", &voice)?;
+        let resource_id = effective_resource_id(&config.resource_id, &voice);
+        let prefs = self.preferences().await;
+        let voicing = Voicing::new(SpeechStyle::Word, &prefs, &resource_id);
+        self.call_volcengine_api("Hello", &config, &voice, &resource_id, &voicing, false)
+            .await?;
+        self.update_config(UpdateTtsConfigRequest {
+            api_key: Some(api_key.to_string()),
+            app_id: None,
+            access_key: None,
+            resource_id: None,
+            default_voice_id: None,
+            speech_rate: None,
+        })
+        .await
     }
 
     /// 默认音色：预置音色直接返回；用户自定义的音色 ID 构造一个“自定义音色”条目
@@ -866,11 +1052,33 @@ fn validate_identifier(label: &str, value: &str) -> AppResult<()> {
     }
 }
 
+fn is_wav(audio: &[u8]) -> bool {
+    audio.len() >= 12 && &audio[0..4] == b"RIFF" && &audio[8..12] == b"WAVE"
+}
+
+/// 豆包是 mp3，本机声音是 wav
 fn to_data_url(audio: &[u8]) -> String {
     format!(
-        "data:audio/mpeg;base64,{}",
+        "data:{};base64,{}",
+        if is_wav(audio) {
+            "audio/wav"
+        } else {
+            "audio/mpeg"
+        },
         general_purpose::STANDARD.encode(audio)
     )
+}
+
+fn validate_text(text: &str) -> AppResult<()> {
+    if text.trim().is_empty() {
+        return Err(AppError::ValidationError("没有要朗读的文字".to_string()));
+    }
+    if text.chars().count() > 1000 {
+        return Err(AppError::ValidationError(
+            "要朗读的文字太长了（最多 1000 个字符）".to_string(),
+        ));
+    }
+    Ok(())
 }
 
 fn to_safe(config: VolcengineTtsConfig) -> TtsConfigSafe {
@@ -1513,5 +1721,53 @@ mod tests {
             .unwrap();
         assert_eq!(service.preferences().await, saved);
         assert_eq!(saved.pitch, -2);
+    }
+
+    #[tokio::test]
+    async fn without_doubao_it_uses_the_local_voice_or_says_how_to_get_one() {
+        let (service, _pool, dir) = setup().await;
+        let service = service.with_local_voices(dir.join("data"));
+        // 没连豆包、本机声音也没下载：说清两条路
+        let err = service
+            .text_to_speech("hello", None, true, SpeechStyle::Word, false, false)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, AppError::ValidationError(m) if m.contains("本机朗读声音") && m.contains("豆包"))
+        );
+        // 明确选了本机声音但没下载：按没下载处理，界面引导下载
+        service
+            .save_preferences(TtsPreferences {
+                engine: "local".into(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let err = service
+            .text_to_speech("hello", None, true, SpeechStyle::Word, false, false)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, AppError::NotFound(_)));
+    }
+
+    #[test]
+    fn preferences_keep_known_engines_and_voices() {
+        let p = normalize_preferences(TtsPreferences {
+            engine: "robot".into(),
+            local_voice: "nobody".into(),
+            ..Default::default()
+        });
+        assert_eq!(p.engine, "auto");
+        assert_eq!(p.local_voice, crate::local_tts::DEFAULT_VOICE);
+        // 旧版本存的偏好没有这两项：按默认
+        let old: TtsPreferences = serde_json::from_str(r#"{"style":"story","pitch":2}"#).unwrap();
+        assert_eq!((old.engine.as_str(), old.style.as_str()), ("auto", "story"));
+    }
+
+    #[test]
+    fn local_audio_is_served_as_wav() {
+        let wav = b"RIFF    WAVEfmt ";
+        assert!(to_data_url(wav).starts_with("data:audio/wav;base64,"));
+        assert!(to_data_url(b"ID3...").starts_with("data:audio/mpeg;base64,"));
     }
 }

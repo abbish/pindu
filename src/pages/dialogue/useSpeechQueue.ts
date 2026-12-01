@@ -10,6 +10,8 @@ export function useSpeechQueue(audio: ReturnType<typeof useAudioPlayer>) {
   const queue = useRef<string[]>([]);
   const busy = useRef(false);
   const generation = useRef(0);
+  /** 这一代的朗读：停下时连正在生成语音的那句一起取消（本机声音生成一句要一两秒，不取消会在停下之后才读出来） */
+  const abort = useRef(new AbortController());
   /** 这一轮读过 / 要读的句子（回声判断用） */
   const said = useRef<string[]>([]);
   const [speaking, setSpeaking] = useState(false);
@@ -22,12 +24,13 @@ export function useSpeechQueue(audio: ReturnType<typeof useAudioPlayer>) {
     busy.current = true;
     setSpeaking(true);
     const mine = generation.current;
+    const signal = abort.current.signal;
     while (queue.current.length > 0 && mine === generation.current) {
       const sentence = queue.current.shift()!;
       const next = queue.current[0];
       if (next) audioRef.current.prefetch(next, 'sentence');
       try {
-        await audioRef.current.playSentence(sentence, undefined, { quiet: true });
+        await audioRef.current.playSentence(sentence, undefined, { quiet: true, signal });
       } catch (e) {
         // 朗读不了（语音服务没配好、网络）：字幕照常显示；页面每次通话只提示一次
         setError(e instanceof Error ? e.message : String(e));
@@ -54,6 +57,8 @@ export function useSpeechQueue(audio: ReturnType<typeof useAudioPlayer>) {
   /** 停下并清空（学生打断、结束通话） */
   const stop = useCallback(() => {
     generation.current += 1;
+    abort.current.abort();
+    abort.current = new AbortController();
     queue.current = [];
     busy.current = false;
     setSpeaking(false);

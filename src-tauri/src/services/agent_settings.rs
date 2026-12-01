@@ -361,6 +361,12 @@ impl AgentSettingsService {
         Ok(settings)
     }
 
+    /// 提交 AI 后台任务前先确认有能用的模型：没连 AI 服务时当场返回 `AiNotConfigured`，
+    /// 不用等任务排队、启动后才失败（界面据此弹出连接引导）
+    pub async fn ensure_ready(&self, task: AgentTaskKind) -> AppResult<()> {
+        self.model_for(task, None).await.map(|_| ())
+    }
+
     /// 某个任务要用的模型：显式指定 > 任务设置（模型不可用时忽略）> 默认模型
     pub async fn model_for(
         &self,
@@ -411,6 +417,22 @@ fn apply(settings: &AgentSettings) {
 mod tests {
     use super::*;
     use crate::test_support::{memory_pool, test_logger};
+
+    #[tokio::test]
+    async fn ensure_ready_reports_ai_not_configured_without_a_usable_model() {
+        let pool = memory_pool().await;
+        // 种子提供商都没有密钥：没有能用的模型
+        sqlx::query("UPDATE ai_providers SET api_key = ''")
+            .execute(pool.as_ref())
+            .await
+            .unwrap();
+        let service = AgentSettingsService::new(pool, test_logger());
+        let err = service
+            .ensure_ready(AgentTaskKind::Passage)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), "AI_NOT_CONFIGURED");
+    }
 
     #[tokio::test]
     async fn defaults_validation_and_round_trip() {

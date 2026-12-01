@@ -8,6 +8,7 @@ mod handlers;
 mod jobs;
 mod lan;
 mod lemma;
+mod local_tts;
 mod log_bridge;
 mod logger;
 mod main_window;
@@ -536,6 +537,13 @@ pub fn run() {
                 clear_finished_jobs,
                 quit_app,
                 set_quit_guard,
+                get_setup_status,
+                update_setup_record,
+                connect_ai_service,
+                connect_speech_service,
+                get_local_tts_status,
+                start_local_tts_download,
+                delete_local_tts_model,
                 get_pronunciation_status,
                 update_pronunciation_settings,
                 start_pronunciation_model_download,

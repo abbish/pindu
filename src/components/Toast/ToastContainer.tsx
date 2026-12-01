@@ -1,6 +1,7 @@
 import React, { createContext, useContext, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { Toaster } from '@/components/ui/sonner';
+import { isNeedsAiNotice } from '@/api/client';
 
 export type ToastType = 'success' | 'error' | 'warning' | 'info';
 
@@ -50,7 +51,8 @@ const show = ({ type, title, message, duration, action, id }: ToastData) =>
 const CONTEXT_VALUE: ToastContextType = {
   showToast: show,
   showSuccess: (title, message) => show({ type: 'success', title, message }),
-  showError: (title, message) => show({ type: 'error', title, message }),
+  // 没连 AI 服务：已经弹出「需要先连接 AI 服务」，不再叠一条报错
+  showError: (title, message) => void (isNeedsAiNotice(message) || show({ type: 'error', title, message })),
   showWarning: (title, message) => show({ type: 'warning', title, message }),
   showInfo: (title, message) => show({ type: 'info', title, message }),
 };

@@ -165,6 +165,8 @@ pub fn agent_config_json(model: &AIModelConfig) -> Value {
             "piProvider": provider.pi_provider.as_deref().map(str::trim).filter(|s| !s.is_empty()),
             "name": provider.display_name,
             "baseUrl": provider.base_url,
+            // 内置提供商换地址（如智谱按量付费平台），只认预设里写明的
+            "baseUrlOverride": crate::services::provider_presets::base_url_override(provider),
             "api": provider.api,
             "apiKeyEnv": key_env(provider),
             "model": {
@@ -374,6 +376,19 @@ mod tests {
         assert_eq!(config["provider"]["apiKeyEnv"], "REDLARK_KEY_2");
         assert_eq!(config["provider"]["model"]["extraParams"]["top_p"], 0.95);
         assert!(!config.to_string().contains(SECRET));
+        assert_eq!(config["provider"]["baseUrlOverride"], Value::Null);
+    }
+
+    #[test]
+    fn zhipu_pay_as_you_go_overrides_the_builtin_address() {
+        let mut m = model(Some("zai-coding-cn"));
+        m.provider.base_url = "https://open.bigmodel.cn/api/paas/v4".to_string();
+        let config = agent_config_json(&m);
+        assert_eq!(config["provider"]["key"], "zai-coding-cn");
+        assert_eq!(
+            config["provider"]["baseUrlOverride"],
+            "https://open.bigmodel.cn/api/paas/v4"
+        );
     }
 
     #[test]

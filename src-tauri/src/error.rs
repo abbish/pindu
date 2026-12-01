@@ -29,6 +29,10 @@ pub enum AppError {
 
     #[error("外部服务错误: {0}")]
     ExternalServiceError(String),
+
+    /// 还没有可用的 AI 服务（没有默认模型、密钥没填）：前端据此弹出「先连接 AI 服务」的引导
+    #[error("AI 服务未连接: {0}")]
+    AiNotConfigured(String),
 }
 
 impl AppError {
@@ -41,6 +45,7 @@ impl AppError {
             AppError::Unauthorized(_) => "UNAUTHORIZED",
             AppError::InternalError(_) => "INTERNAL_ERROR",
             AppError::ExternalServiceError(_) => "EXTERNAL_SERVICE_ERROR",
+            AppError::AiNotConfigured(_) => "AI_NOT_CONFIGURED",
         }
     }
 }
@@ -52,7 +57,8 @@ impl AppError {
             AppError::ValidationError(m)
             | AppError::NotFound(m)
             | AppError::Unauthorized(m)
-            | AppError::ExternalServiceError(m) => m.clone(),
+            | AppError::ExternalServiceError(m)
+            | AppError::AiNotConfigured(m) => m.clone(),
             AppError::DatabaseError(_) | AppError::InternalError(_) => {
                 "出了点问题，请再试一次".to_string()
             }

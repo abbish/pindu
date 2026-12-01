@@ -7,11 +7,14 @@ use std::sync::OnceLock;
 /// 一个词的一种读法：每个音是一串 IPA 字符（双元音、塞擦音是两个字符）
 pub type Pron = Vec<String>;
 
+/// CMU 发音词典原文（ARPAbet；本机朗读的拼音兜底也用它）
+pub(crate) static CMUDICT: &str = include_str!("data/cmudict.dict");
+
 fn entries() -> &'static HashMap<String, Vec<Pron>> {
     static DICT: OnceLock<HashMap<String, Vec<Pron>>> = OnceLock::new();
     DICT.get_or_init(|| {
         let mut map: HashMap<String, Vec<Pron>> = HashMap::new();
-        for line in include_str!("data/cmudict.dict").lines() {
+        for line in CMUDICT.lines() {
             // `word(2) P H ...  # 注释`：(2) 是同一个词的另一种读法
             let line = line.split('#').next().unwrap_or("").trim();
             let mut parts = line.split_whitespace();

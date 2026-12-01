@@ -35,6 +35,19 @@ test('内置 provider + 未设置任何参数：不写 overrides，只注入 Key
   });
 });
 
+test('内置 provider 带地址覆盖（智谱按量付费）：写进 baseUrl，沿用内置模型与兼容参数', () => {
+  const zhipu: BuiltinCatalog = { hasProvider: id => id === 'zai-coding-cn', hasModel: () => true };
+  const json = toPiModelsJson({
+    provider: provider({ key: 'zai-coding-cn', piProvider: 'zai-coding-cn', baseUrlOverride: 'https://open.bigmodel.cn/api/paas/v4',
+      model: model({ modelId: 'glm-5.3-flash', name: 'GLM 5.3 Flash' }) }),
+  }, zhipu);
+  assert.deepEqual(json, {
+    providers: { 'zai-coding-cn': { apiKey: '$REDLARK_KEY_2', baseUrl: 'https://open.bigmodel.cn/api/paas/v4' } },
+  });
+  // null = 不覆盖
+  assert.equal(toPiModelsJson({ provider: provider({ baseUrlOverride: null }) }, catalog).providers['moonshotai-cn'].baseUrl, undefined);
+});
+
 test('内置 provider + 目录中没有的模型：追加到 models', () => {
   const json = toPiModelsJson({
     provider: provider({ key: 'openrouter', piProvider: 'openrouter', apiKeyEnv: 'REDLARK_KEY_1',

@@ -11,6 +11,7 @@ import { invalidatePronunciationCache } from '@/hooks/usePronunciation';
 import { dictationService } from '@/services/dictationService';
 import { jobService } from '@/services/jobService';
 import { pronunciationService } from '@/services/pronunciationService';
+import { ttsService } from '@/services/ttsService';
 import { videoService } from '@/services/videoService';
 import { isJobActive } from '@/types/job';
 import type { ApiResult } from '@/types';
@@ -146,6 +147,14 @@ const pronunciationModel = {
   start: () => pronunciationService.startDownload(),
   remove: () => pronunciationService.deleteModel(),
 };
+const localVoiceModel = {
+  load: async (): Promise<ApiResult<ModelState>> => {
+    const r = await ttsService.localStatus();
+    return r.success ? { success: true, data: { supported: r.data.supported, ready: r.data.ready, modelBytes: r.data.totalBytes } } : r;
+  },
+  start: () => ttsService.startLocalDownload(),
+  remove: () => ttsService.deleteLocalModel(),
+};
 const dictationModel = {
   load: () => dictationService.status(),
   start: () => dictationService.startDownload(),
@@ -154,10 +163,13 @@ const dictationModel = {
 
 /**
  * 设置「本机模型」：在这台电脑上运行的模型与组件，按需下载、可以删除——
- * 字幕识别（视频没有字幕时）、发音评估（跟读评分）、语音输入（说话转文字）、视频组件（ffmpeg）。
+ * 朗读声音（不连语音服务也能朗读）、字幕识别（视频没有字幕时）、发音评估（跟读评分）、语音输入（说话转文字）、视频组件（ffmpeg）。
  */
 export const LocalModelsSettings: React.FC = () => (
   <SettingsPanel title="本机模型">
+    <SettingsSection title="本机朗读">
+      <ModelRow label="朗读声音" kind="local_tts_model" {...localVoiceModel} />
+    </SettingsSection>
     <SpeechModelSection />
     <SettingsSection title="发音评估">
       <ModelRow

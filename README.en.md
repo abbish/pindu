@@ -107,11 +107,11 @@ Pair computers on the same network to send vocabulary books, passages, videos, s
 **Pindu is completely free and open source**, under the [MIT license](./LICENSE). There are no software usage or membership subscription fees.
 
 - **AI models**: choose your own provider and model, configure your own API key, and pay the provider directly for usage.
-- **Speech**: text-to-speech uses the service you configure, with fees charged by that provider under its own terms.
+- **Speech**: a free on-device voice is available; if you choose Volcengine Doubao TTS instead, that provider charges fees under its own terms.
 
 Your costs depend on the model, speech service and usage, as shown in the provider's pricing and billing. Pindu does not collect these fees or include AI or speech credits. Manual vocabulary management, practice and statistics work without configuring these services.
 
-Local subtitle transcription, pronunciation scoring and voice input do not require a paid online speech service. Original video audio also works without a text-to-speech service.
+On-device read-aloud, subtitle transcription, pronunciation scoring and voice input do not require a paid online speech service. Original video audio also works without a text-to-speech service.
 
 ## Installation
 
@@ -122,23 +122,24 @@ Download the installer for your system from [Releases](https://github.com/abbish
 | macOS | `.dmg` |
 | Windows | `-setup.exe` |
 
-Requires macOS 10.15 or later, or Windows 10 or later. Pronunciation scoring, voice input and speaking practice need macOS 13.4 or later (macOS 14 or later on Apple silicon Macs); Windows is not affected.
+Requires macOS 10.15 or later, or Windows 10 or later. The on-device voice, pronunciation scoring, voice input and speaking practice need macOS 13.4 or later (macOS 14 or later on Apple silicon Macs); Windows is not affected.
 
 Your system may ask for confirmation the first time you open the app; see the [installation guide](./INSTALL.md#1-下载安装包) (Chinese) for the steps. You can install later versions through in-app updates.
 
-After installation, configure these services in Settings:
+The first time you open the app, a setup guide walks you through the following. Anything you skip can be set up later in Settings:
 
-- **AI models**: any OpenAI-compatible endpoint. OpenRouter, MiniMax, Moonshot and DeepSeek are preset.
-- **Speech**: Volcengine Doubao TTS.
+- **AI service**: the guide recommends DeepSeek, Kimi, Zhipu GLM and MiniMax; paste your API key to connect. In Settings → AI services you can also use OpenRouter, other providers or any OpenAI-compatible endpoint.
+- **Read-aloud voice**: a free on-device voice, or Volcengine Doubao TTS.
+- **Speech models**: on-device models for pronunciation scoring and voice input.
 
 Without them, you can still manage vocabulary books by hand, practise and view statistics.
 
-Subtitle transcription, pronunciation scoring and voice input require local models, which you can manage in Settings → Local models.
+Subtitle transcription, pronunciation scoring, voice input and the on-device voice require local models, which you can manage in Settings → Local models.
 
 ## Privacy
 
 - Your learning materials and records, including AI tutor conversations, are stored on your computer. There is no usage tracking.
-- When you use AI or text-to-speech, the relevant content is sent directly to the provider you configured.
+- When you use AI or Doubao text-to-speech, the relevant content is sent directly to the provider you configured. The on-device voice runs on your computer and sends nothing.
 - Subtitle transcription, pronunciation scoring, voice input and speech recognition in speaking practice run locally. Video audio and recordings are not sent to those providers; speaking practice sends only the recognized text to your AI provider.
 - Local model downloads and update checks require a network connection. You can turn off automatic update checks in Settings.
 - Transfers take place on the same local network. Materials and any learning progress you choose to include are sent only to the selected paired computer.

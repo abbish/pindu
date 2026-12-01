@@ -72,6 +72,11 @@ pub async fn start_passage_planning(
     let result = async {
         // 先做请求校验与路径准备，错误直接返回给页面
         crate::services::passage::PassageService::validate_request(&request)?;
+        super::ensure_ai(
+            &app,
+            crate::services::agent_settings::AgentTaskKind::Passage,
+        )
+        .await?;
         if feedback.as_deref().unwrap_or("").chars().count() > crate::services::passage::TOPIC_MAX {
             return Err(AppError::ValidationError(format!(
                 "调整意见最多 {} 个字",
@@ -151,6 +156,11 @@ pub async fn start_passage_generation(
             return Err(AppError::ValidationError("一次写 1–10 篇".to_string()));
         }
         PassageService::validate_request(&request.base)?;
+        super::ensure_ai(
+            &app,
+            crate::services::agent_settings::AgentTaskKind::Passage,
+        )
+        .await?;
         let paths = agent_paths(&app)?;
         let svc = service(&app);
         let count = request.items.len();
@@ -336,6 +346,7 @@ pub async fn start_question_set_generation(
         let passage = svc.get(request.passage_id).await?;
         // 名称不合适的提交时就拒绝，不等 AI 出完题才报错
         svc.check_new_set_name(&request).await?;
+        super::ensure_ai(&app, crate::services::agent_settings::AgentTaskKind::Passage).await?;
         let mode = match request.mode.as_deref() {
             Some("listening") => "listening",
             Some("vocab") => "vocab",

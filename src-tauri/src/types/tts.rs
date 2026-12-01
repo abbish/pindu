@@ -143,6 +143,10 @@ pub struct TtsPreferences {
     pub pitch: i64,
     /// 音量 [-50, 100]，0 为正常
     pub loudness: i64,
+    /// 用哪种声音：auto 连了豆包用豆包、没连用本机 / local 本机（免费）/ volcengine 豆包语音
+    pub engine: String,
+    /// 本机声音的音色（local_tts::VOICES 的 id）
+    pub local_voice: String,
 }
 
 impl Default for TtsPreferences {
@@ -152,6 +156,35 @@ impl Default for TtsPreferences {
             custom_instruction: String::new(),
             pitch: 0,
             loudness: 0,
+            engine: "auto".to_string(),
+            local_voice: "af_heart".to_string(),
         }
     }
+}
+
+/// 本机朗读声音（Kokoro）的现状（「设置 → 本机模型」、设置向导）
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalTtsStatus {
+    /// 这台电脑能运行本机模型
+    pub supported: bool,
+    /// 模型、音色、词典都下载好了
+    pub ready: bool,
+    /// 全部文件一共多大
+    pub total_bytes: u64,
+    /// 正在下载的后台任务
+    pub download_job: Option<String>,
+    pub voices: Vec<LocalVoiceInfo>,
+}
+
+/// 本机声音的一个音色
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalVoiceInfo {
+    pub id: String,
+    pub name: String,
+    /// us 美音 / gb 英音
+    pub accent: String,
+    /// female / male
+    pub gender: String,
 }

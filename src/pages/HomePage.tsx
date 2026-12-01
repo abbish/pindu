@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { SetupChecklist } from '@/components/SetupChecklist';
 import { CalendarPlus, ClipboardCheck, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -217,6 +218,9 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
           </Button>
         }
       />
+
+      {/* 还没设好的几项（AI 服务、朗读、开口说）：去设置后回到首页 */}
+      {onNavigate && <SetupChecklist onNavigate={onNavigate} returnTo={{ page: 'home' }} dismissible />}
 
       {/* 继续上次练习（提醒弹框关掉后的常驻入口） */}
       {!showIncompleteModal && (

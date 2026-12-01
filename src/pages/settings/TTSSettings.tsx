@@ -17,7 +17,11 @@ import { SettingsPanel, SettingsRow, SettingsSection } from '@/components/Settin
 import { useToast } from '@/components/Toast/ToastContainer';
 import { PageError } from '@/components/PageError';
 import { cn } from '@/lib/utils';
-import { ttsService, type TTSVoice, type TtsCacheStats, type TtsConfig, type UpdateTtsConfigRequest } from '../../services/ttsService';
+import { ttsService, type LocalTtsStatus, type TTSVoice, type TtsCacheStats, type TtsConfig, type TtsEngine, type TtsPreferences, type UpdateTtsConfigRequest } from '../../services/ttsService';
+import { Label } from '@/components/ui/label';
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
+import { useOnJobFinished } from '@/hooks/useJobs';
+import { LOCAL_VOICE_JOB, LocalVoiceSection } from './LocalVoiceSection';
 import { formatBytes } from '@/utils/fileSize';
 import { TtsConfigModal } from './TtsConfigModal';
 import { TtsStyleSection } from './TtsStyleSection';
@@ -28,12 +32,19 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 /** 试听文本：短句（含数字），按句子朗读的风格读，贴近练习与短文的实际用法 */
 const PREVIEW_TEXT = 'The elephant is a very large animal. It can eat 150 kilograms of food a day.';
 
+/** 实际用的声音：偏好是 auto 时，连了豆包用豆包、没连用本机 */
+export function effectiveEngine(prefs: Pick<TtsPreferences, 'engine'>, cloudConfigured: boolean): Exclude<TtsEngine, 'auto'> {
+  if (prefs.engine === 'auto') return cloudConfigured ? 'volcengine' : 'local';
+  return prefs.engine;
+}
+
 /**
- * 豆包语音合成的两部分设置（共用配置读取与试听播放器）：
- * - `service`：「服务与模型 → 语音服务」的连接（只读设置行 + 编辑弹窗）与缓存清理，自带面板；
- * - `voice`：「学习偏好 → 朗读与发音」里的音色与朗读风格，嵌在那一页里；没连接时引导去语音服务。
+ * 朗读的两部分设置（共用配置读取与试听播放器）：
+ * - `service`：「服务与模型 → 语音服务」的豆包连接（只读设置行 + 编辑弹窗）与缓存清理，自带面板；
+ * - `voice`：「学习偏好 → 朗读与发音」里的声音来源（本机 / 豆包）、音色与朗读风格，嵌在那一页里；
+ *   选豆包但没连接时引导去语音服务，选本机但没下载时就地下载。朗读偏好整页只有这一份（风格那一节也用它）。
  */
-export const TTSSettings: React.FC<{ part: 'service' | 'voice'; onOpenService?: () => void }> = ({ part, onOpenService }) => {
+export const TTSSettings: React.FC<{ part: 'service' | 'voice'; onOpenService?: () => void; onOpenModels?: () => void }> = ({ part, onOpenService, onOpenModels }) => {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -48,6 +59,12 @@ export const TTSSettings: React.FC<{ part: 'service' | 'voice'; onOpenService?: 
   /** 用其他音色 ID（不在预置列表里） */
   const [customVoice, setCustomVoice] = useState('');
   const [showCustomVoice, setShowCustomVoice] = useState(false);
+  /** 朗读偏好（声音来源、本机音色、风格、音调、音量） */
+  const [prefs, setPrefs] = useState<TtsPreferences | null>(null);
+  /** 最近保存成功的偏好（保存失败时退回） */
+  const savedPrefs = useRef<TtsPreferences | null>(null);
+  /** 本机朗读声音的现状与音色 */
+  const [local, setLocal] = useState<LocalTtsStatus | null>(null);
 
   // 确认对话框状态
   const [confirmDialog, setConfirmDialog] = useState<{
@@ -69,7 +86,39 @@ export const TTSSettings: React.FC<{ part: 'service' | 'voice'; onOpenService?: 
   useEffect(() => {
     loadData();
     loadCacheStats();
+    if (part === 'voice') {
+      void loadLocal();
+      void ttsService.getPreferences().then((r) => {
+        if (!r.success) return toast.showError('无法读取朗读设置', r.error);
+        savedPrefs.current = r.data;
+        setPrefs(r.data);
+      });
+    }
   }, []);
+
+  const loadLocal = async () => {
+    const r = await ttsService.localStatus();
+    // 读不到时按这台电脑用不了本机声音处理（只剩豆包），不让整节一直停在加载
+    setLocal(r.success ? r.data : { supported: false, ready: false, totalBytes: 0, downloadJob: null, voices: [] });
+  };
+  // 本机朗读声音下载完（或失败）后刷新
+  useOnJobFinished((job) => {
+    if (job.kind === LOCAL_VOICE_JOB && part === 'voice') void loadLocal();
+  });
+
+  /** 保存朗读偏好；失败时退回并提示 */
+  const savePrefs = async (next: TtsPreferences) => {
+    setPrefs(next);
+    const r = await ttsService.updatePreferences(next);
+    if (!r.success) {
+      toast.showError('无法保存朗读设置', r.error);
+      setPrefs(savedPrefs.current);
+      return false;
+    }
+    savedPrefs.current = r.data;
+    setPrefs(r.data);
+    return true;
+  };
 
   const loadCacheStats = async () => {
     const result = await ttsService.getCacheStats();
@@ -235,19 +284,79 @@ export const TTSSettings: React.FC<{ part: 'service' | 'voice'; onOpenService?: 
   );
 
   if (part === 'voice') {
-    if (!config.configured) {
-      return (
-        <SettingsSection title="朗读">
-          <SettingsRow label="音色与朗读风格" description="未连接">
+    if (!prefs || !local) {
+      return <Skeleton className="h-48 rounded-xl" />;
+    }
+    const engine = effectiveEngine(prefs, config.configured);
+    const chooseEngine = (next: Exclude<TtsEngine, 'auto'>) => {
+      if (next !== engine || prefs.engine === 'auto') void savePrefs({ ...prefs, engine: next });
+    };
+    const SOURCES: { value: Exclude<TtsEngine, 'auto'>; label: string; description: string; disabled?: boolean }[] = [
+      {
+        value: 'local',
+        label: '本机声音',
+        description: local.supported ? '免费，不用账号' : '这台电脑的系统版本太低，用不了',
+        disabled: !local.supported,
+      },
+      { value: 'volcengine', label: '豆包语音', description: config.configured ? '音色更多，可以选朗读风格' : '音色更多，可以选朗读风格；需要先连接' },
+    ];
+    const styleSection = (isLocal: boolean) => (
+      <TtsStyleSection
+        prefs={prefs}
+        onDraft={setPrefs}
+        onSave={savePrefs}
+        local={isLocal}
+        resourceId={config.effectiveResourceId}
+        canPreview={isLocal ? local.ready : config.configured}
+        previewState={preview?.key === 'style' ? preview.state : 'idle'}
+        onTogglePreview={(text) => void togglePreview('style', text, isLocal ? prefs.localVoice : undefined)}
+        speechRate={config.speechRate}
+        onSpeechRateCommit={(rate) => void quickSave({ speechRate: rate }, `语速改为 ${(1 + rate / 100).toFixed(1)}×`)}
+      />
+    );
+    return (
+      <>
+      <SettingsSection title="朗读声音">
+        <div className="px-4 py-3">
+          <RadioGroup value={engine} onValueChange={(v) => chooseEngine(v as Exclude<TtsEngine, 'auto'>)} className="grid grid-cols-2 gap-2" aria-label="朗读声音">
+            {SOURCES.map((o) => (
+              <Label
+                key={o.value}
+                htmlFor={`tts-engine-${o.value}`}
+                className="flex cursor-pointer flex-col items-start gap-0.5 rounded-lg border p-3 font-normal transition-colors hover:bg-muted/40 has-[[data-state=checked]]:border-primary has-[[data-state=checked]]:bg-accent/50 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-50"
+              >
+                <RadioGroupItem id={`tts-engine-${o.value}`} value={o.value} disabled={o.disabled} className="sr-only" />
+                <span className="text-sm font-medium">{o.label}</span>
+                <span className="text-xs text-muted-foreground">{o.description}</span>
+              </Label>
+            ))}
+          </RadioGroup>
+        </div>
+      </SettingsSection>
+
+      {engine === 'local' ? (
+        <>
+          <LocalVoiceSection
+            status={local}
+            selectedVoiceId={prefs.localVoice}
+            onSelect={(id) => id !== prefs.localVoice && void savePrefs({ ...prefs, localVoice: id })}
+            onTest={(id) => void togglePreview(id, PREVIEW_TEXT, id)}
+            testingVoiceId={preview?.state === 'loading' ? preview.key : undefined}
+            playingVoiceId={preview?.state === 'playing' ? preview.key : undefined}
+            onOpenModels={onOpenModels}
+          />
+          {local.ready && styleSection(true)}
+        </>
+      ) : !config.configured ? (
+        <SettingsSection title="音色">
+          <SettingsRow label="豆包语音" description="未连接">
             <Button variant="outline" size="sm" onClick={onOpenService}>
               先连接豆包语音
             </Button>
           </SettingsRow>
         </SettingsSection>
-      );
-    }
-    return (
-      <>
+      ) : (
+        <>
       <SettingsSection
         title="音色"
         actions={
@@ -298,15 +407,9 @@ export const TTSSettings: React.FC<{ part: 'service' | 'voice'; onOpenService?: 
         </div>
       </SettingsSection>
 
-      <TtsStyleSection
-        resourceId={config.effectiveResourceId}
-        canPreview={config.configured}
-        previewState={preview?.key === 'style' ? preview.state : 'idle'}
-        onTogglePreview={(text) => void togglePreview('style', text)}
-        speechRate={config.speechRate}
-        onSpeechRateCommit={(rate) => void quickSave({ speechRate: rate }, `语速改为 ${(1 + rate / 100).toFixed(1)}×`)}
-      />
-
+      {styleSection(false)}
+        </>
+      )}
       </>
     );
   }

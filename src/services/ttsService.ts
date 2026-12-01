@@ -119,6 +119,35 @@ export interface TtsPreferences {
   pitch: number;
   /** 音量 [-50, 100]，0 为正常 */
   loudness: number;
+  /** 用哪种声音：auto 连了豆包用豆包、没连用本机 / local 本机（免费）/ volcengine 豆包语音 */
+  engine: TtsEngine;
+  /** 本机声音的音色 id */
+  localVoice: string;
+}
+
+/** 朗读声音的来源 */
+export type TtsEngine = 'auto' | 'local' | 'volcengine';
+
+/** 本机声音的一个音色（对应 Rust `LocalVoiceInfo`） */
+export interface LocalVoiceInfo {
+  id: string;
+  name: string;
+  /** us 美音 / gb 英音 */
+  accent: 'us' | 'gb';
+  gender: 'female' | 'male';
+}
+
+/** 本机朗读声音的现状（对应 Rust `LocalTtsStatus`） */
+export interface LocalTtsStatus {
+  /** 这台电脑能运行本机模型 */
+  supported: boolean;
+  /** 模型、音色、词典都下载好了 */
+  ready: boolean;
+  /** 全部文件一共多大 */
+  totalBytes: number;
+  /** 正在下载的后台任务 */
+  downloadJob: string | null;
+  voices: LocalVoiceInfo[];
 }
 
 export class TTSService extends BaseService {
@@ -202,6 +231,20 @@ export class TTSService extends BaseService {
   /** 朗读偏好（风格预设、自定义风格、音调、音量） */
   async getPreferences(): Promise<ApiResult<TtsPreferences>> {
     return this.executeWithLoading(async () => this.client.invoke<TtsPreferences>('get_tts_preferences'));
+  }
+
+  /** 本机朗读声音（免费）的现状与音色 */
+  async localStatus(): Promise<ApiResult<LocalTtsStatus>> {
+    return this.executeWithLoading(async () => this.client.invoke<LocalTtsStatus>('get_local_tts_status'));
+  }
+
+  /** 下载本机朗读声音（后台任务），返回任务 id */
+  async startLocalDownload(): Promise<ApiResult<string>> {
+    return this.executeWithLoading(async () => this.client.invoke<string>('start_local_tts_download'));
+  }
+
+  async deleteLocalModel(): Promise<ApiResult<void>> {
+    return this.executeWithLoading(async () => this.client.invoke<void>('delete_local_tts_model'));
   }
 
   /** 保存朗读偏好；返回校正后的值 */

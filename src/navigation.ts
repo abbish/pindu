@@ -81,6 +81,11 @@ export interface RouteParams {
   /** 我的徽章（D88） */
   badges: undefined;
   settings: undefined;
+  /**
+   * 首次使用设置向导（整窗）。不带 step 是从头走一遍，结束后回到 returnTo（没有时回首页）；
+   * step：只设这一屏（「完成设置」清单、需要 AI 的入口），设好或跳过后回到 returnTo，它还打不开（没连 AI）时回到 backTo。
+   */
+  setup: { step?: SetupStep; returnTo?: Route; backTo?: Route } | undefined;
 }
 
 export type PageKey = keyof RouteParams;
@@ -95,6 +100,9 @@ export type ExamDetailTab = 'structure' | 'records';
 
 /** 新建试卷的方式：AI 出一份新卷 / 照原卷录入 */
 export type CreateExamMode = 'generate' | 'transcribe';
+
+/** 设置向导的各屏 */
+export type SetupStep = 'welcome' | 'learner' | 'ai' | 'speech' | 'speak' | 'done';
 
 /** 后台任务页的页签 */
 export type JobsTab = 'active' | 'done' | 'failed';
@@ -114,11 +122,14 @@ export type NavigateFn = <K extends PageKey>(page: K, params?: RouteParams[K]) =
 /** 当前路由（页面键与参数配对） */
 export type Route = { [K in PageKey]: { page: K; params?: RouteParams[K] } }[PageKey];
 
+/** 打开一个配好对的路由 */
+export const openRoute = (navigate: NavigateFn, route: Route) => (navigate as (page: PageKey, params?: unknown) => void)(route.page, route.params);
+
 /**
  * 专注模式页面：不进 AppShell（侧边栏 + 顶栏），页面自绘整窗框架（如单词拼读）。
  * 其余页面都由 AppShell 包裹，页面只渲染内容区。
  */
-export const FOCUS_PAGES: ReadonlySet<PageKey> = new Set<PageKey>(['word-practice', 'practice-result', 'today-summary', 'word-dictation', 'passage-practice', 'video-editor', 'exam-practice', 'dialogue-practice']);
+export const FOCUS_PAGES: ReadonlySet<PageKey> = new Set<PageKey>(['word-practice', 'practice-result', 'today-summary', 'word-dictation', 'passage-practice', 'video-editor', 'exam-practice', 'dialogue-practice', 'setup']);
 
 /** 页面所属的一级导航（侧边栏高亮） */
 export const TOP_LEVEL_OF: Record<PageKey, TopLevelPage> = {
@@ -150,6 +161,7 @@ export const TOP_LEVEL_OF: Record<PageKey, TopLevelPage> = {
   'practice-records': 'home',
   badges: 'home',
   settings: 'settings',
+  setup: 'settings',
 };
 
 /** 页面默认标题（顶栏面包屑末项） */
@@ -182,6 +194,7 @@ export const PAGE_TITLE: Record<PageKey, string> = {
   'practice-records': '练习记录',
   badges: '我的徽章',
   settings: '设置',
+  setup: '设置向导',
 };
 
 /** 计划新建、删除等改动后发出：计划列表、首页、日历收到后重新读取 */

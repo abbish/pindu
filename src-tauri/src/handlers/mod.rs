@@ -17,6 +17,21 @@ pub(crate) fn finish<T>(logger: &Logger, cmd: &str, result: AppResult<T>) -> App
     result
 }
 
+/// 提交要用 AI 的后台任务前确认已经连了 AI 服务（没连时当场返回 `AiNotConfigured`，界面弹出连接引导）
+pub(crate) async fn ensure_ai(
+    app: &AppHandle,
+    task: crate::services::agent_settings::AgentTaskKind,
+) -> AppResult<()> {
+    use std::sync::Arc;
+    use tauri::Manager;
+    crate::services::agent_settings::AgentSettingsService::new(
+        Arc::new(app.state::<sqlx::SqlitePool>().inner().clone()),
+        Arc::new(app.state::<Logger>().inner().clone()),
+    )
+    .ensure_ready(task)
+    .await
+}
+
 /// agent sidecar 的程序与工作目录（在应用数据目录下）
 pub(crate) fn agent_paths(app: &AppHandle) -> AppResult<AgentPaths> {
     AgentPaths::resolve(&crate::app_paths::dirs(app).data)
@@ -44,6 +59,7 @@ pub mod plan_passage;
 pub mod practice;
 pub mod prompt_profile;
 pub mod pronunciation;
+pub mod setup;
 pub mod statistics;
 pub mod study_plan;
 pub mod system;
@@ -77,6 +93,7 @@ pub use plan_passage::*;
 pub use practice::*;
 pub use prompt_profile::*;
 pub use pronunciation::*;
+pub use setup::*;
 pub use statistics::*;
 pub use study_plan::*;
 pub use system::*;

@@ -12,7 +12,9 @@ export type AppErrorCode =
   | 'NOT_FOUND'
   | 'UNAUTHORIZED'
   | 'INTERNAL_ERROR'
-  | 'EXTERNAL_SERVICE_ERROR';
+  | 'EXTERNAL_SERVICE_ERROR'
+  /** 还没有连 AI 服务（界面弹出连接引导） */
+  | 'AI_NOT_CONFIGURED';
 
 const KNOWN_CODES: ReadonlySet<string> = new Set<AppErrorCode>([
   'DATABASE_ERROR',
@@ -21,6 +23,7 @@ const KNOWN_CODES: ReadonlySet<string> = new Set<AppErrorCode>([
   'UNAUTHORIZED',
   'INTERNAL_ERROR',
   'EXTERNAL_SERVICE_ERROR',
+  'AI_NOT_CONFIGURED',
 ]);
 
 export interface ParsedIpcError {
@@ -58,7 +61,7 @@ export function parseIpcError(error: unknown): ParsedIpcError {
 }
 
 /** 后端 `AppError` Display 自带的类别前缀（给日志看的，不给用户看） */
-const CATEGORY_PREFIX = /^(数据库错误|验证错误|未找到资源|权限不足|内部服务器错误|外部服务错误)[:：]\s*/;
+const CATEGORY_PREFIX = /^(数据库错误|验证错误|未找到资源|权限不足|内部服务器错误|外部服务错误|AI 服务未连接)[:：]\s*/;
 
 const HAS_CJK = /[一-鿿]/;
 

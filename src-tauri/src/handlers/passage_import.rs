@@ -88,6 +88,11 @@ pub async fn start_passage_import(
         if request.items.is_empty() || request.items.len() > 20 {
             return Err(AppError::ValidationError("一次导入 1–20 篇".to_string()));
         }
+        super::ensure_ai(
+            &app,
+            crate::services::agent_settings::AgentTaskKind::Passage,
+        )
+        .await?;
         let paths = agent_paths(&app)?;
         let svc = service(&app);
         let count = request.items.len();

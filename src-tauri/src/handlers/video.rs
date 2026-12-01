@@ -1091,6 +1091,7 @@ pub async fn start_video_reorganize(app: AppHandle, video_id: i64) -> AppResult<
             return Err(AppError::ValidationError("这个视频还没有字幕".to_string()));
         }
         check_subtitle_free(&app, video_id)?;
+        super::ensure_ai(&app, crate::services::agent_settings::AgentTaskKind::Video).await?;
         spawn_translate(&app, video_id, &row.title, None, true).await
     }
     .await;

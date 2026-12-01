@@ -401,6 +401,9 @@ test('一轮的 key 从正在写到写完不变；后台任务通知开始的新
   assert.equal(before.key, after.key);
   assert.equal(before.role === 'agent' && before.items.length, 0);
   assert.equal(after.role === 'agent' && after.items[0].key, 'a2-0');
+  // 回答写完、运行还没收尾：最后一轮仍是这一轮，不冒出一个空的进行中轮次（对话练习会把这一轮从头再读一遍）
+  assert.equal(toTurns(done).length, 2);
+  assert.equal(toTurns(done)[1].key, 't1');
 
   // 上一次运行结束后，通知触发的新运行（pi 先发 agent_start，通知消息随后才到）
   const next = run([{ type: 'agent_settled' }, { type: 'agent_start' }], done);

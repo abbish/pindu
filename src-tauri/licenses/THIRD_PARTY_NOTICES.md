@@ -66,3 +66,12 @@ ZIPA：Zhu et al., *ZIPA: A family of efficient models for multilingual phone re
 
 SenseVoiceSmall 由阿里巴巴通义实验室（FunAudioLLM，iic）发布，许可协议见 https://github.com/modelscope/FunASR/blob/main/MODEL_LICENSE ；
 ONNX 导出与前后处理参照 sherpa-onnx（Apache-2.0，https://github.com/k2-fsa/sherpa-onnx）。
+
+## 本机朗读声音
+
+不连语音服务也能朗读单词和句子（在本机合成，文字不上传）。模型、音色与读音词典第一次使用时下载；推理用上面的 ONNX Runtime，读音词典之外的词用上面的 CMU 发音词典。
+
+| 组件 | 版本 | 许可证 | 来源 |
+|---|---|---|---|
+| Kokoro-82M 语音合成模型（int8 ONNX）与音色 | Kokoro-82M v1.0（onnx-community 导出，1939ad2） | Apache-2.0（`Apache-2.0.txt`） | https://huggingface.co/hexgrad/Kokoro-82M |
+| misaki 英文读音词典（美音、英音） | e820629 | Apache-2.0（`Apache-2.0.txt`） | https://github.com/hexgrad/misaki |

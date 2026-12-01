@@ -12,6 +12,8 @@ import { UpdateWatcher } from './components/UpdateBanner';
 import { HomePage } from './pages/HomePage';
 import { StudyPlansPage } from './pages/StudyPlansPage';
 import { CreatePlanHost } from './pages/create-plan/CreatePlanHost';
+import { NeedsAiSetupHost } from './components/NeedsAiSetup';
+import { canOpen, needsAi, requestAiSetup } from './hooks/useSetupStatus';
 import { BadgesPage } from './pages/BadgesPage';
 import { BadgeCelebration } from './components/Badges';
 import { PlanDetailPage } from './pages/PlanDetailPage';
@@ -39,6 +41,8 @@ import { CreateExamPage } from './pages/CreateExamPage';
 import { ExamDetailPage } from './pages/ExamDetailPage';
 import { ExamPracticePage } from './pages/ExamPracticePage';
 import { VideoEditorPage } from './pages/video-editor/VideoEditorPage';
+import { SetupPage } from './pages/SetupPage';
+import { SetupGate } from './pages/setup/SetupGate';
 import { FOCUS_PAGES, type NavigateFn, type PageKey, type Route, type RouteParams } from './navigation';
 import { pushRoute, startHistory, stepRoute, stepTarget, type RouteHistory } from './utils/routeHistory';
 
@@ -52,7 +56,10 @@ function App() {
 
   const navigate = useCallback((page: PageKey, params?: RouteParams[PageKey]) => {
     // page 与 params 的配对由 NavigateFn 在调用处保证
-    setHistory((h) => pushRoute(h, { page, params } as Route));
+    const target = { page, params } as Route;
+    if (!needsAi(target)) return setHistory((h) => pushRoute(h, target));
+    // 整页靠 AI 的功能：没连 AI 服务时先弹出连接引导，连好后直接进去
+    void canOpen(target).then((ok) => (ok ? setHistory((h) => pushRoute(h, target)) : requestAiSetup(target)));
   }, []) as NavigateFn;
   const canBack = stepTarget(history, -1, skipInHistory) !== null;
   const canForward = stepTarget(history, 1, skipInHistory) !== null;
@@ -201,6 +208,9 @@ function App() {
         return <JobsPage key={route.params?.at} tab={route.params?.tab} onNavigate={navigate} />;
       case 'settings':
         return <SettingsPage onNavigate={navigate} />;
+      case 'setup':
+        // 每次从别处打开（清单、就地引导、设置里重新打开）都从那一屏重新开始
+        return <SetupPage key={route.params?.step ?? ''} step={route.params?.step} returnTo={route.params?.returnTo} backTo={route.params?.backTo} onNavigate={navigate} />;
       default: {
         const unreachable: never = route;
         return unreachable;
@@ -230,6 +240,8 @@ function App() {
         <UpdateWatcher />
         {/* 数据库打开并升级成功才渲染应用，否则只显示原因（见 StartupGate） */}
         <StartupGate>
+          {/* 第一次打开先进设置向导（向导没结束过、也没连上 AI 服务） */}
+          <SetupGate onNeedsSetup={() => navigate('setup')}>
           {/* 专注模式页面（单词拼读）自绘整窗框架，其余页面由 AppShell 提供侧边栏与顶栏 */}
           {FOCUS_PAGES.has(route.page) ? (
             renderPage()
@@ -238,8 +250,11 @@ function App() {
               {renderPage()}
             </AppShell>
           )}
+          </SetupGate>
           {/* 新建学习计划（全局弹窗，任何页面都能打开） */}
           <CreatePlanHost onNavigate={navigate} />
+          {/* 需要先连接 AI 服务（打开靠 AI 的功能、命令因为没连 AI 失败时） */}
+          <NeedsAiSetupHost route={route} onNavigate={navigate} />
           {/* 得到新徽章的庆祝（D88） */}
           <BadgeCelebration page={route.page} onNavigate={navigate} />
           {/* 后台任务：状态同步、任务面板、完成提示、退出确认 */}

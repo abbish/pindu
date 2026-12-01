@@ -1,15 +1,13 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Loader2, Play, Square } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
-import { Skeleton } from '@/components/ui/skeleton';
 import { Slider } from '@/components/ui/slider';
 import { Textarea } from '@/components/ui/textarea';
 import { SettingsRow, SettingsSection } from '@/components/SettingsLayout/SettingsLayout';
-import { useToast } from '@/components/Toast/ToastContainer';
-import { ttsService, type TtsPreferences, type TtsStylePreset } from '@/services/ttsService';
+import type { TtsPreferences, TtsStylePreset } from '@/services/ttsService';
 
 /** 句子朗读风格的预设（与后端 services/tts.rs::sentence_instruction 对应） */
 const PRESETS: { value: TtsStylePreset; label: string; description: string }[] = [
@@ -26,61 +24,37 @@ const STYLE_PREVIEW = 'On May 3rd, Emma bought 2 tickets for 15 dollars. She was
 const STYLE_RESOURCES = ['seed-tts-2.0', 'seed-icl-2.0'];
 
 export interface TtsStyleSectionProps {
+  /** 朗读偏好（整页共用一份，由上层读取与保存） */
+  prefs: TtsPreferences;
+  /** 拖动滑块时的临时值 */
+  onDraft: (next: TtsPreferences) => void;
+  /** 保存；失败时上层退回并提示，返回是否成功 */
+  onSave: (next: TtsPreferences) => Promise<boolean>;
+  /** 本机声音：只有语速与音量（没有朗读风格与音调） */
+  local: boolean;
   /** 当前默认音色对应的资源 ID（1.0 音色不支持风格） */
   resourceId: string;
-  /** 已配置好鉴权，可以试听 */
+  /** 可以试听 */
   canPreview: boolean;
   /** 试听状态（整页共用一个播放器） */
   previewState: 'idle' | 'loading' | 'playing';
   /** 开始 / 停止试听 */
   onTogglePreview: (text: string) => void;
-  /** 语速 [-50, 100]（存在豆包配置里） */
+  /** 语速 [-50, 100]（豆包与本机共用，存在语音配置里） */
   speechRate: number;
   onSpeechRateCommit: (rate: number) => void;
 }
 
 /**
- * 「设置 → 朗读与发音」：句子的语气预设（或自定义）、音调、音量；改了立即保存，可以直接试听。
- * 单词发音始终是平稳的示范语气，不受风格影响。
+ * 「设置 → 朗读与发音」：句子的语气预设（或自定义）、语速、音调、音量；改了立即保存，可以直接试听。
+ * 单词发音始终是平稳的示范语气，不受风格影响。本机声音只有语速与音量。
  */
-export const TtsStyleSection: React.FC<TtsStyleSectionProps> = ({ resourceId, canPreview, previewState, onTogglePreview, speechRate, onSpeechRateCommit }) => {
+export const TtsStyleSection: React.FC<TtsStyleSectionProps> = ({ prefs, onDraft, onSave, local, resourceId, canPreview, previewState, onTogglePreview, speechRate, onSpeechRateCommit }) => {
   const [rate, setRate] = useState(speechRate ?? 0);
   useEffect(() => setRate(speechRate ?? 0), [speechRate]);
-  const toast = useToast();
-  const [prefs, setPrefs] = useState<TtsPreferences | null>(null);
-  const [customDraft, setCustomDraft] = useState('');
-  /** 最近保存成功的值（保存失败时退回） */
-  const savedRef = useRef<TtsPreferences | null>(null);
-
-  useEffect(() => {
-    ttsService.getPreferences().then((r) => {
-      if (!r.success) return toast.showError('无法读取朗读风格', r.error);
-      savedRef.current = r.data;
-      setPrefs(r.data);
-      setCustomDraft(r.data.customInstruction);
-    });
-  }, []);
-
-  const save = async (next: TtsPreferences) => {
-    setPrefs(next);
-    const r = await ttsService.updatePreferences(next);
-    if (!r.success) {
-      toast.showError('无法保存朗读风格', r.error);
-      setPrefs(savedRef.current);
-      return false;
-    }
-    savedRef.current = r.data;
-    setPrefs(r.data);
-    return true;
-  };
-
-  if (!prefs) {
-    return (
-      <SettingsSection title="朗读风格">
-        <Skeleton className="h-40 w-full" />
-      </SettingsSection>
-    );
-  }
+  const [customDraft, setCustomDraft] = useState(prefs.customInstruction);
+  const save = onSave;
+  const setPrefs = onDraft;
 
   const supportsStyle = STYLE_RESOURCES.includes(resourceId);
   const chooseStyle = (style: TtsStylePreset) => {
@@ -91,11 +65,11 @@ export const TtsStyleSection: React.FC<TtsStyleSectionProps> = ({ resourceId, ca
 
   return (
     <SettingsSection
-      title="朗读风格"
+      title={local ? '语速与音量' : '朗读风格'}
       actions={
         <>
           {/* 2.0 以前的音色不认朗读风格：选项置灰，在这里说明原因 */}
-          {!supportsStyle && <Badge variant="secondary">当前音色不支持</Badge>}
+          {!local && !supportsStyle && <Badge variant="secondary">当前音色不支持</Badge>}
           <Button variant="outline" size="sm" onClick={() => onTogglePreview(STYLE_PREVIEW)} disabled={!canPreview}>
           {previewState === 'loading' ? <Loader2 className="animate-spin" /> : previewState === 'playing' ? <Square className="fill-current" /> : <Play />}
           {previewState === 'idle' ? '试听' : previewState === 'loading' ? '合成中…' : '停止'}
@@ -103,6 +77,7 @@ export const TtsStyleSection: React.FC<TtsStyleSectionProps> = ({ resourceId, ca
         </>
       }
     >
+      {!local && (
       <div className="px-4 py-3">
         <RadioGroup value={prefs.style} onValueChange={(v) => chooseStyle(v as TtsStylePreset)} disabled={!supportsStyle} className="grid grid-cols-5 gap-2 max-md:grid-cols-2" aria-label="朗读风格">
           {PRESETS.map((p) => (
@@ -136,6 +111,7 @@ export const TtsStyleSection: React.FC<TtsStyleSectionProps> = ({ resourceId, ca
           </div>
         )}
       </div>
+      )}
       <SettingsRow label="语速" description={`${(1 + rate / 100).toFixed(1)}×`}>
         <Slider
           className="w-56"
@@ -148,6 +124,7 @@ export const TtsStyleSection: React.FC<TtsStyleSectionProps> = ({ resourceId, ca
           aria-label="语速"
         />
       </SettingsRow>
+      {!local && (
       <SettingsRow label="音调" description={prefs.pitch === 0 ? '音色本来的音调' : prefs.pitch > 0 ? `升高 ${prefs.pitch}` : `降低 ${-prefs.pitch}`}>
         <Slider
           className="w-56"
@@ -160,6 +137,7 @@ export const TtsStyleSection: React.FC<TtsStyleSectionProps> = ({ resourceId, ca
           aria-label="音调"
         />
       </SettingsRow>
+      )}
       <SettingsRow label="音量" description={`${100 + prefs.loudness}%`}>
         <Slider
           className="w-56"

@@ -130,7 +130,7 @@ export const AIModelSettings: React.FC = () => {
   const defaultModel = models.find(m => m.isDefault) ?? null;
   const modelCount = (providerId: Id) => models.filter(m => m.provider.id === providerId).length;
 
-  // 已配置（默认模型所在的在最前，其余按模型数、名称）| 未配置：只列只填密钥就能用的（需要区域、账户 ID 或登录授权的不支持，不显示）
+  // 已配置（填了密钥的；默认模型所在的在最前，其余按模型数、名称）| 未配置：预置但没填密钥的 + pi 目录里只填密钥就能用的（需要区域、账户 ID 或登录授权的不支持，不显示）
   const { configured, unconfigured } = useMemo(() => {
     const byPi = new Map(catalog.map(c => [c.id, c]));
     const configuredEntries: Entry[] = providers.map(p => {
@@ -161,13 +161,17 @@ export const AIModelSettings: React.FC = () => {
       }))
       .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
     const defaultProviderId = defaultModel?.provider.id;
-    configuredEntries.sort(
+    // 只有占位密钥的行（初始化时预置的服务商）算未配置，放进「添加提供商」里；默认模型所在的那一家仍在总览，好提示缺密钥
+    const keyless = configuredEntries.filter(e => !e.provider!.hasApiKey && e.provider!.id !== defaultProviderId);
+    const withKey = configuredEntries.filter(e => !keyless.includes(e));
+    withKey.sort(
       (a, b) =>
         Number(b.provider!.id === defaultProviderId) - Number(a.provider!.id === defaultProviderId) ||
         modelCount(b.provider!.id) - modelCount(a.provider!.id) ||
         a.name.localeCompare(b.name, 'zh-CN')
     );
-    return { configured: configuredEntries, unconfigured: rest };
+    const unconfiguredEntries = [...keyless, ...rest].sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+    return { configured: withKey, unconfigured: unconfiguredEntries };
   }, [providers, catalog, models]);
 
   const allEntries = [...configured, ...unconfigured];
@@ -359,7 +363,7 @@ export const AIModelSettings: React.FC = () => {
   const providerRow = (e: Entry) => (
     <SettingsRow key={e.key} label={e.name} description={statusText(e)} onClick={() => openProvider(e.key)}>
       {e.provider && defaultModel?.provider.id === e.provider.id && <Badge className="h-5">默认</Badge>}
-      {e.provider && !e.provider.hasApiKey && <Badge variant="outline" className="h-5 border-transparent bg-warning-soft text-warning">缺密钥</Badge>}
+      {e.provider && !e.provider.hasApiKey && view !== 'catalog' && <Badge variant="outline" className="h-5 border-transparent bg-warning-soft text-warning">缺密钥</Badge>}
     </SettingsRow>
   );
 

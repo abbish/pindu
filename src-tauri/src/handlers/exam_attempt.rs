@@ -116,6 +116,7 @@ pub async fn regrade_exam_attempt(app: AppHandle, attempt_id: i64) -> AppResult<
     );
     let result = async {
         attempts(&app).ensure_submitted(attempt_id).await?;
+        super::ensure_ai(&app, crate::services::agent_settings::AgentTaskKind::Exam).await?;
         crate::services::exam_grading::start_job(&app, attempt_id)
     }
     .await;

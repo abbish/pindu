@@ -76,6 +76,8 @@ export interface TranscriptState {
   pendingUser: PendingUser | null;
   /** 排队等 AI 老师看的消息（pi 的队列） */
   queue: string[];
+  /** 这次运行开始时最后一条消息的时刻（agent_start 记下，运行结束清掉）：比它晚结束的轮次属于这次运行 */
+  runAfter?: number;
 }
 
 export const emptyTranscript = (messages: PiMessage[] = [], running = false, asks: TutorAsk[] = []): TranscriptState => ({
@@ -123,10 +125,10 @@ export const dropAsk = (state: TranscriptState, id: string): TranscriptState => 
 export function applyEvent(state: TranscriptState, event: PiEvent): TranscriptState {
   switch (event.type) {
     case 'agent_start':
-      return { ...state, running: true };
+      return { ...state, running: true, runAfter: state.messages.reduce((t, m) => Math.max(t, m.timestamp), 0) };
     case 'agent_settled':
     case 'redlark_closed':
-      return { ...state, running: false, partial: null, asks: [], notice: null, queue: [] };
+      return { ...state, running: false, partial: null, asks: [], notice: null, queue: [], runAfter: undefined };
     case 'message_start': {
       const { message } = event as { message: PiMessage };
       if (message.role === 'assistant') return { ...state, partial: { ...message, content: [...message.content] } };
@@ -386,6 +388,8 @@ export function toTurns(state: TranscriptState): ViewTurn[] {
   let anchors = 0;
   /** 最后一条消息已经结束运行的轮次 */
   const ended = new WeakSet<object>();
+  /** 结束了的轮次：结束它的那条消息的时刻 */
+  const endedAt = new WeakMap<object, number>();
   const agentTurn = (key = `t${anchors}`) => {
     if (!agent) {
       agent = { role: 'agent', key, items: [], steps: [], suggestions: [], running: false, startedAt: askedAt };
@@ -421,8 +425,10 @@ export function toTurns(state: TranscriptState): ViewTurn[] {
     if (message.stopReason === 'error') turn.error = message.errorMessage || '';
     else delete turn.error;
     if (message.stopReason === 'aborted') turn.stopped = true;
-    if (message.stopReason && RUN_ENDED.has(message.stopReason)) ended.add(turn);
-    else ended.delete(turn);
+    if (message.stopReason && RUN_ENDED.has(message.stopReason)) {
+      ended.add(turn);
+      endedAt.set(turn, message.timestamp);
+    } else ended.delete(turn);
   };
 
   state.messages.forEach((m, i) => {
@@ -456,8 +462,10 @@ export function toTurns(state: TranscriptState): ViewTurn[] {
   if (state.partial) addAssistant(state.partial, true);
   if (state.running) {
     const last = turns[turns.length - 1];
-    // 上一轮已经结束、新的运行还没有消息（如后台任务的通知触发的运行，pi 先发 agent_start）：另起一轮，不把结束了的那轮改回进行中
-    const current = last?.role === 'agent' && !ended.has(last) ? last : null;
+    // 上一轮已经结束、新的运行还没有消息（如后台任务的通知触发的运行，pi 先发 agent_start）：另起一轮，不把结束了的那轮改回进行中。
+    // 这次运行自己写完的那轮（回答写完、运行还没收尾）不算：否则那一下会冒出一个空的进行中轮次，界面闪一下、对话练习把这一轮从头再读一遍
+    const finishedInThisRun = (turn: object) => state.runAfter !== undefined && (endedAt.get(turn) ?? 0) > state.runAfter;
+    const current = last?.role === 'agent' && (!ended.has(last) || finishedInThisRun(last)) ? last : null;
     if (!current) agent = null;
     const turn = current ?? agentTurn(last?.role === 'agent' ? `t${anchors}-next` : undefined);
     if (!current) turn.startedAt = undefined;

@@ -54,19 +54,25 @@ impl AIModelService {
                 .find_default_model_config()
                 .await?
                 .ok_or_else(|| {
-                    AppError::ValidationError(
-                        "还没有设置默认 AI 模型，请到「设置 → AI 服务」添加模型并设为默认"
-                            .to_string(),
+                    AppError::AiNotConfigured(
+                        "还没有连接 AI 服务，请先在「设置 → AI 服务」连接".to_string(),
                     )
                 })?
         };
 
         // 检查 API Key 是否有效
         if !model_config.provider.has_api_key() {
-            return Err(AppError::ValidationError(format!(
-                "AI模型 '{}' 的API Key未配置。请前往设置页面配置有效的API Key。",
-                model_config.display_name
-            )));
+            // 默认模型的服务商没填密钥（全新安装时种子里的默认就是这样）：对用户来说就是还没连接；
+            // 指定的模型（任务模型、命令传的）没填密钥：说清是哪一个，不当成没连接
+            return Err(match model_id {
+                None => AppError::AiNotConfigured(
+                    "还没有连接 AI 服务，请先在「设置 → AI 服务」连接".to_string(),
+                ),
+                Some(_) => AppError::ValidationError(format!(
+                    "模型「{}」所在的服务商「{}」还没有填密钥，请到「设置 → AI 服务」填写，或在「设置 → AI 任务」换一个模型",
+                    model_config.display_name, model_config.provider.display_name
+                )),
+            });
         }
 
         Ok(model_config)
@@ -322,7 +328,7 @@ impl AIModelService {
     }
 
     /// 读取提供商 `{base_url}/models`；有真实 Key 时带 `Authorization: Bearer`
-    async fn fetch_remote_models(
+    pub(crate) async fn fetch_remote_models(
         &self,
         provider: &crate::types::ai_model::AIProvider,
         existing: &HashSet<String>,

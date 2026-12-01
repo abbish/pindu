@@ -12,6 +12,7 @@ pub mod exam;
 pub mod lan;
 pub mod material;
 pub mod passage;
+pub mod setup;
 pub mod study;
 pub mod tts;
 pub mod tutor;

@@ -78,6 +78,7 @@ pub async fn start_exam_planning(
         ExamService::ensure_generated(&exam)?;
         exams.ensure_can_replan(request.exam_id).await?;
         check_not_busy(&app, request.exam_id)?;
+        super::ensure_ai(&app, AgentTaskKind::Exam).await?;
         let spec = JobSpec {
             kind: "exam_plan",
             module: Some(JobModule::Exams),
@@ -122,6 +123,7 @@ pub async fn start_exam_generation(
         let exam = exams.get(request.exam_id).await?;
         ExamService::ensure_generated(&exam)?;
         exams.ensure_can_regenerate(&request.group_ids).await?;
+        super::ensure_ai(&app, AgentTaskKind::Exam).await?;
         if exam.sections.is_empty() {
             return Err(AppError::ValidationError(
                 "这份试卷还没有结构，先规划或排好部分与题组".to_string(),
@@ -180,6 +182,7 @@ pub async fn start_exam_analysis(
         // 读样卷之后要重新规划：考过的试卷先拒绝，不白跑一趟 AI
         exams.ensure_can_replan(request.exam_id).await?;
         check_not_busy(&app, request.exam_id)?;
+        super::ensure_ai(&app, AgentTaskKind::Exam).await?;
         let spec = JobSpec {
             kind: "exam_analyze",
             module: Some(JobModule::Exams),

@@ -348,6 +348,14 @@ pub async fn start_plan_question_sets(app: AppHandle, plan_id: i64) -> AppResult
         "start_plan_question_sets",
         Some(&format!("plan_id: {plan_id}")),
     );
-    let result = start_awaiting_question_sets(&app, plan_id).await;
+    let result = async {
+        super::ensure_ai(
+            &app,
+            crate::services::agent_settings::AgentTaskKind::Passage,
+        )
+        .await?;
+        start_awaiting_question_sets(&app, plan_id).await
+    }
+    .await;
     finish(&logger, "start_plan_question_sets", result)
 }
