@@ -677,12 +677,18 @@ mod tests {
     #[tokio::test]
     async fn group_follows_its_children() {
         let (jobs, _) = collecting();
-        let a = jobs.spawn(spec(Lane::Agent), |_| async { Ok(json!(null)) });
+        // 第一个子任务等第二个挂上组以后才结束（否则机器慢时组可能先结束，第二个另起一组）
+        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        let a = jobs.spawn(spec(Lane::Agent), |_| async move {
+            let _ = rx.await;
+            Ok(json!(null))
+        });
         let group = jobs.join_group(&a, group_spec(), "planId", 7);
         let b = jobs.spawn(spec(Lane::Agent), |_| async {
             Err(AppError::ValidationError("出题失败".to_string()))
         });
         assert_eq!(jobs.join_group(&b, group_spec(), "planId", 7), group);
+        let _ = tx.send(());
         let done = wait_done(&jobs, &group).await;
         assert_eq!(done.status, JobStatus::Failed);
         assert_eq!((done.current, done.total), (2, 2));
