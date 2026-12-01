@@ -136,7 +136,9 @@ async fn download(
 ) -> AppResult<()> {
     let mut response = wait(url, cancelled, client.get(url).send())
         .await?
-        .map_err(|e| AppError::ExternalServiceError(format!("{url}：{e}")))?;
+        .map_err(|e| {
+            AppError::ExternalServiceError(format!("{url}：{}", crate::net_error::describe(&e)))
+        })?;
     if !response.status().is_success() {
         return Err(AppError::ExternalServiceError(format!(
             "{url}：HTTP {}",
@@ -151,8 +153,9 @@ async fn download(
     loop {
         // 边等数据边看是否取消；太久没有数据算断了（不然会一直挂着）
         let next = wait(url, cancelled, response.chunk()).await?;
-        let Some(chunk) =
-            next.map_err(|e| AppError::ExternalServiceError(format!("{url}：{e}")))?
+        let Some(chunk) = next.map_err(|e| {
+            AppError::ExternalServiceError(format!("{url}：{}", crate::net_error::describe(&e)))
+        })?
         else {
             break;
         };

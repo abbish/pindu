@@ -35,7 +35,9 @@
 |---|---|---|
 | 每个 Tauri 命令 | handler | 入口 `logger.api_request(cmd, 参数摘要)`，出口 `logger.api_response(cmd, ok, 结果摘要)`；级别由命令名自动判断，两行自动带同一个请求编号 `fields.req`，结束那行带耗时 `fields.elapsed_ms` |
 | 拿不到 `Logger` 的代码（纯函数、深层业务函数、工具模块） | 就地 | 直接用 `tracing` 宏：`tracing::info!(component = "SRS", plan_id, due = n, "今日复习已同步")`；`component` 不写时用模块路径，`details = …` 进 details，其余键值进 `fields`。不要为了记日志去传 `Logger` 参数 |
-| 第三方库（sqlx、tauri、reqwest…） | 自动 | 经 `log` / `tracing` 门面收进同一个文件，只收 WARN 以上（`log_bridge.rs`） |
+| 第三方库（sqlx、tauri、reqwest…） | 自动 | 经 `log` / `tracing` 门面收进同一个文件，只收 WARN 以上（`log_bridge.rs`）；我们自己记得更全的不收（`MUTED_TARGETS`，如更新插件） |
+| 网络请求失败 | 出错的地方 | 错误一律经 `net_error::describe` 转成文字：「原因分类：最外层 ← 下一层 ← …」（连接超时、连接被拒绝、域名解析失败、安全连接失败、HTTP 状态……）。不要直接 `format!("{e}")`：reqwest 只显示「error sending request for url」，真正的原因在下一层 |
+| 启动 | `lib.rs` | 版本、数据目录，以及运行环境（系统与版本、芯片架构、程序位置） |
 | 程序崩溃（panic） | 自动 | 崩溃钩子同步写一条 `PANIC` ERROR（位置、原因、线程、调用栈） |
 | AI 任务 | `agent/run_log.rs`（`run_task_cancellable` 已统一接入） | 新任务走 `run_task` / `run_task_cancellable` 就会自动记录，不要另写开始 / 结束日志；任务自己的业务摘要（如“请求 20 词，成功 19”）记一条 INFO |
 | 后台任务 | `lib.rs::log_job`（Jobs 的 emit 钩子） | 用 `Jobs::spawn` 提交就会自动记录提交 / 完成 / 取消 / 失败 |
@@ -69,7 +71,8 @@
 新增功能或修改流程时，对照下面几条检查：
 
 - [ ] 新命令有 `api_request` / `api_response`，参数摘要里没有密钥和大段文本。
-- [ ] 失败路径能在日志里看到原始原因，没有被转成用户提示之后就丢了。
+- [ ] 失败路径能在日志里看到原始原因，没有被转成用户提示之后就丢了；网络错误经 `net_error::describe`。
+- [ ] 有几个来源依次尝试的（几个下载地址、几个更新地址），每个来源的结果、原因与用时各记一行，最后记用了哪个。
 - [ ] 自动发生的变化（状态、调度、清理、重试）有 INFO 或 WARN。
 - [ ] 吞掉的错误如果影响结果，有 WARN。
 - [ ] 没有把高频明细记成 INFO；切到 WARN 级别时，仍能看出问题。

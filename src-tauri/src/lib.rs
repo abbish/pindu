@@ -18,6 +18,7 @@ mod media_server;
 #[cfg(target_os = "macos")]
 mod menu;
 mod model_download;
+mod net_error;
 mod onnx_runtime;
 mod process;
 mod pronunciation;
@@ -156,6 +157,8 @@ pub fn run() {
                 "APP",
                 &format!("App data directory: {}", dirs.data.display()),
             );
+            // 运行环境（系统版本要起子进程读，放到后台，不拖慢启动）
+            tauri::async_runtime::spawn(log_environment(logger.clone()));
             #[cfg(debug_assertions)]
             logger.info("APP", "Running in development mode with DevTools enabled");
 
@@ -626,4 +629,54 @@ pub fn run() {
                 }
             }
         });
+}
+
+/// 启动时记一行运行环境：系统与版本、芯片架构、程序位置（排查「系统版本太低」「打开的是旧安装包」这类问题）
+async fn log_environment(logger: logger::Logger) {
+    let version = os_version().await.unwrap_or_else(|| "版本未知".to_string());
+    let exe = std::env::current_exe()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|e| format!("未知（{e}）"));
+    logger.info(
+        "APP",
+        &format!(
+            "运行环境：{} {version}，{}，程序位置 {exe}",
+            std::env::consts::OS,
+            std::env::consts::ARCH
+        ),
+    );
+}
+
+/// 系统版本：macOS 用 sw_vers（如「15.2（24C101）」），Windows 用 ver（如「10.0.26100.2605」）
+async fn os_version() -> Option<String> {
+    async fn run(program: &str, args: &[&str]) -> Option<String> {
+        let output = tokio::time::timeout(
+            std::time::Duration::from_secs(3),
+            process::command(program).args(args).output(),
+        )
+        .await
+        .ok()?
+        .ok()?;
+        let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        (!text.is_empty()).then_some(text)
+    }
+    if cfg!(target_os = "macos") {
+        let version = run("sw_vers", &["-productVersion"]).await?;
+        Some(match run("sw_vers", &["-buildVersion"]).await {
+            Some(build) => format!("{version}（{build}）"),
+            None => version,
+        })
+    } else if cfg!(target_os = "windows") {
+        // 「Microsoft Windows [版本 10.0.26100.2605]」：取方括号里的版本号
+        let text = run("cmd", &["/c", "ver"]).await?;
+        Some(
+            text.rsplit(' ')
+                .next()
+                .map(|v| v.trim_end_matches(']').to_string())
+                .filter(|v| v.chars().next().is_some_and(|c| c.is_ascii_digit()))
+                .unwrap_or(text),
+        )
+    } else {
+        run("uname", &["-r"]).await
+    }
 }

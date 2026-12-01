@@ -377,13 +377,18 @@ impl TTSService {
         };
 
         let response = request.send().await.map_err(|e| {
-            AppError::ExternalServiceError(format!("无法连接豆包语音合成服务: {}", e))
+            AppError::ExternalServiceError(format!(
+                "无法连接豆包语音合成服务：{}",
+                crate::net_error::describe(&e)
+            ))
         })?;
         let status = response.status();
-        let text_body = response
-            .text()
-            .await
-            .map_err(|e| AppError::ExternalServiceError(format!("读取语音合成响应失败: {}", e)))?;
+        let text_body = response.text().await.map_err(|e| {
+            AppError::ExternalServiceError(format!(
+                "读取语音合成响应失败：{}",
+                crate::net_error::describe(&e)
+            ))
+        })?;
 
         if !status.is_success() {
             // 错误响应通常也是 {code, message}；尽量给出可操作的提示

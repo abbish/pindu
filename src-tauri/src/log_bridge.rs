@@ -2,6 +2,7 @@
 //!
 //! - 本应用的代码（target 以 `redlark_app_lib` 开头）按设置的最低级别记录；
 //!   第三方库（sqlx、tauri、reqwest…）只收 WARN 以上，避免逐条 SQL / 网络明细刷屏。
+//! - 少数第三方库的日志由我们自己记得更全，它们自己的不收（[`MUTED_TARGETS`]）。
 //! - tracing 事件的组件名：有 `component` 字段用它，否则用模块路径（去掉 crate 前缀）；
 //!   `details` 字段进 details，`message` 进 message，其余字段进 `fields`。span 只分配编号，不记录（暂不需要）。
 //! - panic：同步追加到日志文件（不经后台线程），再交给原来的钩子。
@@ -30,9 +31,16 @@ fn level_of(level: &tracing::Level) -> LogLevel {
     }
 }
 
+/// 不收的第三方 target：
+/// - 更新插件：每个更新地址的结果与原因由 `handlers/updater.rs` 记（组件 UPDATE）；插件自己的
+///   「failed to check for updates」是 ERROR、不带原因，第一个地址失败、换到第二个成功时也会留下，误导排查
+const MUTED_TARGETS: &[&str] = &["tauri_plugin_updater"];
+
 /// 某个 target 的这一级是否记录：本应用按最低级别；第三方至少 WARN
 fn accepts(logger: &Logger, level: LogLevel, target: &str) -> bool {
-    logger.enabled(level) && (target.starts_with(OWN_TARGET) || level >= LogLevel::Warn)
+    logger.enabled(level)
+        && (target.starts_with(OWN_TARGET) || level >= LogLevel::Warn)
+        && !MUTED_TARGETS.iter().any(|t| target.starts_with(t))
 }
 
 /// 组件名：`redlark_app_lib::services::srs` → `services::srs`；第三方保留原 target
@@ -319,6 +327,11 @@ mod tests {
         assert!(accepts(&logger, LogLevel::Warn, "sqlx::query"));
         logger.set_min_level(LogLevel::Error);
         assert!(!accepts(&logger, LogLevel::Warn, "sqlx::query"));
+        assert!(!accepts(
+            &logger,
+            LogLevel::Error,
+            "tauri_plugin_updater::updater"
+        ));
     }
 
     #[test]

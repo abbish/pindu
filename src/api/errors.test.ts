@@ -76,6 +76,25 @@ test('应用内更新的错误说成更新服务器的问题，而不是 AI 服�
     toUserMessage('外部服务错误: 安装更新失败：signature verification failed', 'EXTERNAL_SERVICE_ERROR'),
     '更新文件没有通过安全检查，没有安装，请稍后再试',
   );
+  // 几个更新地址的原因写在一句里：有网络问题时先说网络，都是 404 才说获取不到
+  assert.equal(
+    toUserMessage(
+      '外部服务错误: 检查更新失败：镜像：HTTP 404：服务器上没有有效的更新信息；GitHub：连接超时：error sending request for url (https://github.com/x)',
+      'EXTERNAL_SERVICE_ERROR',
+    ),
+    '连接更新服务器超时，请稍后再试',
+  );
+  assert.equal(
+    toUserMessage(
+      '外部服务错误: 检查更新失败：镜像：HTTP 404：服务器上没有有效的更新信息；GitHub：HTTP 404：服务器上没有有效的更新信息',
+      'EXTERNAL_SERVICE_ERROR',
+    ),
+    '暂时获取不到更新信息，请稍后再试',
+  );
+  assert.equal(
+    toUserMessage('外部服务错误: 检查更新失败：镜像：域名解析失败：error sending request ← dns error', 'EXTERNAL_SERVICE_ERROR'),
+    '连不上更新服务器，请检查网络后再试',
+  );
   // 签名数据本身损坏（编码不对）也是同一类问题
   assert.equal(
     toUserMessage('外部服务错误: 安装更新失败：Invalid encoding in minisign data', 'EXTERNAL_SERVICE_ERROR'),

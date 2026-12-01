@@ -238,15 +238,29 @@ enum Failure {
 impl Failure {
     /// 还没拿到响应时出错：超时也算连不上（国内连 Hugging Face 多半是这样）
     fn from_send(e: &reqwest::Error) -> Self {
+        tracing::warn!(
+            component = "SPEECH_MODEL",
+            details = crate::net_error::describe(e),
+            "识别模型下载连接失败"
+        );
         if e.is_timeout() || e.is_connect() || e.is_request() {
             Failure::Connect
         } else {
-            Failure::from_reqwest(e)
+            Failure::kind_of(e)
         }
     }
 
     /// 下载过程中出错
     fn from_reqwest(e: &reqwest::Error) -> Self {
+        tracing::warn!(
+            component = "SPEECH_MODEL",
+            details = crate::net_error::describe(e),
+            "识别模型下载中断"
+        );
+        Failure::kind_of(e)
+    }
+
+    fn kind_of(e: &reqwest::Error) -> Self {
         if e.is_timeout() {
             Failure::Stalled
         } else if e.is_connect() {

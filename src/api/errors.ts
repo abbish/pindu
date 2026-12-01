@@ -78,10 +78,13 @@ const truncate = (text: string, max: number) => (text.length > max ? `${text.sli
 const describeUpdate = (message: string): string => {
   const lower = message.toLowerCase();
   if (/signature|minisign|签名/.test(lower)) return '更新文件没有通过安全检查，没有安装，请稍后再试';
-  if (/\b404\b|not found|could not fetch a valid release json/.test(lower)) return '暂时获取不到更新信息，请稍后再试';
+  // 几个更新地址的原因写在一句里（「镜像：…；GitHub：…」）：有网络问题时先说网络
   if (/timed? ?out|timeout|超时/.test(lower)) return '连接更新服务器超时，请稍后再试';
-  if (/error sending request|connect|dns|network|unreachable|connection/.test(lower)) {
+  if (/error sending request|connect|dns|network|unreachable|connection|连不上|域名解析|安全连接|连接被|断开/.test(lower)) {
     return '连不上更新服务器，请检查网络后再试';
+  }
+  if (/\b404\b|not found|could not fetch a valid release json|没有有效的更新信息/.test(lower)) {
+    return '暂时获取不到更新信息，请稍后再试';
   }
   return chineseHead(message);
 };
@@ -109,7 +112,7 @@ const describeExternal = (message: string): string => {
   // 其余内部进程的问题（进程退出、连接中断、输出无法解析）不对用户说细节
   if (/\bagent\b/i.test(message)) return '处理意外中断了，请再试一次';
   if (/timed? ?out|timeout|超时/.test(lower)) return `${service}响应超时，请稍后再试`;
-  if (/error sending request|connect|dns|network|网络|unreachable|connection/.test(lower)) {
+  if (/error sending request|connect|dns|network|网络|unreachable|connection|连不上|域名解析|安全连接|连接被|断开/.test(lower)) {
     return `连不上${service}，请检查网络后再试`;
   }
   if (HAS_CJK.test(message)) return chineseHead(message);

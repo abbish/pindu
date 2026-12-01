@@ -352,14 +352,18 @@ impl AIModelService {
             };
             AppError::ExternalServiceError(format!(
                 "读取模型列表失败：{}。（{}: {}）",
-                hint, url, e
+                hint,
+                url,
+                crate::net_error::describe(&e)
             ))
         })?;
         let status = response.status();
-        let body = response
-            .text()
-            .await
-            .map_err(|e| AppError::ExternalServiceError(format!("读取模型列表失败: {}", e)))?;
+        let body = response.text().await.map_err(|e| {
+            AppError::ExternalServiceError(format!(
+                "读取模型列表失败：{}",
+                crate::net_error::describe(&e)
+            ))
+        })?;
         if !status.is_success() {
             let snippet: String = body.chars().take(200).collect();
             let advice = match (status.as_u16(), provider.has_api_key()) {

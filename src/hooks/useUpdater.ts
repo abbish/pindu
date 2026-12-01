@@ -65,7 +65,7 @@ async function check(manual: boolean): Promise<CheckResult> {
     return { kind: 'available', info: snapshot.state.info };
   }
   if (!inflight) {
-    inflight = runCheck().finally(() => {
+    inflight = runCheck(manual ? 'manual' : 'auto').finally(() => {
       inflight = null;
     });
   }
@@ -77,10 +77,10 @@ async function check(manual: boolean): Promise<CheckResult> {
   return result;
 }
 
-async function runCheck(): Promise<CheckResult> {
+async function runCheck(trigger: 'auto' | 'manual'): Promise<CheckResult> {
   const previous = snapshot.state;
   set({ state: { kind: 'checking' } });
-  const result = await updateService.checkForUpdate();
+  const result = await updateService.checkForUpdate(trigger);
   if (!result.success) {
     set({ state: previous.kind === 'checking' ? { kind: 'idle' } : previous });
     return { kind: 'error', error: result.error };
