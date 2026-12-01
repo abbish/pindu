@@ -1735,6 +1735,8 @@ mod tests {
         assert!(
             matches!(&err, AppError::ValidationError(m) if m.contains("本机朗读声音") && m.contains("豆包"))
         );
+        // 这台电脑用不了本机模型（如 CI 的 Linux 没有 ONNX Runtime）：只能连豆包，不再引导下载
+        let supported = crate::onnx_runtime::available();
         // 明确选了本机声音但没下载：按没下载处理，界面引导下载
         service
             .save_preferences(TtsPreferences {
@@ -1747,7 +1749,11 @@ mod tests {
             .text_to_speech("hello", None, true, SpeechStyle::Word, false, false)
             .await
             .unwrap_err();
-        assert!(matches!(err, AppError::NotFound(_)));
+        if supported {
+            assert!(matches!(err, AppError::NotFound(_)));
+        } else {
+            assert!(matches!(&err, AppError::ValidationError(m) if m.contains("系统版本")));
+        }
     }
 
     #[test]
