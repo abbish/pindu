@@ -62,6 +62,10 @@ const AnswerLines: React.FC<{ mine: string; correct: string; right: boolean }> =
   </dl>
 );
 
+/** 填空按意思判的评语：只有一个「答案」维度，分数已在题号旁，只留评语与正确写法；没有评语时不显示 */
+const fillFeedback = (feedback: ResponseFeedback | null | undefined): ResponseFeedback | null =>
+  feedback?.comment || feedback?.suggestion ? { ...feedback, criteria: [] } : null;
+
 /** 书面 / 口头作答的评语：各维度分、评语、改进示例、转写、发音分 */
 const FeedbackView: React.FC<{ feedback: ResponseFeedback | null | undefined }> = ({ feedback }) => {
   if (!feedback) return null;
@@ -131,10 +135,21 @@ export const ReviewGroup: React.FC<ReviewGroupProps> = ({ attemptId, sectionTitl
     const mine = item ? responseText(params, item.content, view?.response) : '';
     const correct = item ? answerText(params, item.content, answerOf(itemId)?.answer) : '';
     const right = isFull(itemId);
+    // 按意思判的问答题：评分中、得了部分分的不划掉
+    const state = view && mine ? (view.score == null ? 'pending' : scoreState(view.score, view.maxScore)) : 'zero';
+    const chipClass = !mine
+      ? 'bg-muted text-muted-foreground'
+      : right
+        ? 'bg-success-soft text-success'
+        : state === 'partial'
+          ? 'bg-warning-soft text-warning'
+          : state === 'pending'
+            ? 'bg-muted text-foreground'
+            : 'bg-destructive/10 text-destructive line-through decoration-destructive/50';
     return (
       <span id={withId ? itemDomId(itemId) : undefined} className="inline-flex scroll-mt-24 items-baseline gap-1 align-baseline">
         {numbered && <ItemNumber n={numbers.get(itemId)} className="h-5 min-w-5 self-center text-[11px]" />}
-        <span className={cn('rounded px-1.5 font-medium', !mine ? 'bg-muted text-muted-foreground' : right ? 'bg-success-soft text-success' : 'bg-destructive/10 text-destructive line-through decoration-destructive/50')}>{mine || '未答'}</span>
+        <span className={cn('rounded px-1.5 font-medium', chipClass)}>{mine || '未答'}</span>
         {!right && correct && <span className="rounded bg-success-soft px-1.5 font-medium text-success">{correct}</span>}
       </span>
     );
@@ -157,10 +172,12 @@ export const ReviewGroup: React.FC<ReviewGroupProps> = ({ attemptId, sectionTitl
         {params.layout
           ? group.items.map((item) => {
               const explanation = answerOf(item.id)?.explanation;
-              return explanation ? (
+              const feedback = fillFeedback(responseOf(item.id)?.feedback);
+              return explanation || feedback ? (
                 <div key={item.id} className="flex items-start gap-2">
                   <ItemNumber n={numbers.get(item.id)} className="mt-1.5" />
-                  <div className="min-w-0 flex-1">
+                  <div className="min-w-0 flex-1 space-y-2">
+                    <FeedbackView feedback={feedback} />
                     <Explanation text={explanation} />
                   </div>
                 </div>
@@ -178,6 +195,7 @@ export const ReviewGroup: React.FC<ReviewGroupProps> = ({ attemptId, sectionTitl
                   ) : (
                     blankChip(item.id, false)
                   )}
+                  <FeedbackView feedback={fillFeedback(responseOf(item.id)?.feedback)} />
                   <Explanation text={answerOf(item.id)?.explanation} />
                 </ItemShell>
               );

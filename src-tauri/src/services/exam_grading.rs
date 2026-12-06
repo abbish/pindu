@@ -2,6 +2,7 @@
 //! - 书面作答：AI 按题组的评分标准逐维打分；
 //! - 口头作答·回答：录音在本机转写（语音输入模型），再由 AI 按评分标准评；
 //! - 口头作答·朗读：本机发音评估（发音评估模型），分数按 0–100 折算。
+//! - 填空里的问答题与长答案（`exam::grade::fill_needs_judgment`）和参考答案对不上时：AI 对照参考答案按意思判（一个维度「答案」）。
 //!
 //! 录音存在 `<数据目录>/exams/attempts/<作答编号>/<题目编号>.wav`（16kHz 单声道 16 位 PCM）。
 //! 评分失败的题按 0 分计、记下原因，可以「重新评分」。
@@ -9,7 +10,7 @@
 use crate::agent::exam_tasks;
 use crate::agent::AgentPaths;
 use crate::error::{AppError, AppResult};
-use crate::exam::grade::rubric_points;
+use crate::exam::grade::{grade_item, rubric_points};
 use crate::logger::Logger;
 use crate::repositories::exam_attempt_repository::ExamAttemptRepository;
 use crate::services::agent_settings::{AgentSettingsService, AgentTaskKind};
@@ -18,7 +19,8 @@ use crate::services::exam_attempt::ExamAttemptService;
 use crate::services::prompt_profile::PromptProfileService;
 use crate::types::common::Id;
 use crate::types::exam::{
-    CriterionScore, GroupParams, ItemContent, ItemResponse, ResponseFeedback, Rubric, SpeakMode,
+    Criterion, CriterionScore, GroupParams, ItemAnswer, ItemContent, ItemResponse,
+    ResponseFeedback, Rubric, SpeakMode,
 };
 use serde::Deserialize;
 use sqlx::SqlitePool;
@@ -425,6 +427,37 @@ impl ExamGradingService {
                             }
                         }
                     }
+                    (
+                        GroupParams::Fill {
+                            layout, max_words, ..
+                        },
+                        ItemContent::Fill { blank, text },
+                        ItemResponse::Fill { text: given },
+                    ) => {
+                        // 一字不差的、空着的、超字数的代码已经判过；只评要按意思判的
+                        if grade_item(
+                            &g.group.params,
+                            &item.content,
+                            &item.answer,
+                            Some(&response.response),
+                            points,
+                        )
+                        .is_some()
+                        {
+                            continue;
+                        }
+                        let ItemAnswer::Fill { accepted } = &item.answer else {
+                            continue;
+                        };
+                        let question = fill_question(text.as_deref().or(layout.as_deref()), *blank);
+                        to_grade.push(ToGrade {
+                            item_id: item.id,
+                            points,
+                            rubric: fill_rubric(),
+                            block: fill_block(&question, accepted, *max_words, given),
+                            transcript: None,
+                        });
+                    }
                     _ => {}
                 }
             }
@@ -717,6 +750,65 @@ fn word_limits(min: Option<u32>, max: Option<u32>) -> String {
     }
 }
 
+/// 填空 / 问答题按意思判的评分标准：一个维度「答案」，满分 2
+fn fill_rubric() -> Rubric {
+    Rubric {
+        criteria: vec![Criterion {
+            name: "答案".to_string(),
+            max: 2.0,
+            descriptors: Some(
+                "2 = 意思和参考答案一致、回答了题目问的；1 = 方向对但缺了关键信息，或有影响理解的拼写 / 语法错误；0 = 不对或没回答题目问的"
+                    .to_string(),
+            ),
+        }],
+    }
+}
+
+/// 这一空所在的题目：本题那句话，或版式里含这一空的那一段；这一空写成 ____，别的空写成 (…)
+fn fill_question(source: Option<&str>, blank: u32) -> String {
+    let marker = format!("[[{blank}]]");
+    let Some(source) = source else {
+        return "____".to_string();
+    };
+    let part = source
+        .split("\n\n")
+        .find(|p| p.contains(&marker))
+        .unwrap_or(source);
+    let part = if part.chars().count() > 600 {
+        // 段落太长：只取这一空所在的那一行
+        part.lines().find(|l| l.contains(&marker)).unwrap_or(part)
+    } else {
+        part
+    };
+    let mut out = part.replace(&marker, "____");
+    while let Some(start) = out.find("[[") {
+        let Some(len) = out[start..].find("]]") else {
+            break;
+        };
+        out.replace_range(start..start + len + 2, "(…)");
+    }
+    out.trim().to_string()
+}
+
+fn fill_block(question: &str, accepted: &[String], max_words: Option<u32>, given: &str) -> String {
+    let mut lines = vec![
+        format!("题目（填空 / 问答，学习者的回答填在 ____ 处）：{question}"),
+        format!("参考答案（任一种都对）：{}", accepted.join(" / ")),
+        format!(
+            "评分维度：\n- 答案（满分 2）：{}",
+            fill_rubric().criteria[0]
+                .descriptors
+                .as_deref()
+                .unwrap_or("")
+        ),
+    ];
+    if let Some(m) = max_words {
+        lines.push(format!("每空最多 {m} 个词"));
+    }
+    lines.push(format!("学习者写的：{}", given.trim()));
+    lines.join("\n")
+}
+
 fn grade_block(
     prompt: &str,
     rubric: &Rubric,
@@ -762,6 +854,30 @@ fn grade_block(
 mod tests {
     use super::*;
     use crate::types::exam::Criterion;
+
+    /// 填空按意思判时给模型看的题目：这一空写成 ____，别的空写成 (…)，长版式只取这一段
+    #[test]
+    fn fill_question_shows_the_blank_in_its_paragraph() {
+        assert_eq!(
+            fill_question(Some("What is Mai's shirt made of? [[1]]"), 1),
+            "What is Mai's shirt made of? ____"
+        );
+        let layout =
+            "Notes\n\n1. Where does she live? [[1]]\n2. Her pet is a [[2]].\n\nOther part [[3]]";
+        assert_eq!(
+            fill_question(Some(layout), 2),
+            "1. Where does she live? (…)\n2. Her pet is a ____."
+        );
+        assert_eq!(fill_question(None, 1), "____");
+        let block = fill_block(
+            "Q? ____",
+            &["cotton".into(), "It's cotton".into()],
+            None,
+            " made of cotton ",
+        );
+        assert!(block.contains("参考答案（任一种都对）：cotton / It's cotton"));
+        assert!(block.ends_with("学习者写的：made of cotton"));
+    }
 
     /// 回归（走查）：朗读题读了别的话，发音评估仍给 80 分
     #[test]

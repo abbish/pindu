@@ -1011,3 +1011,8 @@
   3. 本机朗读声音 Kokoro-82M int8（`src/local_tts/`，与发音评估共用 ONNX Runtime），偏好 `engine` auto（连了豆包用豆包，没连用本机）/ local / volcengine；读音规则改了递增 `G2P_VERSION`（参与缓存键）。设置现状「能朗读」按实际会用的来源判断。
 - **依据**：真实连接 DeepSeek、MiniMax 通过（MiniMax 错密钥 0.5 秒报「密钥不对」，真密钥 4.9 秒连上）；临时数据目录从头走查向导、清单与引导。未验证：智谱 / Kimi 真实密钥，Mac 上的本机朗读。
 
+
+## D101 · 2026-12-06 · 试卷：问答题、长答案对不上参考答案时由 AI 按意思判
+- **问题**：照原卷录入把「答案是文章里的一个词或一句话」的问答题归为填空（`fill`），填空只做规范化后的完全一致比较；学生用完整句子或自己的话回答几乎拿不到分。
+- **决定**：`exam::grade::fill_needs_judgment`——没有词库、没限 3 个词以内，且参考答案有 3 个词以上或空位紧跟在问句后面的空，和参考答案一字不差仍直接满分，空着 / 超字数 0 分，其余返回 None 交给交卷后的评分任务（`exam_grade`，与写作 / 口语同一个任务）。评分时用一个维度「答案」（满分 2：意思一致 2、方向对但缺关键信息或有影响理解的错误 1、不对 0），给模型看这一空所在的那句 / 那一段、参考答案、字数上限和学生的回答；`exam_grade.md` 加「按意思判」的规则。选词填空、限词数的精确填空、短答案的普通填空仍照参考答案判。
+- **依据**：`exam::tests::fill_questions_and_long_answers_go_to_judgment_when_not_exact`、`exam_grading::tests::fill_question_shows_the_blank_in_its_paragraph`。未做：真实模型评测。

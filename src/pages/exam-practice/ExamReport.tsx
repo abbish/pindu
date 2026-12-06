@@ -161,14 +161,15 @@ export const ExamReport: React.FC<ExamReportProps> = ({ paper, paperError, attem
 
   // ---------- 评分中：只显示进度 ----------
   if (grading) {
+    // 要等评分的：写作、口语，以及要按意思判的问答题（在阅读、听力部分里）
     const skills = new Set((paper?.sections ?? []).map((s) => s.skill));
-    const what = skills.has('writing') && skills.has('speaking') ? '写作和口语' : skills.has('speaking') ? '口语' : '写作';
+    const what = skills.has('writing') && skills.has('speaking') ? '写作和口语' : skills.has('speaking') ? '口语' : skills.has('writing') ? '写作' : '';
     return frame(
       <div className="flex h-full items-center justify-center px-8" role="status">
         {noJob && orphan ? (
           <Card className="w-full max-w-md items-center gap-3 px-8 py-10 text-center">
             <AlertTriangle className="size-8 text-warning" />
-            <h1 className="text-lg font-semibold">{what}还没有评完</h1>
+            <h1 className="text-lg font-semibold">{what ? `${what}还没有评完` : '还有题没有评完'}</h1>
             {regradeError && <InlineError title="无法重新评分">{regradeError}</InlineError>}
             <Button onClick={() => void regrade()} disabled={regrading}>
               {regrading ? <Loader2 className="animate-spin" /> : <RotateCw />}
@@ -178,7 +179,7 @@ export const ExamReport: React.FC<ExamReportProps> = ({ paper, paperError, attem
         ) : (
           <Card className="w-full max-w-md items-center gap-3 px-8 py-10 text-center">
             <Loader2 className="size-8 animate-spin text-primary" />
-            <h1 className="text-lg font-semibold">正在评{what}</h1>
+            <h1 className="text-lg font-semibold">{what ? `正在评${what}` : '正在评分'}</h1>
             <p className="text-sm text-muted-foreground">评完就出成绩，一般要一两分钟</p>
           </Card>
         )}

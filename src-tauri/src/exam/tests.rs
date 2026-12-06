@@ -1,4 +1,6 @@
-use super::grade::{grade_item, normalize_answer, rubric_points};
+use super::grade::{
+    blank_follows_question, fill_needs_judgment, grade_item, normalize_answer, rubric_points,
+};
 use super::legacy::{from_question_set, MappedGroup};
 use super::scale::{convert_section, report, SectionRaw};
 use super::validate::{blank_markers, validate_items, validate_outline};
@@ -527,6 +529,99 @@ fn fill_grading_normalizes_and_enforces_word_limit() {
     );
     assert_eq!(
         grade_item(&params, &content, &answer, Some(&r("   ")), 1.0),
+        Some(0.0)
+    );
+}
+
+/// 回归（2026-12-06）：问答题、长答案按完全一致判，学生用自己的话答永远拿不到分；对不上时要交给 AI 按意思判
+#[test]
+fn fill_questions_and_long_answers_go_to_judgment_when_not_exact() {
+    let open = GroupParams::Fill {
+        layout: None,
+        bank: vec![],
+        max_words: None,
+    };
+    let question = ItemContent::Fill {
+        blank: 1,
+        text: Some("What is Mai's shirt made of? [[1]]".into()),
+    };
+    let short = ItemAnswer::Fill {
+        accepted: vec!["cotton".into()],
+    };
+    let r = |t: &str| ItemResponse::Fill { text: t.into() };
+    // 和参考答案一样：直接满分；空着：0 分
+    assert_eq!(
+        grade_item(&open, &question, &short, Some(&r("Cotton.")), 2.0),
+        Some(2.0)
+    );
+    assert_eq!(
+        grade_item(&open, &question, &short, Some(&r(" ")), 2.0),
+        Some(0.0)
+    );
+    // 问答题用自己的话答：交给评分任务
+    assert_eq!(
+        grade_item(
+            &open,
+            &question,
+            &short,
+            Some(&r("It is made of cotton")),
+            2.0
+        ),
+        None
+    );
+    // 长答案（一句话）：对不上也交给评分任务
+    let sentence = ItemContent::Fill {
+        blank: 1,
+        text: Some("Why did Tom go home early? Because [[1]]".into()),
+    };
+    let long = ItemAnswer::Fill {
+        accepted: vec!["he felt ill".into()],
+    };
+    assert!(!blank_follows_question(
+        "Why did Tom go home early? Because [[1]]",
+        1
+    ));
+    assert_eq!(
+        grade_item(&open, &sentence, &long, Some(&r("he was sick")), 1.0),
+        None
+    );
+    // 版式里的问答：问句后面隔着作答线
+    let layout = GroupParams::Fill {
+        layout: Some("1. Where does she live?  ____ [[1]]\n2. Her pet is a [[2]].".into()),
+        bank: vec![],
+        max_words: None,
+    };
+    let in_layout = |n| ItemContent::Fill {
+        blank: n,
+        text: None,
+    };
+    assert!(fill_needs_judgment(&layout, &in_layout(1), &short));
+    assert!(!fill_needs_judgment(&layout, &in_layout(2), &short));
+    // 普通填空（短答案、不是问句）、选词填空、限 3 词以内：照参考答案判
+    let plain = ItemContent::Fill {
+        blank: 1,
+        text: Some("The shirt is made of [[1]].".into()),
+    };
+    assert_eq!(
+        grade_item(&open, &plain, &short, Some(&r("wool")), 1.0),
+        Some(0.0)
+    );
+    let banked = GroupParams::Fill {
+        layout: None,
+        bank: vec!["cotton".into(), "wool".into()],
+        max_words: None,
+    };
+    assert_eq!(
+        grade_item(&banked, &question, &short, Some(&r("wool")), 1.0),
+        Some(0.0)
+    );
+    let limited = GroupParams::Fill {
+        layout: None,
+        bank: vec![],
+        max_words: Some(3),
+    };
+    assert_eq!(
+        grade_item(&limited, &sentence, &long, Some(&r("he was sick")), 1.0),
         Some(0.0)
     );
 }
