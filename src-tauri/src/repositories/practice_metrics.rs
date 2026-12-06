@@ -71,6 +71,28 @@ pub const ACTIVITY_CTE: &str = r#"
         WHERE ea.status != 'in_progress' AND ea.plan_id IS NOT NULL AND ea.submitted_at IS NOT NULL
     )"#;
 
+/// 学过的时刻与有效时长（D87 学习成长与首页热力图共用，需与 ACTIVITY_CTE 一起使用）：列 at（UTC）, active_ms。
+/// 计划里的学习活动（不含已删除计划）、素材上自由做的题组与模拟考试（交了卷的）、对话练习的每一段计时（089）、
+/// 删掉 / 清零的记录留下的时长（`growth_archive`，087，D93：原记录已经不在，不会重复）
+pub const STUDY_TIME_CTE: &str = r#"
+    study_time AS (
+        SELECT a.at, a.active_ms FROM activity a
+        JOIN study_plans sp ON sp.id = a.plan_id
+        WHERE sp.deleted_at IS NULL
+        UNION ALL
+        SELECT completed_at, active_time FROM passage_attempts
+        WHERE status = 'completed' AND plan_id IS NULL AND completed_at IS NOT NULL
+        UNION ALL
+        SELECT ea.submitted_at,
+               COALESCE((SELECT SUM(je.value) FROM json_each(ea.section_elapsed) je), 0)
+        FROM exam_attempts ea
+        WHERE ea.status != 'in_progress' AND ea.plan_id IS NULL AND ea.submitted_at IS NOT NULL
+        UNION ALL
+        SELECT at, active_ms FROM dialogue_time
+        UNION ALL
+        SELECT at, active_ms FROM growth_archive WHERE active_ms > 0
+    )"#;
+
 /// 学习日：有学习活动的本地日期（全部计划或一个计划，不含已删除计划）。连续天数等按此计算。
 pub async fn study_dates(
     pool: &sqlx::SqlitePool,

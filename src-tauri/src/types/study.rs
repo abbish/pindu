@@ -122,7 +122,7 @@ pub struct StudyStatistics {
     pub streak_days: i32,
 }
 
-/// 某个本地日期的学习量（首页学习热力图；只返回有学习的日期）
+/// 某个本地日期的学习量（首页学习热力图；只返回有学习的日期，学过的日子与学习成长同一口径）
 #[derive(Debug, Serialize, Deserialize, PartialEq)]
 pub struct DailyLearningActivity {
     /// 本地日期 `YYYY-MM-DD`
@@ -131,8 +131,14 @@ pub struct DailyLearningActivity {
     pub practiced_words: i32,
     /// 当天本次通过的单词数（口径同 practice_metrics::MASTERED_CTE）
     pub mastered_words: i32,
-    /// 当天完成的计划短文（作答或只朗读）篇数
+    /// 当天的学习时长（毫秒，有效时长；口径同学习成长）
+    pub active_ms: i64,
+    /// 当天做完的题组与读完的短文（计划里的作答、只朗读，素材上自由做的题组）
     pub passages: i32,
+    /// 当天交卷的模拟考试
+    pub exams: i32,
+    /// 当天的对话练习
+    pub dialogues: i32,
 }
 
 // ==================== 单词拼读相关类型 ====================

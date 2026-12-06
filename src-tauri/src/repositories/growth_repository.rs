@@ -4,7 +4,7 @@
 //! 练习完成更新记忆等级时记下（`srs::apply_session_results`），点「我已掌握」跳过的只记学过。
 
 use crate::error::AppResult;
-use crate::repositories::practice_metrics::ACTIVITY_CTE;
+use crate::repositories::practice_metrics::{ACTIVITY_CTE, STUDY_TIME_CTE};
 use crate::types::Id;
 use sqlx::{Row, SqliteConnection, SqlitePool};
 use std::sync::Arc;
@@ -142,30 +142,12 @@ impl GrowthRepository {
     /// 对话练习（有效时长记在开始那天，D92）。
     /// 有时长记录的日期就是学过的日子（连续学习、学了几天都按它）
     pub async fn daily_time(&self) -> AppResult<Vec<(String, i64)>> {
+        // 对话练习按每一段交来的时刻记（089）：跨过午夜的通话、第二天补的小结各记各的那天
         let rows = sqlx::query(&format!(
-            "WITH {},
-             all_time AS (
-                 SELECT a.at, a.active_ms FROM activity a
-                 JOIN study_plans sp ON sp.id = a.plan_id
-                 WHERE sp.deleted_at IS NULL
-                 UNION ALL
-                 SELECT completed_at, active_time FROM passage_attempts
-                 WHERE status = 'completed' AND plan_id IS NULL AND completed_at IS NOT NULL
-                 UNION ALL
-                 SELECT ea.submitted_at,
-                        COALESCE((SELECT SUM(je.value) FROM json_each(ea.section_elapsed) je), 0)
-                 FROM exam_attempts ea
-                 WHERE ea.status != 'in_progress' AND ea.plan_id IS NULL AND ea.submitted_at IS NOT NULL
-                 UNION ALL
-                 -- 对话练习按每一段交来的时刻记（089）：跨过午夜的通话、第二天补的小结各记各的那天
-                 SELECT at, active_ms FROM dialogue_time
-                 UNION ALL
-                 -- 已删除 / 清零的记录留下的时长（087，D93）：原记录已经不在，不会重复
-                 SELECT at, active_ms FROM growth_archive WHERE active_ms > 0
-             )
+            "WITH {}, {}
              SELECT DATE(at, 'localtime') AS d, COALESCE(SUM(active_ms), 0) AS ms
-             FROM all_time WHERE at IS NOT NULL GROUP BY d ORDER BY d",
-            ACTIVITY_CTE
+             FROM study_time WHERE at IS NOT NULL GROUP BY d ORDER BY d",
+            ACTIVITY_CTE, STUDY_TIME_CTE
         ))
         .fetch_all(self.pool.as_ref())
         .await?;

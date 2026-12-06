@@ -3,7 +3,7 @@ import { Card } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
-import { buildHeatmap, type HeatmapActivity, type HeatmapCell } from '@/utils/learningHeatmap';
+import { buildHeatmap, studyTimeText, type HeatmapActivity, type HeatmapCell } from '@/utils/learningHeatmap';
 import { parseLocalDate } from '@/utils/datetime';
 import { useToday } from '@/hooks/useToday';
 
@@ -34,15 +34,18 @@ function cellTitle(cell: HeatmapCell): string {
   const [, m, d] = cell.date.split('-').map(Number);
   const day = `${m}月${d}日${cell.isToday ? '（今天）' : ''}`;
   const parts = [
+    cell.activeMs > 0 ? `学习 ${studyTimeText(cell.activeMs)}` : '',
     cell.practiced > 0 ? `练习 ${cell.practiced} 个单词` : '',
     cell.mastered > 0 ? `通过 ${cell.mastered} 个` : '',
-    cell.passages > 0 ? `完成 ${cell.passages} 篇短文` : '',
+    cell.passages > 0 ? `做题与朗读 ${cell.passages} 次` : '',
+    cell.exams > 0 ? `模拟考试 ${cell.exams} 次` : '',
+    cell.dialogues > 0 ? `对话练习 ${cell.dialogues} 次` : '',
   ].filter(Boolean);
   return `${day} · ${parts.length > 0 ? parts.join(' · ') : '没有学习'}`;
 }
 
 /**
- * 学习热力图（类似 GitHub 贡献图）：每格一天，颜色越深当天学得越多（练习的单词 + 完成的短文）。
+ * 学习热力图（类似 GitHub 贡献图）：每格一天，颜色越深当天学得越久（单词、做题、模拟考试、对话练习都算，口径同学习成长）。
  * 周数随卡片宽度自适应（12–53 周），最后一列是本周。
  */
 export const LearningHeatmap: React.FC<LearningHeatmapProps> = ({ activity, loading }) => {
@@ -75,7 +78,7 @@ export const LearningHeatmap: React.FC<LearningHeatmapProps> = ({ activity, load
         <h2 className="text-sm font-medium">学习热力图</h2>
         {!loading && (
           <span className="text-xs text-muted-foreground">
-            近 {weekCount} 周学习 {grid.activeDays} 天 · 共练习 {grid.totalPracticed} 个单词{grid.totalPassages > 0 ? ` · ${grid.totalPassages} 篇短文` : ''}
+            近 {weekCount} 周学习 {grid.activeDays} 天{grid.totalMs > 0 ? ` · 共 ${studyTimeText(grid.totalMs)}` : ''}
           </span>
         )}
       </div>

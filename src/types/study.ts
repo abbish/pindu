@@ -92,8 +92,14 @@ export interface DailyLearningActivity {
   practiced_words: number;
   /** 当天本次通过的单词数 */
   mastered_words: number;
-  /** 当天完成的计划短文篇数（作答或只朗读） */
+  /** 当天的学习时长（毫秒，有效时长；口径同学习成长） */
+  active_ms: number;
+  /** 当天做完的题组与读完的短文（计划里的作答、只朗读，素材上自由做的题组） */
   passages: number;
+  /** 当天交卷的模拟考试 */
+  exams: number;
+  /** 当天的对话练习 */
+  dialogues: number;
 }
 
 // ==================== 学习成长（首页激励，D87） ====================

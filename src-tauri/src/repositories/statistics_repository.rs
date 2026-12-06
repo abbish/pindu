@@ -8,7 +8,7 @@ use crate::error::{AppError, AppResult};
 use crate::logger::Logger;
 use crate::repositories::practice_metrics::{
     streak_days, study_dates, ACTIVITY_CTE, FIRST_LEARN_CTE, MASTERED_CTE, SRS_LEARNED_BOX,
-    SRS_MASTERED_BOX,
+    SRS_MASTERED_BOX, STUDY_TIME_CTE,
 };
 use crate::types::*;
 use sqlx::{Row, SqlitePool};
@@ -112,7 +112,9 @@ impl StatisticsRepository {
         })
     }
 
-    /// 每日学习量（本地日期 >= `since`，只含有学习的日期，按日期升序）；不含已删除计划
+    /// 每日学习量（本地日期 >= `since`，只含有学习的日期，按日期升序）。
+    /// 学过的日子与学习成长同一口径（`STUDY_TIME_CTE`：计划里的学习、自由做题、自由模拟考试、对话练习、成长归档），
+    /// 单词数只算计划里的单词拼读；不含已删除计划
     pub async fn get_daily_learning_activity(
         &self,
         since: chrono::NaiveDate,
@@ -125,14 +127,20 @@ impl StatisticsRepository {
         let since = since.format("%Y-%m-%d").to_string();
 
         let query = format!(
-            "WITH {}, {}, {},
+            "WITH {}, {}, {}, {},
+             time AS (
+                 SELECT DATE(at, 'localtime') AS d, SUM(active_ms) AS ms
+                 FROM study_time
+                 WHERE at IS NOT NULL AND DATE(at, 'localtime') >= ?1
+                 GROUP BY d
+             ),
              practiced AS (
                  SELECT DATE(r.created_at, 'localtime') AS d, COUNT(DISTINCT r.word_id) AS n
                  FROM word_practice_records r
                  JOIN practice_sessions ps ON ps.id = r.session_id
                  JOIN study_plans sp ON sp.id = ps.plan_id
                  WHERE r.kind IN ('learn', 'skip', 'recognize') AND sp.deleted_at IS NULL
-                   AND DATE(r.created_at, 'localtime') >= ?
+                   AND DATE(r.created_at, 'localtime') >= ?1
                  GROUP BY d
              ),
              learned AS (
@@ -140,33 +148,63 @@ impl StatisticsRepository {
                  FROM mastered m
                  JOIN study_plans sp ON sp.id = m.plan_id
                  WHERE sp.deleted_at IS NULL AND m.end_time IS NOT NULL
-                   AND DATE(m.end_time, 'localtime') >= ?
+                   AND DATE(m.end_time, 'localtime') >= ?1
                  GROUP BY d
              ),
+             -- 做题与朗读：计划里的（作答、只朗读）+ 素材上自由做完的题组
              read AS (
-                 SELECT DATE(a.at, 'localtime') AS d, COUNT(*) AS n
-                 FROM activity a
-                 JOIN study_plans sp ON sp.id = a.plan_id
-                 WHERE a.kind IN ('passage', 'exam') AND sp.deleted_at IS NULL
-                   AND DATE(a.at, 'localtime') >= ?
+                 SELECT d, COUNT(*) AS n FROM (
+                     SELECT DATE(a.at, 'localtime') AS d
+                     FROM activity a
+                     JOIN study_plans sp ON sp.id = a.plan_id
+                     WHERE a.kind = 'passage' AND sp.deleted_at IS NULL
+                     UNION ALL
+                     SELECT DATE(completed_at, 'localtime')
+                     FROM passage_attempts
+                     WHERE status = 'completed' AND plan_id IS NULL AND completed_at IS NOT NULL
+                 )
+                 WHERE d >= ?1
                  GROUP BY d
              ),
-             days AS (SELECT d FROM practiced UNION SELECT d FROM learned UNION SELECT d FROM read)
+             exams AS (
+                 SELECT DATE(ea.submitted_at, 'localtime') AS d, COUNT(*) AS n
+                 FROM exam_attempts ea
+                 LEFT JOIN study_plans sp ON sp.id = ea.plan_id
+                 WHERE ea.status != 'in_progress' AND ea.submitted_at IS NOT NULL
+                   AND (ea.plan_id IS NULL OR sp.deleted_at IS NULL)
+                   AND DATE(ea.submitted_at, 'localtime') >= ?1
+                 GROUP BY d
+             ),
+             -- 对话练习：那天计过时的练习（跨过午夜的两天都算）
+             talks AS (
+                 SELECT DATE(at, 'localtime') AS d, COUNT(DISTINCT dialogue_id) AS n
+                 FROM dialogue_time
+                 WHERE DATE(at, 'localtime') >= ?1
+                 GROUP BY d
+             ),
+             days AS (
+                 SELECT d FROM time UNION SELECT d FROM practiced UNION SELECT d FROM learned
+                 UNION SELECT d FROM read UNION SELECT d FROM exams UNION SELECT d FROM talks
+             )
              SELECT days.d AS study_date,
+                    COALESCE(t.ms, 0) AS active_ms,
                     COALESCE(p.n, 0) AS practiced,
                     COALESCE(l.n, 0) AS mastered,
-                    COALESCE(r.n, 0) AS passages
+                    COALESCE(r.n, 0) AS passages,
+                    COALESCE(e.n, 0) AS exams,
+                    COALESCE(k.n, 0) AS dialogues
              FROM days
+             LEFT JOIN time t ON t.d = days.d
              LEFT JOIN practiced p ON p.d = days.d
              LEFT JOIN learned l ON l.d = days.d
              LEFT JOIN read r ON r.d = days.d
+             LEFT JOIN exams e ON e.d = days.d
+             LEFT JOIN talks k ON k.d = days.d
              WHERE days.d IS NOT NULL
              ORDER BY days.d",
-            FIRST_LEARN_CTE, MASTERED_CTE, ACTIVITY_CTE
+            FIRST_LEARN_CTE, MASTERED_CTE, ACTIVITY_CTE, STUDY_TIME_CTE
         );
         let rows = sqlx::query(&query)
-            .bind(&since)
-            .bind(&since)
             .bind(&since)
             .fetch_all(self.pool.as_ref())
             .await
@@ -176,9 +214,12 @@ impl StatisticsRepository {
             .iter()
             .map(|row| DailyLearningActivity {
                 date: row.get("study_date"),
+                active_ms: row.get("active_ms"),
                 practiced_words: row.get::<i64, _>("practiced") as i32,
                 mastered_words: row.get::<i64, _>("mastered") as i32,
                 passages: row.get::<i64, _>("passages") as i32,
+                exams: row.get::<i64, _>("exams") as i32,
+                dialogues: row.get::<i64, _>("dialogues") as i32,
             })
             .collect())
     }
@@ -813,23 +854,11 @@ mod tests {
         let repo = StatisticsRepository::new(pool.clone(), test_logger());
         let since = chrono::NaiveDate::from_ymd_opt(2026, 10, 1).unwrap();
         let days = repo.get_daily_learning_activity(since).await.unwrap();
-        assert_eq!(
-            days,
-            vec![
-                DailyLearningActivity {
-                    date: "2026-10-05".into(),
-                    practiced_words: 2,
-                    mastered_words: 1,
-                    passages: 0
-                },
-                DailyLearningActivity {
-                    date: "2026-10-06".into(),
-                    practiced_words: 1,
-                    mastered_words: 0,
-                    passages: 0
-                },
-            ]
-        );
+        let words: Vec<_> = days
+            .iter()
+            .map(|d| (d.date.as_str(), d.practiced_words, d.mastered_words))
+            .collect();
+        assert_eq!(words, vec![("2026-10-05", 2, 1), ("2026-10-06", 1, 0)]);
 
         // 已删除计划不计入
         sqlx::query("UPDATE study_plans SET deleted_at = '2026-10-07 00:00:00'")
@@ -949,6 +978,75 @@ mod tests {
         assert_eq!(days.len(), 1);
         assert_eq!((days[0].practiced_words, days[0].passages), (0, 1));
         assert_eq!(repo.get_study_statistics().await.unwrap().streak_days, 1);
+    }
+
+    /// 回归（2026-12-06）：只做了对话练习、自由做题、自己考的模拟考试的日子，热力图上也算学过（与学习成长同一口径）
+    #[tokio::test]
+    async fn daily_learning_activity_counts_free_practice_exams_and_dialogues() {
+        let pool = memory_pool().await;
+        let day = |h: u32| format!("2026-11-{h}T02:00:00.000Z");
+        for sql in [
+            "INSERT INTO passages (id, title, sentences, target_words, level, word_count, created_at, updated_at)
+             VALUES (501, 'Zoo', '[]', '[]', 'a1', 100, ?1, ?1)",
+            "INSERT INTO passage_question_sets (id, passage_id, name, spec, mode, created_at)
+             VALUES (601, 501, '阅读', '{}', 'reading', ?1)",
+            // 自由做的题组：做完的算，没做完的不算
+            "INSERT INTO passage_attempts (set_id, passage_id, mode, status, active_time, started_at, completed_at)
+             VALUES (601, 501, 'reading', 'completed', 300000, ?1, ?1),
+                    (601, 501, 'reading', 'in_progress', 100000, ?1, NULL)",
+            "INSERT INTO exams (id, title, created_at, updated_at) VALUES (1, '四级', ?1, ?1)",
+        ] {
+            sqlx::query(sql).bind(day(20)).execute(pool.as_ref()).await.unwrap();
+        }
+        // 自己考的模拟考试：交了卷的算
+        sqlx::query(
+            "INSERT INTO exam_attempts (exam_id, status, section_elapsed, started_at, submitted_at)
+             VALUES (1, 'graded', '{\"1\": 600000}', ?1, ?1), (1, 'in_progress', '{}', ?1, NULL)",
+        )
+        .bind(day(22))
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+        // 对话练习：一次练习两段计时
+        let dialogues =
+            crate::repositories::dialogue_repository::DialogueRepository::new(pool.clone());
+        dialogues
+            .insert(&crate::repositories::dialogue_repository::NewDialogue {
+                id: "d1",
+                kind: "word_book",
+                ref_id: 1,
+                title: "t",
+                mode: "auto",
+                targets: &[],
+            })
+            .await
+            .unwrap();
+        for ms in [180_000, 60_000] {
+            assert!(dialogues.add_time("d1", ms, &day(24)).await.unwrap());
+        }
+
+        let repo = StatisticsRepository::new(pool.clone(), test_logger());
+        let days = repo
+            .get_daily_learning_activity(chrono::NaiveDate::from_ymd_opt(2026, 11, 1).unwrap())
+            .await
+            .unwrap();
+        let got: Vec<_> = days
+            .iter()
+            .map(|d| (d.active_ms, d.passages, d.exams, d.dialogues))
+            .collect();
+        assert_eq!(
+            got,
+            vec![(300_000, 1, 0, 0), (600_000, 0, 1, 0), (240_000, 0, 0, 1)]
+        );
+        // 学过的日子和学习成长一致
+        let growth = crate::repositories::growth_repository::GrowthRepository::new(pool.clone())
+            .daily_time()
+            .await
+            .unwrap();
+        assert_eq!(
+            growth.iter().map(|(d, _)| d.as_str()).collect::<Vec<_>>(),
+            days.iter().map(|d| d.date.as_str()).collect::<Vec<_>>()
+        );
     }
 
     #[tokio::test]
