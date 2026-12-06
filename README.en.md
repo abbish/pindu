@@ -62,7 +62,7 @@ Create a mock exam in the exam library: name the exam to model (such as IELTS Ac
 
 To take a paper exam on your computer, choose to enter it from the original: upload photos, scans or a PDF, and question numbers, questions, options, passages, word banks and illustrations are entered as printed, using the paper's own answers when it has them. When it doesn't, the AI fills in the answers. Compare with the original afterwards; unclear spots are flagged under the question and can be edited directly. This requires an image-capable model for exams in Settings → AI tasks.
 
-The whole paper is answered on one page, with an answer sheet for jumping between questions. An exam can have a time limit and is handed in when time runs out; answers stay hidden until you hand in, and you can leave and resume later. Objective questions are scored immediately; writing is scored by the AI against rubrics, and speaking is transcribed and scored locally, with read-aloud tasks assessed for pronunciation on your computer. With writing or speaking, the score appears once grading is done. The report shows a score out of 100, section scores and explanations for every question, and you can compare attempts. Questions and answers can be edited at any time, and earlier scores are recalculated when an answer changes. Exams can be tagged, added to study plans and sent to other computers.
+The whole paper is answered on one page, with an answer sheet for jumping between questions. An exam can have a time limit and is handed in when time runs out; answers stay hidden until you hand in, and you can leave and resume later. Objective questions are scored immediately; short answers written in your own words are judged by the AI on meaning, writing is scored by the AI against rubrics, and speaking is transcribed and scored locally, with read-aloud tasks assessed for pronunciation on your computer. When grading is needed, the score appears once it is done. The report shows a score out of 100, section scores and explanations for every question, and you can compare attempts or ask the AI tutor to review your overall level, strong and weak sections, and why answers were wrong. Questions and answers can be edited at any time, and earlier scores are recalculated when an answer changes. Exams can be tagged, added to study plans and sent to other computers.
 
 ### Speaking practice
 
@@ -78,7 +78,7 @@ Choose standard practice, a one-day sprint or long-term memorization. Daily task
 
 ![Study plan](docs/screenshots/plan.png)
 
-Phonics word practice combines reading by phonics, speaking, spelling and recall. In standard practice, an easy word passes after one correct spelling attempt. Pronunciation feedback highlights sounds to improve, and progress is saved so you can resume unfinished practice.
+Phonics word practice combines reading by phonics, speaking, spelling and recall. In standard practice, an easy word passes after one correct spelling attempt. Pronunciation feedback highlights sounds to improve, and progress is saved so you can resume unfinished practice. Afterwards, the AI tutor can review the words you misspelled.
 
 ![Phonics word practice](docs/screenshots/practice.png)
 
