@@ -444,14 +444,36 @@ impl ExamAttemptService {
         Ok(())
     }
 
+    /// 已交卷、但有作答还没分数的作答（改了按意思判的填空的答案后要补评的）
+    pub async fn attempts_awaiting_judgment(&self, exam_id: Id) -> AppResult<Vec<Id>> {
+        let mut ids = Vec::new();
+        for attempt in self.repo.list(exam_id).await? {
+            if attempt.status == "in_progress" {
+                continue;
+            }
+            if self
+                .repo
+                .responses(attempt.id)
+                .await?
+                .iter()
+                .any(|r| r.score.is_none())
+            {
+                ids.push(attempt.id);
+            }
+        }
+        Ok(ids)
+    }
+
     /// 改了一组题的答案或分值以后：已交卷的作答按现在的答案重新判这组的客观题，
     /// 书面 / 口头作答的得分按新旧分值的比例换算，成绩跟着更新（状态、交卷与评分时间不变）。
-    /// 没交卷的作答交卷时才判分，不用管。返回重算了几次作答
+    /// `changed_item`：改了答案的那道题——要按意思判的填空（D101）原来的判分对着旧答案，清掉分数与评语，
+    /// 之后由调用方经 `attempts_awaiting_judgment` 补评。没交卷的作答交卷时才判分，不用管。返回重算了几次作答
     pub async fn regrade_group(
         &self,
         exam_id: Id,
         group_id: Id,
         old_points: f64,
+        changed_item: Option<Id>,
     ) -> AppResult<usize> {
         let exam = self.exams().get(exam_id).await?;
         let Some(group) = exam
@@ -481,25 +503,27 @@ impl ExamAttemptService {
                 let Some(r) = responses.get(&item.id) else {
                     continue;
                 };
-                let score = match grade_item(
+                let graded = grade_item(
                     &group.group.params,
                     &item.content,
                     &item.answer,
                     Some(&r.response),
                     points,
-                ) {
+                );
+                // 要按意思判的填空改了答案：旧的判分作废，等评分任务重评
+                let rejudge = graded.is_none()
+                    && changed_item == Some(item.id)
+                    && matches!(r.response, ItemResponse::Fill { .. });
+                let score = match graded {
                     Some(s) => Some(s),
+                    None if rejudge => None,
                     None if old_points > 0.0 => r.score.map(|s| round2(s * points / old_points)),
                     None => r.score,
                 };
-                if score != r.score || r.max_score != Some(points) {
+                let feedback = if rejudge { None } else { r.feedback.as_ref() };
+                if rejudge || score != r.score || r.max_score != Some(points) {
                     ExamAttemptRepository::set_score_conn(
-                        &mut tx,
-                        attempt.id,
-                        item.id,
-                        score,
-                        points,
-                        r.feedback.as_ref(),
+                        &mut tx, attempt.id, item.id, score, points, feedback,
                     )
                     .await?;
                     touched = true;

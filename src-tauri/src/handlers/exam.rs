@@ -183,7 +183,37 @@ pub async fn update_exam_item(
         Some(&format!("item_id: {}", request.item_id)),
     );
     let result = service(&app).update_item(&request).await;
+    if let Ok(exam) = &result {
+        rejudge_after_answer_change(&app, &logger, exam.summary.id).await;
+    }
     finish(&logger, "update_exam_item", result)
+}
+
+/// 改了按意思判的填空的答案（D101）：交过的卷里这道题的分数清掉了，后台补评；补不了（没连 AI 等）只记一条，
+/// 成绩报告里这道题会给出「重新评分」
+async fn rejudge_after_answer_change(app: &AppHandle, logger: &Logger, exam_id: i64) {
+    let attempts = crate::services::exam_attempt::ExamAttemptService::new(
+        std::sync::Arc::new(app.state::<sqlx::SqlitePool>().inner().clone()),
+        std::sync::Arc::new(logger.clone()),
+    )
+    .attempts_awaiting_judgment(exam_id)
+    .await;
+    let attempts = match attempts {
+        Ok(a) => a,
+        Err(e) => {
+            logger.warn("EXAM", "改答案后没能找出要补评的作答", Some(&e.to_string()));
+            return;
+        }
+    };
+    for attempt_id in attempts {
+        if let Err(e) = crate::services::exam_grading::start_job(app, attempt_id, true) {
+            logger.warn(
+                "EXAM",
+                &format!("改答案后作答 {attempt_id} 没能开始补评"),
+                Some(&e.to_string()),
+            );
+        }
+    }
 }
 
 /// 照原卷录入：这几道题核对过了（清掉待核对，AI 给的答案记为确认过）

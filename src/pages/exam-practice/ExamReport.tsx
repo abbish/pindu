@@ -197,7 +197,8 @@ export const ExamReport: React.FC<ExamReportProps> = ({ paper, paperError, attem
     const v = responses.get(itemId);
     if (!v) return 'wrong';
     const state = scoreState(v.score, v.maxScore);
-    return state === 'full' ? 'right' : state === 'partial' ? 'partial' : state === 'zero' ? 'wrong' : 'pending';
+    // 成绩出了还没分数的：没评上，按 0 分算
+    return state === 'full' ? 'right' : state === 'partial' ? 'partial' : state === 'zero' || attempt.status === 'graded' ? 'wrong' : 'pending';
   };
   const sheetSections: ExamSheetSection[] = (paper?.sections ?? []).map((s) => {
     const score = attempt.sections.find((x) => x.sectionId === s.id);
@@ -334,7 +335,7 @@ export const ExamReport: React.FC<ExamReportProps> = ({ paper, paperError, attem
                 {showSkillBadge(s.title, SKILL_LABEL[s.skill]) && <Badge variant="secondary">{SKILL_LABEL[s.skill]}</Badge>}
               </div>
               {s.groups.map((g) => (
-                <ReviewGroup key={g.id} attemptId={attempt.id} sectionTitle={s.title} group={g} numbers={numbers} responseOf={(id) => responses.get(id)} answerOf={(id) => answers.get(id)} />
+                <ReviewGroup key={g.id} attemptId={attempt.id} graded={attempt.status === 'graded'} sectionTitle={s.title} group={g} numbers={numbers} responseOf={(id) => responses.get(id)} answerOf={(id) => answers.get(id)} />
               ))}
             </section>
           ))

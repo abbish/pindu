@@ -538,7 +538,14 @@ impl WordTutorService {
             "standard" => "标准",
             _ => "长期记忆",
         };
-        let words = &session.word_states;
+        // 和练习结果页同一口径：以前就跳过、这次没出现的词不算（practice::calculate_practice_result）
+        let words: Vec<_> = session
+            .word_states
+            .iter()
+            .filter(|w| !w.known || w.step_attempts.iter().any(|a| *a > 0))
+            .cloned()
+            .collect();
+        let words = &words;
         let passed = words
             .iter()
             .filter(|w| w.passed && w.review_correct != Some(false))

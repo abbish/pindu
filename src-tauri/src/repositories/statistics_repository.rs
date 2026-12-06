@@ -171,7 +171,7 @@ impl StatisticsRepository {
                  FROM exam_attempts ea
                  LEFT JOIN study_plans sp ON sp.id = ea.plan_id
                  WHERE ea.status != 'in_progress' AND ea.submitted_at IS NOT NULL
-                   AND (ea.plan_id IS NULL OR sp.deleted_at IS NULL)
+                   AND (ea.plan_id IS NULL OR (sp.id IS NOT NULL AND sp.deleted_at IS NULL))
                    AND DATE(ea.submitted_at, 'localtime') >= ?1
                  GROUP BY d
              ),

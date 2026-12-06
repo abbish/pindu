@@ -529,7 +529,7 @@ impl ExamService {
             let attempts = ExamAttemptService::new(self.pool.clone(), self.logger.clone());
             for (group_id, old_points) in &rescored {
                 attempts
-                    .regrade_group(request.exam_id, *group_id, *old_points)
+                    .regrade_group(request.exam_id, *group_id, *old_points, None)
                     .await?;
             }
         }
@@ -735,7 +735,7 @@ impl ExamService {
         // 改了答案：已交卷的成绩按新答案重算，成绩报告与卷面一致
         if answer_changed {
             ExamAttemptService::new(self.pool.clone(), self.logger.clone())
-                .regrade_group(exam_id, group_id, old_points)
+                .regrade_group(exam_id, group_id, old_points, Some(request.item_id))
                 .await?;
         }
         self.get(exam_id).await
@@ -930,7 +930,7 @@ impl ExamService {
         );
         if points_changed || params_changed {
             ExamAttemptService::new(self.pool.clone(), self.logger.clone())
-                .regrade_group(exam_id, request.group_id, old_points)
+                .regrade_group(exam_id, request.group_id, old_points, None)
                 .await?;
         }
         self.get(exam_id).await

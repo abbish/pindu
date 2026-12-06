@@ -150,7 +150,8 @@ pub fn recording_base64(app: &AppHandle, attempt_id: Id, item_id: Id) -> AppResu
 }
 
 /// 提交评分任务（交卷后、重新评分）
-pub fn start_job(app: &AppHandle, attempt_id: Id) -> AppResult<String> {
+/// `only_missing`：只评还没分数的题（改了按意思判的填空的答案后补评）；否则全部重评
+pub fn start_job(app: &AppHandle, attempt_id: Id, only_missing: bool) -> AppResult<String> {
     use crate::jobs::{JobLink, JobModule, JobSpec, Jobs, Lane};
     let paths = crate::handlers::agent_paths(app)?;
     let data = crate::app_paths::dirs(app).data;
@@ -189,7 +190,9 @@ pub fn start_job(app: &AppHandle, attempt_id: Id) -> AppResult<String> {
     Ok(jobs.spawn(spec, move |ctx| async move {
         let grader = ExamGradingService::new(pool.clone(), logger.clone());
         if let Err(e) = grader
-            .grade(attempt_id, &paths, &data, || ctx.is_cancelled())
+            .grade(attempt_id, only_missing, &paths, &data, || {
+                ctx.is_cancelled()
+            })
             .await
         {
             // 没交卷（或已被删掉）的作答不出成绩：出成绩会把它标成已评分
@@ -252,6 +255,8 @@ struct GradeSubmission {
 /// 要 AI 评的一道题
 struct ToGrade {
     item_id: Id,
+    /// 按意思判的填空：没评上时按参考答案判为 0 分（写明原因），不留成「评分中」
+    fill: bool,
     points: f64,
     rubric: Rubric,
     block: String,
@@ -295,6 +300,7 @@ impl ExamGradingService {
     pub async fn grade(
         &self,
         attempt_id: Id,
+        only_missing: bool,
         paths: &AgentPaths,
         data_dir: &Path,
         cancelled: impl Fn() -> bool,
@@ -321,6 +327,9 @@ impl ExamGradingService {
                 let Some(response) = responses.iter().find(|r| r.item_id == item.id) else {
                     continue;
                 };
+                if only_missing && response.score.is_some() {
+                    continue;
+                }
                 match (&g.group.params, &item.content, &response.response) {
                     (
                         GroupParams::Write {
@@ -346,6 +355,7 @@ impl ExamGradingService {
                         to_grade.push(ToGrade {
                             item_id: item.id,
                             points,
+                            fill: false,
                             rubric: rubric.clone(),
                             block,
                             transcript: None,
@@ -419,6 +429,7 @@ impl ExamGradingService {
                                 );
                                 to_grade.push(ToGrade {
                                     item_id: item.id,
+                                    fill: false,
                                     points,
                                     rubric: rubric.clone(),
                                     block,
@@ -452,6 +463,7 @@ impl ExamGradingService {
                         let question = fill_question(text.as_deref().or(layout.as_deref()), *blank);
                         to_grade.push(ToGrade {
                             item_id: item.id,
+                            fill: true,
                             points,
                             rubric: fill_rubric(),
                             block: fill_block(&question, accepted, *max_words, given),
@@ -504,11 +516,22 @@ impl ExamGradingService {
                                     },
                                 ));
                             }
-                            None => errors.push("有一道题没评出分数".to_string()),
+                            None => {
+                                errors.push("有一道题没评出分数".to_string());
+                                if g.fill {
+                                    scored.push(fill_unjudged(g, "这道题没评出分数"));
+                                }
+                            }
                         }
                     }
                 }
-                Err(e) => errors.push(e.user_message()),
+                Err(e) => {
+                    let reason = e.user_message();
+                    for g in to_grade.iter().filter(|g| g.fill) {
+                        scored.push(fill_unjudged(g, &reason));
+                    }
+                    errors.push(reason);
+                }
             }
         }
 
@@ -748,6 +771,21 @@ fn word_limits(min: Option<u32>, max: Option<u32>) -> String {
         (None, Some(b)) => format!("字数要求最多 {b} 词"),
         (None, None) => String::new(),
     }
+}
+
+/// 按意思判的填空没评上（没连 AI、出错）：和参考答案对不上，先按 0 分记、写明原因，重新评分时再判
+fn fill_unjudged(g: &ToGrade, reason: &str) -> (Id, f64, f64, ResponseFeedback) {
+    (
+        g.item_id,
+        0.0,
+        g.points,
+        ResponseFeedback {
+            comment: Some(format!(
+                "和参考答案不一样，没能按意思判分（{reason}），先按 0 分计；可以重新评分"
+            )),
+            ..Default::default()
+        },
+    )
 }
 
 /// 填空 / 问答题按意思判的评分标准：一个维度「答案」，满分 2

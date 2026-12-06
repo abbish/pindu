@@ -57,13 +57,16 @@ export function examAttemptChatId(attemptId: number): number {
   examRefs.set(id, attemptId);
   return id;
 }
-/** 点评一次单词拼读练习：会话编号是字符串，取它的散列做负数 id，调用后端时换成 wordId 0 + sessionId */
+/** 点评一次单词拼读练习：会话编号是字符串，按第一次出现的先后编一个负数 id（同一会话总是同一个），调用后端时换成 wordId 0 + sessionId */
 const sessionRefs = new Map<number, string>();
+const sessionIds = new Map<string, number>();
 export function sessionChatId(sessionId: string): number {
-  let hash = 0;
-  for (const ch of sessionId) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
-  const id = -(2 ** 50 + hash);
-  sessionRefs.set(id, sessionId);
+  let id = sessionIds.get(sessionId);
+  if (id === undefined) {
+    id = -(2 ** 50 + sessionIds.size + 1);
+    sessionIds.set(sessionId, id);
+    sessionRefs.set(id, sessionId);
+  }
   return id;
 }
 const target = (wordId: number) => {

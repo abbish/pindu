@@ -1015,7 +1015,8 @@
 ## D101 · 2026-12-06 · 试卷：问答题、长答案对不上参考答案时由 AI 按意思判
 - **问题**：照原卷录入把「答案是文章里的一个词或一句话」的问答题归为填空（`fill`），填空只做规范化后的完全一致比较；学生用完整句子或自己的话回答几乎拿不到分。
 - **决定**：`exam::grade::fill_needs_judgment`——没有词库、没限 3 个词以内，且参考答案有 3 个词以上或空位紧跟在问句后面的空，和参考答案一字不差仍直接满分，空着 / 超字数 0 分，其余返回 None 交给交卷后的评分任务（`exam_grade`，与写作 / 口语同一个任务）。评分时用一个维度「答案」（满分 2：意思一致 2、方向对但缺关键信息或有影响理解的错误 1、不对 0），给模型看这一空所在的那句 / 那一段、参考答案、字数上限和学生的回答；`exam_grade.md` 加「按意思判」的规则。选词填空、限词数的精确填空、短答案的普通填空仍照参考答案判。
-- **依据**：`exam::tests::fill_questions_and_long_answers_go_to_judgment_when_not_exact`、`exam_grading::tests::fill_question_shows_the_blank_in_its_paragraph`。未做：真实模型评测。
+- **补充（代码审查）**：问句判断跳过加粗、分值标注（`(2 marks)`）和作答引导语（`A:` / `Answer:` / `答：`，可以在下一行）。按意思判没评上（没连 AI、出错）时按 0 分记并写明原因，可以重新评分，不留成「评分中」；成绩出了还没分数的题在报告里显示「没评上」。改了这种题的参考答案：交过的卷里这道题对着旧答案的判分清掉（`regrade_group` 的 `changed_item`），`update_exam_item` 之后在后台只补评没分数的题（`start_job(.., only_missing = true)`）。
+- **依据**：`exam::tests::fill_questions_and_long_answers_go_to_judgment_when_not_exact`、`exam_grading::tests::fill_question_shows_the_blank_in_its_paragraph`、`exam_attempt::tests::changing_the_answer_of_a_judged_question_clears_the_old_judgment`。未做：真实模型评测。
 
 ## D102 · 2026-12-06 · 练习后的 AI 老师点评统一：每种练习的结果卡片都有，交互相同
 - **问题**：练习后的点评各模块不一致——题组练习（D67）与今天的学习总结（D80）有「AI 老师点评」，单词拼读结果页与模拟考试成绩报告没有，对话练习是老师写的小结。

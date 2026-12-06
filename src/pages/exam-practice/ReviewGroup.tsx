@@ -12,6 +12,8 @@ import { answerText, formatScore, itemsByBlank, orderedSegments, responseText, s
 
 export interface ReviewGroupProps {
   attemptId: number;
+  /** 成绩已出：这时还没分数的题是没评上（按 0 分算），不再显示「评分中」 */
+  graded?: boolean;
   /** 所在部分的标题：题组名称和它一样时不再显示 */
   sectionTitle?: string;
   group: PaperGroup;
@@ -27,14 +29,15 @@ const SCORE_CLASS = {
   pending: 'bg-muted text-muted-foreground',
 } as const;
 
-/** 一道题的得分：没作答按 0 分、满分取题组的分值 */
-const ScoreTag: React.FC<{ view: ExamResponseView | undefined; points: number }> = ({ view, points }) => {
+/** 一道题的得分：没作答按 0 分、满分取题组的分值；成绩出了还没分数的是没评上 */
+const ScoreTag: React.FC<{ view: ExamResponseView | undefined; points: number; graded: boolean }> = ({ view, points, graded }) => {
   const score = view ? view.score : 0;
   const max = view?.maxScore ?? points;
-  const state = view && view.score == null ? 'pending' : scoreState(score ?? 0, max);
+  const unscored = !!view && view.score == null;
+  const state = unscored ? (graded ? 'zero' : 'pending') : scoreState(score ?? 0, max);
   return (
     <span className={cn('shrink-0 rounded-md px-2 py-0.5 text-xs font-medium tabular-nums select-none', SCORE_CLASS[state])}>
-      {state === 'pending' ? '评分中' : `${formatScore(score ?? 0)} / ${formatScore(max)} 分`}
+      {unscored ? (graded ? '没评上' : '评分中') : `${formatScore(score ?? 0)} / ${formatScore(max)} 分`}
     </span>
   );
 };
@@ -109,19 +112,19 @@ const FeedbackView: React.FC<{ feedback: ResponseFeedback | null | undefined }> 
   );
 };
 
-const ItemShell: React.FC<{ item: PaperItem; n: string | undefined; view: ExamResponseView | undefined; points: number; figureInside?: boolean; children: React.ReactNode }> = ({ item, n, view, points, figureInside, children }) => (
+const ItemShell: React.FC<{ item: PaperItem; n: string | undefined; view: ExamResponseView | undefined; points: number; graded: boolean; figureInside?: boolean; children: React.ReactNode }> = ({ item, n, view, points, graded, figureInside, children }) => (
   <div id={itemDomId(item.id)} className="flex scroll-mt-24 items-start gap-3">
     <ItemNumber n={n} className="mt-0.5" />
     <div className="flex min-w-0 flex-1 flex-col gap-2">
       {item.figure && !figureInside && <ExamFigure figure={item.figure} />}
       {children}
     </div>
-    <ScoreTag view={view} points={points} />
+    <ScoreTag view={view} points={points} graded={graded} />
   </div>
 );
 
 /** 交卷后逐题回看一组题：学习者的作答、得分、标准答案与解析；写作 / 口语看评语 */
-export const ReviewGroup: React.FC<ReviewGroupProps> = ({ attemptId, sectionTitle, group, numbers, responseOf, answerOf }) => {
+export const ReviewGroup: React.FC<ReviewGroupProps> = ({ attemptId, graded = false, sectionTitle, group, numbers, responseOf, answerOf }) => {
   const params = group.params;
   const isFull = (id: number) => {
     const v = responseOf(id);
@@ -136,7 +139,7 @@ export const ReviewGroup: React.FC<ReviewGroupProps> = ({ attemptId, sectionTitl
     const correct = item ? answerText(params, item.content, answerOf(itemId)?.answer) : '';
     const right = isFull(itemId);
     // 按意思判的问答题：评分中、得了部分分的不划掉
-    const state = view && mine ? (view.score == null ? 'pending' : scoreState(view.score, view.maxScore)) : 'zero';
+    const state = view && mine ? (view.score == null ? (graded ? 'zero' : 'pending') : scoreState(view.score, view.maxScore)) : 'zero';
     const chipClass = !mine
       ? 'bg-muted text-muted-foreground'
       : right
@@ -187,7 +190,7 @@ export const ReviewGroup: React.FC<ReviewGroupProps> = ({ attemptId, sectionTitl
               if (item.content.prototype !== 'fill') return null;
               const text = item.content.text;
               return (
-                <ItemShell key={item.id} item={item} n={numbers.get(item.id)} view={responseOf(item.id)} points={group.points}>
+                <ItemShell graded={graded} key={item.id} item={item} n={numbers.get(item.id)} view={responseOf(item.id)} points={group.points}>
                   {text ? (
                     <p className="leading-loose select-text">
                       {splitBlanks(text).map((part, j) => (part.kind === 'text' ? <React.Fragment key={j}>{part.text}</React.Fragment> : <React.Fragment key={j}>{chip(part.n, false)}</React.Fragment>))}
@@ -291,7 +294,7 @@ export const ReviewGroup: React.FC<ReviewGroupProps> = ({ attemptId, sectionTitl
             );
           }
           return (
-            <ItemShell key={item.id} item={item} n={numbers.get(item.id)} view={view} points={group.points} figureInside={content.prototype === 'select'}>
+            <ItemShell graded={graded} key={item.id} item={item} n={numbers.get(item.id)} view={view} points={group.points} figureInside={content.prototype === 'select'}>
               {detail}
               <Explanation text={answer?.explanation} />
             </ItemShell>

@@ -775,3 +775,144 @@ async fn exam_review_message_lists_scores_and_each_answer() {
     assert!(message.contains("解析：原文第一句"), "{message}");
     assert!(!message.contains("{{"), "{message}");
 }
+
+/// 问答题一组（按意思判，D101）：一道 "Where does she live? [[1]]"，答案 London，每题 2 分；题目出好
+async fn question_exam(pool: &Arc<SqlitePool>) -> ExamDetail {
+    let exams = ExamService::new(pool.clone(), test_logger());
+    let exam = exams
+        .create(&CreateExamRequest {
+            title: Some("问答".into()),
+            direction: ExamDirection {
+                skills: vec![Skill::Reading],
+                ..Default::default()
+            },
+            copy_from_exam_id: None,
+        })
+        .await
+        .unwrap();
+    let outline: ExamOutline = serde_json::from_value(json!({
+        "sections": [{ "skill": "reading", "title": "Reading",
+            "groups": [{ "typeName": "问答", "params": { "prototype": "fill" }, "count": 1, "points": 2 }] }]
+    }))
+    .unwrap();
+    let exam = exams
+        .save_outline(&SaveExamOutlineRequest {
+            exam_id: exam.summary.id,
+            outline,
+        })
+        .await
+        .unwrap();
+    let group = exam.sections[0].groups[0].group.id.unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    crate::repositories::exam_repository::ExamRepository::replace_items_conn(
+        &mut tx,
+        group,
+        &[question_item("London")],
+    )
+    .await
+    .unwrap();
+    crate::repositories::exam_repository::ExamRepository::set_group_status_conn(
+        &mut tx, group, "ready", None,
+    )
+    .await
+    .unwrap();
+    crate::repositories::exam_repository::ExamRepository::refresh_status_conn(
+        &mut tx,
+        exam.summary.id,
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    exams.get(exam.summary.id).await.unwrap()
+}
+
+fn question_item(answer: &str) -> ItemDraft {
+    ItemDraft {
+        content: ItemContent::Fill {
+            blank: 1,
+            text: Some("Where does she live? [[1]]".into()),
+        },
+        answer: ItemAnswer::Fill {
+            accepted: vec![answer.into()],
+        },
+        explanation: None,
+        source: Default::default(),
+    }
+}
+
+/// 回归（代码审查，D101）：问答题用自己的话答要等评分；AI 判过以后改了参考答案，旧的判分作废、要补评，
+/// 不能沿用对着旧答案判的分数
+#[tokio::test]
+async fn changing_the_answer_of_a_judged_question_clears_the_old_judgment() {
+    let pool = memory_pool().await;
+    let exam = question_exam(&pool).await;
+    let item = exam.sections[0].groups[0].items[0].id;
+    let svc = ExamAttemptService::new(pool.clone(), test_logger());
+    let attempt = svc.start(exam.summary.id, None).await.unwrap();
+    svc.save(&SaveExamResponsesRequest {
+        attempt_id: attempt.brief.id,
+        responses: vec![ResponseInput {
+            item_id: item,
+            response: Some(ItemResponse::Fill {
+                text: "She lives in London".into(),
+            }),
+        }],
+        section_elapsed: Default::default(),
+        listen_plays: Default::default(),
+        current_section: None,
+    })
+    .await
+    .unwrap();
+    let submitted = svc.submit(attempt.brief.id).await.unwrap();
+    assert_eq!(submitted.brief.status, "submitted", "用自己的话答：等评分");
+    assert_eq!(
+        svc.attempts_awaiting_judgment(exam.summary.id)
+            .await
+            .unwrap(),
+        vec![attempt.brief.id]
+    );
+    // 相当于 AI 判了满分、出了成绩
+    let mut tx = pool.begin().await.unwrap();
+    ExamAttemptRepository::set_score_conn(
+        &mut tx,
+        attempt.brief.id,
+        item,
+        Some(2.0),
+        2.0,
+        Some(&crate::types::exam::ResponseFeedback {
+            comment: Some("意思对".into()),
+            ..Default::default()
+        }),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    svc.recompute(attempt.brief.id, true, None).await.unwrap();
+    assert!(svc
+        .attempts_awaiting_judgment(exam.summary.id)
+        .await
+        .unwrap()
+        .is_empty());
+
+    // 改了参考答案：旧的判分清掉，等补评
+    let exams = ExamService::new(pool.clone(), test_logger());
+    exams
+        .update_item(&UpdateExamItemRequest {
+            item_id: item,
+            item: question_item("Paris"),
+            resolved: false,
+            clear_figure: false,
+        })
+        .await
+        .unwrap();
+    let after = svc.get(attempt.brief.id).await.unwrap();
+    let r = after.responses.iter().find(|r| r.item_id == item).unwrap();
+    assert_eq!(r.score, None);
+    assert_eq!(r.feedback, None);
+    assert_eq!(
+        svc.attempts_awaiting_judgment(exam.summary.id)
+            .await
+            .unwrap(),
+        vec![attempt.brief.id]
+    );
+}

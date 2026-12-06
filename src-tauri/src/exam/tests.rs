@@ -581,6 +581,25 @@ fn fill_questions_and_long_answers_go_to_judgment_when_not_exact() {
         "Why did Tom go home early? Because [[1]]",
         1
     ));
+    // 录入的版式里常见的问答写法：加粗问句、分值标注、下一行的作答引导语
+    for q in [
+        "1. **What is Mai's shirt made of?** [[1]]",
+        "Where does she live? (2 marks) [[1]]",
+        "Where does she live?\nA: [[1]]",
+        "Where does she live?\nAnswer: ______ [[1]]",
+        "她住在哪里？\n答：[[1]]",
+    ] {
+        assert!(blank_follows_question(q, 1), "{q}");
+    }
+    // 不是问句：句中挖空、括号里的提示词
+    for q in [
+        "She lives in [[1]].",
+        "The answer is (in) [[1]]",
+        "Is it a cat? Yes, it is a [[1]] (animal)",
+        "What a big cat it is! I like [[1]]",
+    ] {
+        assert!(!blank_follows_question(q, 1), "{q}");
+    }
     assert_eq!(
         grade_item(&open, &sentence, &long, Some(&r("he was sick")), 1.0),
         None

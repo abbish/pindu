@@ -58,14 +58,37 @@ pub fn fill_needs_judgment(
     long_answer || question
 }
 
-/// 空位 `[[n]]` 前面（隔着空白、下划线、冒号）是不是问号：问答题的作答线
+/// 空位 `[[n]]` 前面是不是问句：问答题的作答线。跳过空白、作答线（`___`）、冒号、Markdown 加粗、
+/// 分值标注（如 `(2 marks)`）和作答引导语（`A:` / `Answer:` / `答：`，可以在下一行）
 pub fn blank_follows_question(text: &str, blank: u32) -> bool {
     let marker = format!("[[{blank}]]");
-    text.find(&marker).is_some_and(|i| {
-        text[..i]
-            .trim_end_matches(|c: char| c.is_whitespace() || matches!(c, '_' | ':' | '：'))
-            .ends_with(['?', '？'])
-    })
+    let Some(i) = text.find(&marker) else {
+        return false;
+    };
+    let noise = |c: char| c.is_whitespace() || matches!(c, '_' | ':' | '：' | '*' | '-');
+    let mut before = text[..i].trim_end_matches(noise);
+    // 作答引导语
+    for lead in ["answer", "ans", "a", "答案", "答"] {
+        let lower = before.to_lowercase();
+        if lower.ends_with(lead) {
+            let head = &before[..before.len() - lead.len()];
+            // 是一个单独的词（前面是空白、行首或标点），不是某个词的结尾
+            if head.is_empty() || head.ends_with(|c: char| !c.is_alphanumeric()) {
+                before = head.trim_end_matches(noise);
+                break;
+            }
+        }
+    }
+    // 分值标注：问句后面括号里的一小段（不含问号）
+    if before.ends_with([')', '）']) {
+        if let Some(open) = before.rfind(['(', '（']) {
+            let inner = &before[open..];
+            if inner.chars().count() <= 20 && !inner.contains(['?', '？']) {
+                before = before[..open].trim_end_matches(noise);
+            }
+        }
+    }
+    before.ends_with(['?', '？'])
 }
 
 /// 一道小题的得分。没作答、作答原型不对得 0；书面 / 口头作答返回 None（要评分任务）

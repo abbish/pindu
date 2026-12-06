@@ -4300,4 +4300,27 @@ mod growth_note_tests {
             growth_note_from_reply("你已经认识 186 个词了，再读 14 篇短文吧。", facts).is_none()
         );
     }
+
+    /// 点评一次单词拼读的消息：有没有成绩、之前的对话都不留 `{{`
+    #[test]
+    fn session_tutor_message_renders_without_placeholders() {
+        let history = [crate::types::wordbook::ChatTurn {
+            role: "student".into(),
+            content: "为什么错了".into(),
+        }];
+        for (summary, history) in [("通过 1/2", &history[..]), ("", &[][..])] {
+            let m = crate::agent::tasks::session_tutor_message(
+                "计划",
+                "标准",
+                summary,
+                &[],
+                history,
+                "点评一下",
+            );
+            assert!(!m.contains("{{"), "{m}");
+            assert!(m.starts_with("【这次单词拼读】"), "{m}");
+            assert_eq!(m.contains("这次的成绩"), !summary.is_empty(), "{m}");
+            assert_eq!(m.contains("之前的对话"), !history.is_empty(), "{m}");
+        }
+    }
 }

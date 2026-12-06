@@ -187,7 +187,7 @@ async fn real_exam_plan_generate_and_grade() {
     );
     if submitted.brief.status == "submitted" {
         ExamGradingService::new(pool.clone(), logger.clone())
-            .grade(attempt.brief.id, &paths, &dir, || false)
+            .grade(attempt.brief.id, false, &paths, &dir, || false)
             .await
             .unwrap();
     }
