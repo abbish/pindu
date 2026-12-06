@@ -434,6 +434,333 @@ pub async fn analyze_sample(
     Ok(submission.details.clone())
 }
 
+// ==================== 模拟考试的 AI 老师点评 ====================
+
+/// 点评一次模拟考试时逐题作答最多这么多字（每次追问都整段重发）；超了只列没拿满分的题
+const MAX_EXAM_ITEMS_CHARS: usize = 24_000;
+/// 材料（阅读文章、听力原文）每篇最多、合计最多这么多字
+const MAX_EXAM_MATERIAL_CHARS: usize = 3_000;
+const MAX_EXAM_MATERIALS_CHARS: usize = 12_000;
+
+fn clip(text: &str, max: usize) -> String {
+    let text = text.trim();
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let cut: String = text.chars().take(max).collect();
+    format!("{cut}……（略）")
+}
+
+fn score_text(x: f64) -> String {
+    let r = crate::exam::grade::round2(x);
+    if r.fract() == 0.0 {
+        format!("{}", r as i64)
+    } else {
+        format!("{r}")
+    }
+}
+
+/// 选项编号 A、B、C……
+fn letter(i: usize) -> String {
+    char::from(b'A' + (i % 26) as u8).to_string()
+}
+
+/// 一道题的作答情况（几行文字）：题目、学生的答案、正确答案、得分、评语与解析
+fn exam_item_text(
+    number: &str,
+    params: &crate::types::exam::GroupParams,
+    item: &crate::types::exam::ExamItem,
+    response: Option<&crate::types::exam::ExamResponseView>,
+    points: f64,
+) -> (bool, String) {
+    use crate::types::exam::{GroupParams, ItemAnswer, ItemContent, ItemResponse};
+    let score = response.and_then(|r| r.score);
+    let max = response.and_then(|r| r.max_score).unwrap_or(points);
+    let (mark, full) = match (response, score) {
+        (None, _) => ("○", false),
+        (Some(_), None) => ("…", false),
+        (Some(_), Some(s)) if s >= max - 1e-6 => ("✓", true),
+        (Some(_), Some(s)) if s > 0.0 => ("△", false),
+        _ => ("✗", false),
+    };
+    let got = format!(
+        "{} / {} 分",
+        score_text(score.unwrap_or(0.0)),
+        score_text(max)
+    );
+    let resp = response.map(|r| &r.response);
+    let mut lines = Vec::new();
+    match (params, &item.content, &item.answer) {
+        (
+            GroupParams::Select { options, .. },
+            ItemContent::Select { stem, options: own },
+            ItemAnswer::Select { correct },
+        ) => {
+            let opts = if options.is_empty() { own } else { options };
+            let show = |ids: &[usize]| {
+                ids.iter()
+                    .map(|&i| {
+                        format!(
+                            "{} {}",
+                            letter(i),
+                            opts.get(i).map(String::as_str).unwrap_or("").trim()
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("；")
+            };
+            let all = opts
+                .iter()
+                .enumerate()
+                .map(|(i, o)| format!("{}. {}", letter(i), o.trim()))
+                .collect::<Vec<_>>()
+                .join("  ");
+            lines.push(format!("{number}. {} {mark} {got}", clip(stem, 400)));
+            lines.push(format!("   选项：{}", clip(&all, 600)));
+            if let Some(ItemResponse::Select { chosen }) = resp {
+                lines.push(format!(
+                    "   学生选：{}",
+                    if chosen.is_empty() {
+                        "（没选）".to_string()
+                    } else {
+                        show(chosen)
+                    }
+                ));
+            }
+            lines.push(format!("   正确答案：{}", show(correct)));
+        }
+        (
+            GroupParams::Match { bank, .. },
+            ItemContent::Match { prompt },
+            ItemAnswer::Match { key },
+        ) => {
+            let text_of = |k: &str| {
+                bank.iter()
+                    .find(|b| b.key.trim().eq_ignore_ascii_case(k.trim()))
+                    .map(|b| format!("{} {}", b.key, clip(&b.text, 120)))
+                    .unwrap_or_else(|| k.to_string())
+            };
+            lines.push(format!("{number}. {} {mark} {got}", clip(prompt, 300)));
+            if let Some(ItemResponse::Match { key: given }) = resp {
+                lines.push(format!("   学生选：{}", text_of(given)));
+            }
+            lines.push(format!("   正确答案：{}", text_of(key)));
+        }
+        (
+            GroupParams::Fill { layout, .. },
+            ItemContent::Fill { blank, text },
+            ItemAnswer::Fill { accepted },
+        ) => {
+            let question = crate::services::exam_grading::fill_question(
+                text.as_deref().or(layout.as_deref()),
+                *blank,
+            );
+            lines.push(format!("{number}. {} {mark} {got}", clip(&question, 400)));
+            if let Some(ItemResponse::Fill { text }) = resp {
+                lines.push(format!("   学生填：{}", text.trim()));
+            }
+            lines.push(format!("   参考答案：{}", accepted.join(" / ")));
+        }
+        (_, ItemContent::Order { segments }, ItemAnswer::Order { order }) => {
+            let show = |ids: &[usize]| {
+                ids.iter()
+                    .map(|&i| clip(segments.get(i).map(String::as_str).unwrap_or(""), 120))
+                    .collect::<Vec<_>>()
+                    .join(" → ")
+            };
+            lines.push(format!("{number}. 排序题 {mark} {got}"));
+            if let Some(ItemResponse::Order { order: given }) = resp {
+                lines.push(format!("   学生的顺序：{}", show(given)));
+            }
+            lines.push(format!("   正确顺序：{}", show(order)));
+        }
+        (_, ItemContent::Write { prompt, .. }, _) => {
+            lines.push(format!(
+                "{number}. 写作：{} {mark} {got}",
+                clip(prompt, 400)
+            ));
+            if let Some(ItemResponse::Write { text }) = resp {
+                lines.push(format!("   学生写的：{}", clip(text, 1500)));
+            }
+        }
+        (_, ItemContent::Speak { prompt, text }, _) => {
+            let task = text
+                .as_deref()
+                .map(|t| format!("（朗读：{}）", clip(t, 300)))
+                .unwrap_or_default();
+            lines.push(format!(
+                "{number}. 口语：{}{task} {mark} {got}",
+                clip(prompt, 300)
+            ));
+        }
+        _ => lines.push(format!("{number}. {mark} {got}")),
+    }
+    if let Some(fb) = response.and_then(|r| r.feedback.as_ref()) {
+        if !fb.criteria.is_empty() {
+            let c = fb
+                .criteria
+                .iter()
+                .map(|c| format!("{} {}/{}", c.name, score_text(c.score), score_text(c.max)))
+                .collect::<Vec<_>>()
+                .join("，");
+            lines.push(format!("   各维度：{c}"));
+        }
+        if let Some(t) = fb.transcript.as_deref().filter(|t| !t.trim().is_empty()) {
+            lines.push(format!("   学生说的（转写）：{}", clip(t, 800)));
+        }
+        if let Some(p) = fb.pronunciation {
+            lines.push(format!("   发音评估：{} 分", p.round()));
+        }
+        if let Some(c) = fb.comment.as_deref().filter(|c| !c.trim().is_empty()) {
+            lines.push(format!("   评语：{}", clip(c, 400)));
+        }
+    }
+    if let Some(e) = item.explanation.as_deref().filter(|e| !e.trim().is_empty()) {
+        lines.push(format!("   解析：{}", clip(e, 300)));
+    }
+    (full, lines.join("\n"))
+}
+
+/// 点评一次模拟考试的消息：试卷与成绩、各部分得分、材料（截断）、逐题作答（太长时只列没拿满分的）、最近对话、这次的问题。
+/// `materials`：材料短文编号 → （标题，正文）
+pub fn exam_tutor_message(
+    exam: &crate::types::exam::ExamDetail,
+    attempt: &crate::types::exam::ExamAttempt,
+    materials: &std::collections::HashMap<crate::types::common::Id, (String, String)>,
+    history: &[crate::types::wordbook::ChatTurn],
+    question: &str,
+) -> String {
+    use crate::types::exam::GroupMaterial;
+    let brief = &attempt.brief;
+    let score = format!(
+        "{} / {} 分",
+        score_text(brief.score.unwrap_or(0.0)),
+        score_text(brief.total.unwrap_or(0.0))
+    );
+    let reported = brief
+        .reported
+        .as_ref()
+        .map(|r| match r.max {
+            Some(m) => format!("{} {} / {}", r.label, score_text(r.value), score_text(m)),
+            None => format!("{} {}", r.label, score_text(r.value)),
+        })
+        .unwrap_or_default();
+    let used: i64 = attempt.section_elapsed.values().sum();
+    let time = if used > 0 {
+        format!("{} 分钟", (used as f64 / 60000.0).round().max(1.0) as i64)
+    } else {
+        String::new()
+    };
+    let sections = brief
+        .sections
+        .iter()
+        .map(|s| {
+            format!(
+                "- {}（{}）：{} / {}",
+                s.title,
+                s.skill.label(),
+                score_text(s.raw),
+                score_text(s.full)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    // 逐题：按部分、题组列；题号用原题号，没有就连续编号
+    let responses: std::collections::HashMap<_, _> =
+        attempt.responses.iter().map(|r| (r.item_id, r)).collect();
+    let mut seq = 0;
+    let mut blocks: Vec<(String, Vec<(bool, String)>)> = Vec::new();
+    let mut material_text = String::new();
+    let mut seen_materials = std::collections::HashSet::new();
+    for section in &exam.sections {
+        for g in &section.groups {
+            let mut items = Vec::new();
+            for item in &g.items {
+                seq += 1;
+                // 和成绩报告上的题号一致（paper.ts numberItems）
+                let number = item
+                    .source
+                    .label
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| seq.to_string());
+                items.push(exam_item_text(
+                    &number,
+                    &g.group.params,
+                    item,
+                    responses.get(&item.id).copied(),
+                    g.group.points,
+                ));
+            }
+            let mut head = format!(
+                "■ {} · {}（{}，每题 {} 分）",
+                section.title,
+                g.group.type_name,
+                section.skill.label(),
+                score_text(g.group.points)
+            );
+            if let GroupMaterial::Passage { passage_id } = &g.group.material {
+                if let Some((title, text)) = materials.get(passage_id) {
+                    head.push_str(&format!("，材料《{title}》"));
+                    if seen_materials.insert(*passage_id)
+                        && material_text.chars().count() < MAX_EXAM_MATERIALS_CHARS
+                    {
+                        if !material_text.is_empty() {
+                            material_text.push_str("\n\n");
+                        }
+                        material_text.push_str(&format!(
+                            "《{title}》\n{}",
+                            clip(text, MAX_EXAM_MATERIAL_CHARS)
+                        ));
+                    }
+                }
+            }
+            blocks.push((head, items));
+        }
+    }
+    let render = |only_missed: bool| {
+        blocks
+            .iter()
+            .filter_map(|(head, items)| {
+                let kept: Vec<&str> = items
+                    .iter()
+                    .filter(|(full, _)| !(only_missed && *full))
+                    .map(|(_, t)| t.as_str())
+                    .collect();
+                (!kept.is_empty()).then(|| format!("{head}\n{}", kept.join("\n")))
+            })
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    };
+    let mut items = render(false);
+    if items.chars().count() > MAX_EXAM_ITEMS_CHARS {
+        items = format!(
+            "（题目太多，只列没拿满分的题）\n\n{}",
+            clip(&render(true), MAX_EXAM_ITEMS_CHARS)
+        );
+    }
+    prompts::message(
+        MessageTemplate::ExamTutor,
+        &[
+            ("title", exam.summary.title.trim()),
+            (
+                "style",
+                exam.direction.exam_style.as_deref().unwrap_or("").trim(),
+            ),
+            ("score", &score),
+            ("reported", &reported),
+            ("time", &time),
+            ("sections", &sections),
+            ("materials", &material_text),
+            ("items", &items),
+            ("history", &super::tasks::tutor_history(history)),
+            ("question", question.trim()),
+        ],
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

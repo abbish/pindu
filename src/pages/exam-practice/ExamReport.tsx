@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Loader2, RotateCcw, RotateCw } from 'lucide-react';
+import { AlertTriangle, GraduationCap, Loader2, RotateCcw, RotateCw } from 'lucide-react';
+import { AiTeacherPanel } from '@/components/AiTeacher';
+import { examAttemptChatId } from '@/services/wordExplanationService';
 import { PracticeFrame } from '@/components/PracticeFrame';
 import { PracticeResultCard } from '@/components/PracticeResultCard';
 import { InlineError } from '@/components/InlineError';
@@ -104,6 +106,9 @@ export const ExamReport: React.FC<ExamReportProps> = ({ paper, paperError, attem
     const t = window.setTimeout(() => setNoJob(true), 6000);
     return () => window.clearTimeout(t);
   }, [orphan]);
+
+  /** AI 老师点评这次考试的面板（成绩出了才有按钮） */
+  const [teacherOpen, setTeacherOpen] = useState(false);
 
   // 评分中离开：先确认
   const [leaveConfirm, setLeaveConfirm] = useState(false);
@@ -232,10 +237,16 @@ export const ExamReport: React.FC<ExamReportProps> = ({ paper, paperError, attem
         ...(usedMs > 0 ? [{ label: '用时', value: formatDuration(usedMs) }] : []),
       ]}
       tools={
-        <Button variant="outline" size="sm" onClick={() => void retake()} disabled={retaking || !paper}>
-          {retaking ? <Loader2 className="animate-spin" /> : <RotateCcw />}
-          再考一次
-        </Button>
+        <>
+          <Button variant="outline" size="sm" onClick={() => setTeacherOpen(true)}>
+            <GraduationCap />
+            AI 老师点评
+          </Button>
+          <Button variant="outline" size="sm" onClick={() => void retake()} disabled={retaking || !paper}>
+            {retaking ? <Loader2 className="animate-spin" /> : <RotateCcw />}
+            再考一次
+          </Button>
+        </>
       }
       footer={
         <div className="flex justify-end">
@@ -332,6 +343,7 @@ export const ExamReport: React.FC<ExamReportProps> = ({ paper, paperError, attem
         )}
       </div>
       {paper && <ExamSheet sections={sheetSections} onJump={jump} />}
+      {teacherOpen && <AiTeacherPanel word={`「${paper?.title ?? '模拟考试'}」`} wordId={examAttemptChatId(attempt.id)} review onClose={() => setTeacherOpen(false)} />}
     </div>,
   );
 };

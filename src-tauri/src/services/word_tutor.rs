@@ -63,6 +63,14 @@ impl WordTutorService {
         if let Some(attempt_id) = request.attempt_id {
             return self.ask_attempt(request, attempt_id, paths, on_delta).await;
         }
+        if let Some(attempt_id) = request.exam_attempt_id {
+            return self.ask_exam(request, attempt_id, paths, on_delta).await;
+        }
+        if let Some(session_id) = request.session_id.clone() {
+            return self
+                .ask_session(request, &session_id, paths, on_delta)
+                .await;
+        }
         if let Some(passage_id) = request.passage_id {
             return self.ask_passage(request, passage_id, paths, on_delta).await;
         }
@@ -420,6 +428,136 @@ impl WordTutorService {
     }
 }
 
+impl WordTutorService {
+    async fn tutor_model(
+        &self,
+        request: &WordTutorRequest,
+    ) -> AppResult<crate::types::ai_model::AIModelConfig> {
+        crate::services::agent_settings::AgentSettingsService::new(
+            self.pool.clone(),
+            self.logger.clone(),
+        )
+        .model_for(
+            crate::services::agent_settings::AgentTaskKind::Tutor,
+            request.model_id,
+        )
+        .await
+    }
+
+    /// 点评一次模拟考试：试卷与成绩、各部分得分、材料、逐题作答（题目、学生的答案、正确答案、得分、评语与解析）。
+    /// 写作 / 口语评完、成绩出了才能点评
+    async fn ask_exam(
+        &self,
+        request: &WordTutorRequest,
+        attempt_id: crate::types::common::Id,
+        paths: &AgentPaths,
+        on_delta: impl FnMut(&str),
+    ) -> AppResult<TutorReply> {
+        use crate::types::exam::GroupMaterial;
+        let attempt = crate::services::exam_attempt::ExamAttemptService::new(
+            self.pool.clone(),
+            self.logger.clone(),
+        )
+        .get(attempt_id)
+        .await?;
+        match attempt.brief.status.as_str() {
+            "in_progress" => {
+                return Err(AppError::ValidationError(
+                    "这次考试还没交卷，交卷后再请老师点评".to_string(),
+                ))
+            }
+            "submitted" => {
+                return Err(AppError::ValidationError(
+                    "还在评分，出了成绩再请老师点评".to_string(),
+                ))
+            }
+            _ => {}
+        }
+        let exam = crate::services::exam::ExamService::new(self.pool.clone(), self.logger.clone())
+            .get(attempt.brief.exam_id)
+            .await?;
+        let passages =
+            crate::repositories::passage_repository::PassageRepository::new(self.pool.clone());
+        let mut materials = std::collections::HashMap::new();
+        for g in exam.sections.iter().flat_map(|s| &s.groups) {
+            if let GroupMaterial::Passage { passage_id } = &g.group.material {
+                if materials.contains_key(passage_id) {
+                    continue;
+                }
+                // 材料删掉了也照样点评，只是不带原文
+                if let Some(p) = passages.find(*passage_id).await? {
+                    let text = p
+                        .sentences
+                        .iter()
+                        .map(|s| s.en.trim())
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    materials.insert(*passage_id, (p.title, text));
+                }
+            }
+        }
+        let message = crate::agent::exam_tasks::exam_tutor_message(
+            &exam,
+            &attempt,
+            &materials,
+            &request.history,
+            &request.question,
+        );
+        let model = self.tutor_model(request).await?;
+        self.answer(request, &model, &message, paths, on_delta)
+            .await
+    }
+
+    /// 点评一次单词拼读练习：每个词的检查点（练习结果页）
+    async fn ask_session(
+        &self,
+        request: &WordTutorRequest,
+        session_id: &str,
+        paths: &AgentPaths,
+        on_delta: impl FnMut(&str),
+    ) -> AppResult<TutorReply> {
+        let session = crate::services::practice::PracticeService::from_pool_and_logger(
+            self.pool.clone(),
+            self.logger.clone(),
+        )
+        .get_practice_session_by_id(session_id)
+        .await?;
+        if !session.completed || session.word_states.is_empty() {
+            return Err(AppError::ValidationError(
+                "这次练习还没做完，做完再请老师点评".to_string(),
+            ));
+        }
+        let plan = crate::services::study_plan::StudyPlanService::new(
+            self.pool.clone(),
+            self.logger.clone(),
+        )
+        .get_study_plan(session.plan_id)
+        .await?;
+        let method = match plan.practice_mode.as_str() {
+            "sprint" => "突击（一天学完）",
+            "standard" => "标准",
+            _ => "长期记忆",
+        };
+        let words = &session.word_states;
+        let passed = words
+            .iter()
+            .filter(|w| w.passed && w.review_correct != Some(false))
+            .count();
+        let summary = format!("通过 {passed}/{}", words.len());
+        let message = tasks::session_tutor_message(
+            &plan.name,
+            method,
+            &summary,
+            words,
+            &request.history,
+            &request.question,
+        );
+        let model = self.tutor_model(request).await?;
+        self.answer(request, &model, &message, paths, on_delta)
+            .await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -438,6 +576,8 @@ mod tests {
             passage_id: None,
             attempt_id: None,
             plan_day: None,
+            exam_attempt_id: None,
+            session_id: None,
         }
     }
 

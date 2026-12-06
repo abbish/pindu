@@ -1,5 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Clock, Mic, Minus, PauseCircle, RotateCw, Target, TriangleAlert, X } from 'lucide-react';
+import { Check, Clock, GraduationCap, Mic, Minus, PauseCircle, RotateCw, Target, TriangleAlert, X } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { AiTeacherPanel } from '@/components/AiTeacher';
+import { sessionChatId } from '@/services/wordExplanationService';
 import { Badge } from '@/components/ui/badge';
 import { Card } from '@/components/ui/card';
 import { MetricCard } from '@/components/MetricCard/MetricCard';
@@ -150,6 +153,10 @@ export const PracticeResultPage: React.FC<PracticeResultPageProps> = ({ result, 
   // 一天的练习连着做（D74）：今天还有别的练习时，标题说清只是单词拼读做完了，下一项放在卡片右边最显眼的位置
   const next = useTodayNextStep(r.planId || undefined);
 
+  /** AI 老师点评这次练习（有真实的练习记录时） */
+  const [teacherOpen, setTeacherOpen] = useState(false);
+  const canReview = r.sessionId !== EMPTY_RESULT.sessionId && r.totalWords > 0;
+
   const exit = () => (returnTo === 'home' ? onNavigate?.('home') : returnTo === 'calendar' ? onNavigate?.('calendar') : r.planId ? onNavigate?.('plan-detail', { planId: r.planId }) : onNavigate?.('plans'));
   return (
     <PracticeFrame onExit={exit} exitLabel="离开" center={<TodayStepper planId={r.planId || undefined} current={{ kind: 'words' }} currentDone fallback="单词拼读" />}>
@@ -167,6 +174,14 @@ export const PracticeResultPage: React.FC<PracticeResultPageProps> = ({ result, 
           ...(say ? [{ label: '跟读过关', value: `${say.passed} / ${say.read}`, title: '读得很好或还差一点' }] : []),
           { label: '练习时间', value: formatDuration(r.activeTime) },
         ]}
+        tools={
+          canReview ? (
+            <Button variant="outline" size="sm" onClick={() => setTeacherOpen(true)}>
+              <GraduationCap />
+              AI 老师点评
+            </Button>
+          ) : undefined
+        }
         footer={
           r.planId ? (
             <TodayNext planId={r.planId} next={next} footer returnTo={returnTo ?? 'plan-detail'} onNavigate={onNavigate} doneLabel="查看今天的学习总结" onDone={() => onNavigate?.('today-summary', { planId: r.planId, returnTo, planName: result?.planName })} />
@@ -195,6 +210,7 @@ export const PracticeResultPage: React.FC<PracticeResultPageProps> = ({ result, 
       </section>
 
     </div>
+    {teacherOpen && canReview && <AiTeacherPanel word="这次单词拼读" wordId={sessionChatId(r.sessionId)} review onClose={() => setTeacherOpen(false)} />}
     </PracticeFrame>
   );
 };

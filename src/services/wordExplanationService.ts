@@ -50,9 +50,29 @@ export function planDayChatId(planId: number, date: string): number {
   dayRefs.set(id, { planId, date });
   return id;
 }
+/** 点评一次模拟考试：同样用负数 id，调用后端时换成 wordId 0 + examAttemptId */
+const examRefs = new Map<number, number>();
+export function examAttemptChatId(attemptId: number): number {
+  const id = -(2 ** 46 + attemptId);
+  examRefs.set(id, attemptId);
+  return id;
+}
+/** 点评一次单词拼读练习：会话编号是字符串，取它的散列做负数 id，调用后端时换成 wordId 0 + sessionId */
+const sessionRefs = new Map<number, string>();
+export function sessionChatId(sessionId: string): number {
+  let hash = 0;
+  for (const ch of sessionId) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+  const id = -(2 ** 50 + hash);
+  sessionRefs.set(id, sessionId);
+  return id;
+}
 const target = (wordId: number) => {
   const planDay = dayRefs.get(wordId);
   if (planDay) return { wordId: 0, cardWord: null, planDay };
+  const examAttemptId = examRefs.get(wordId);
+  if (examAttemptId !== undefined) return { wordId: 0, cardWord: null, examAttemptId };
+  const sessionId = sessionRefs.get(wordId);
+  if (sessionId !== undefined) return { wordId: 0, cardWord: null, sessionId };
   const attemptId = attemptRefs.get(wordId);
   if (attemptId !== undefined) return { wordId: 0, cardWord: null, attemptId };
   const sentence = sentenceRefs.get(wordId);

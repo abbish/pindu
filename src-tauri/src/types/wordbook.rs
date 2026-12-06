@@ -95,6 +95,12 @@ pub struct WordTutorRequest {
     /// 围绕计划某一天的全部练习点评与答疑（今天的学习总结，D80；此时 word_id 为 0，其他目标为空）
     #[serde(default)]
     pub plan_day: Option<PlanDayRef>,
+    /// 点评一次模拟考试（成绩出了以后）：带上各部分得分与逐题作答
+    #[serde(default)]
+    pub exam_attempt_id: Option<Id>,
+    /// 点评一次单词拼读练习：带上每个词的检查点
+    #[serde(default)]
+    pub session_id: Option<String>,
 }
 
 /// 计划的某一天（本地日期 YYYY-MM-DD）

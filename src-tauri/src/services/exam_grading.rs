@@ -765,7 +765,7 @@ fn fill_rubric() -> Rubric {
 }
 
 /// 这一空所在的题目：本题那句话，或版式里含这一空的那一段；这一空写成 ____，别的空写成 (…)
-fn fill_question(source: Option<&str>, blank: u32) -> String {
+pub(crate) fn fill_question(source: Option<&str>, blank: u32) -> String {
     let marker = format!("[[{blank}]]");
     let Some(source) = source else {
         return "____".to_string();

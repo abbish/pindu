@@ -78,6 +78,10 @@ export interface WordTutorRequest {
   attemptId?: Id | null;
   /** 围绕计划某一天的全部练习点评与答疑（今天的学习总结，D80） */
   planDay?: PlanDayRef | null;
+  /** 点评一次模拟考试（成绩出了以后） */
+  examAttemptId?: Id | null;
+  /** 点评一次单词拼读练习 */
+  sessionId?: string | null;
 }
 
 /** 计划的某一天（本地日期 YYYY-MM-DD） */

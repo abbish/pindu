@@ -73,6 +73,7 @@
 | 空数据 | Empty 状态：图标 + 标题 + 一句说明 + 主操作按钮 | Empty |
 | 长任务（AI 分析、计划生成） | 见 §8：后台任务用 `JobPanel`，要等结果的较长同步调用用 `AiWorking`，素材卡片用 `JobProgress` | Progress |
 | 图标按钮 | 必须有 `Tooltip` 或 `aria-label` | Tooltip |
+| 练习做完的结果（D102） | `PracticeResultCard`：上层等级、标题、成绩；底部左边是这种练习的工具，**第一个永远是「AI 老师点评」**（`GraduationCap`，outline sm），打开 `AiTeacherPanel review`：先点评这一次、再接着问，不落库；之后是「再做一次 / 再考一次」等；右边是接下来做什么。单词拼读、题组练习、模拟考试、今天的学习总结都照这个；对话练习的点评就是通话老师写的「小结」，不另加。新加一种练习也照这个做 | 本项目约定 |
 
 ### 浮层选择
 

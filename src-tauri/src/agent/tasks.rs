@@ -997,7 +997,7 @@ pub fn dialogue_task(profile: &PromptProfile) -> AgentTask {
 
 /// 答疑请求：单词资料 + 已有讲解 + 最近对话 + 本次问题
 /// 最近的对话（学生 / 老师）按行排列
-fn tutor_history(history: &[ChatTurn]) -> String {
+pub(crate) fn tutor_history(history: &[ChatTurn]) -> String {
     let recent = &history[history.len().saturating_sub(TUTOR_HISTORY_LIMIT)..];
     recent
         .iter()
@@ -1311,6 +1311,39 @@ pub fn day_tutor_message(
     history: &[ChatTurn],
     question: &str,
 ) -> String {
+    let word_lines = practice_word_lines(words);
+    let mut set_text = String::new();
+    for (title, questions) in sets {
+        let block = format!("■ {title}\n{questions}");
+        if !set_text.is_empty()
+            && set_text.chars().count() + block.chars().count() > MAX_DAY_SETS_CHARS
+        {
+            set_text.push_str(&format!("\n\n■ {title}（题目太多，这一套不逐题列出）"));
+            continue;
+        }
+        if !set_text.is_empty() {
+            set_text.push_str("\n\n");
+        }
+        set_text.push_str(&block);
+    }
+    prompts::message(
+        MessageTemplate::DayTutor,
+        &[
+            ("plan", plan),
+            ("method", method),
+            ("summary", summary),
+            ("words", &word_lines),
+            ("sets", &set_text),
+            ("reads", &reads.join("\n")),
+            ("history", &tutor_history(history)),
+            ("question", question.trim()),
+        ],
+    )
+}
+
+/// 单词拼读每个词的情况（今天的点评与一次练习的点评共用）：刚学写 / 隔词写 / 听写 / 小测的 ✓ ✗ —；
+/// 词多时（突击一天几百个）只逐个列没通过的、跳过的，通过的只给个数
+pub fn practice_word_lines(words: &[crate::types::study::WordPracticeState]) -> String {
     let mark = |r: Option<bool>| match r {
         Some(true) => "✓",
         Some(false) => "✗",
@@ -1370,29 +1403,25 @@ pub fn day_tutor_message(
     } else {
         word_lines
     };
-    let mut set_text = String::new();
-    for (title, questions) in sets {
-        let block = format!("■ {title}\n{questions}");
-        if !set_text.is_empty()
-            && set_text.chars().count() + block.chars().count() > MAX_DAY_SETS_CHARS
-        {
-            set_text.push_str(&format!("\n\n■ {title}（题目太多，这一套不逐题列出）"));
-            continue;
-        }
-        if !set_text.is_empty() {
-            set_text.push_str("\n\n");
-        }
-        set_text.push_str(&block);
-    }
+    word_lines.join("\n")
+}
+
+/// 点评一次单词拼读练习的消息（练习结果页）
+pub fn session_tutor_message(
+    plan: &str,
+    method: &str,
+    summary: &str,
+    words: &[crate::types::study::WordPracticeState],
+    history: &[ChatTurn],
+    question: &str,
+) -> String {
     prompts::message(
-        MessageTemplate::DayTutor,
+        MessageTemplate::SessionTutor,
         &[
             ("plan", plan),
             ("method", method),
             ("summary", summary),
-            ("words", &word_lines.join("\n")),
-            ("sets", &set_text),
-            ("reads", &reads.join("\n")),
+            ("words", &practice_word_lines(words)),
             ("history", &tutor_history(history)),
             ("question", question.trim()),
         ],

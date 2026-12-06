@@ -725,3 +725,53 @@ fn merging_listen_plays_reports_rejected_ids() {
     );
     assert_eq!(rejected, vec![3, 8]);
 }
+
+/// AI 老师点评一次模拟考试时给的材料：成绩、各部分得分、逐题的作答与正确答案、没作答的题
+#[tokio::test]
+async fn exam_review_message_lists_scores_and_each_answer() {
+    let pool = memory_pool().await;
+    let exam = ready_exam(&pool).await;
+    let (a, b, _) = item_ids(&exam);
+    let svc = ExamAttemptService::new(pool.clone(), test_logger());
+    let attempt = svc.start(exam.summary.id, None).await.unwrap();
+    svc.save(&SaveExamResponsesRequest {
+        attempt_id: attempt.brief.id,
+        responses: vec![
+            ResponseInput {
+                item_id: a,
+                response: Some(ItemResponse::Select { chosen: vec![0] }),
+            },
+            ResponseInput {
+                item_id: b,
+                response: Some(ItemResponse::Select { chosen: vec![0] }),
+            },
+        ],
+        section_elapsed: [("1".to_string(), 120_000)].into_iter().collect(),
+        listen_plays: Default::default(),
+        current_section: None,
+    })
+    .await
+    .unwrap();
+    let done = svc.submit(attempt.brief.id).await.unwrap();
+    assert_eq!(done.brief.status, "graded");
+    let message = crate::agent::exam_tasks::exam_tutor_message(
+        &exam,
+        &done,
+        &Default::default(),
+        &[],
+        "点评一下我这次的作答",
+    );
+    assert!(message.contains("成绩：2 / 14 分"), "{message}");
+    assert!(message.contains("- Reading（阅读）：2 / 4"), "{message}");
+    assert!(message.contains("用时：2 分钟"), "{message}");
+    assert!(message.contains("1. A ✓ 2 / 2 分"), "{message}");
+    assert!(message.contains("2. B ✗ 0 / 2 分"), "{message}");
+    assert!(message.contains("学生选：A True"), "{message}");
+    assert!(message.contains("正确答案：B False"), "{message}");
+    assert!(
+        message.contains("3. 写作：Write about your city. ○"),
+        "{message}"
+    );
+    assert!(message.contains("解析：原文第一句"), "{message}");
+    assert!(!message.contains("{{"), "{message}");
+}

@@ -725,6 +725,8 @@ pub enum MessageTemplate {
     PassageTutor,
     AttemptTutor,
     DayTutor,
+    SessionTutor,
+    ExamTutor,
     ClipGuide,
     VocabSuggest,
     PassageSceneSuggest,
@@ -767,6 +769,8 @@ pub fn message(template: MessageTemplate, vars: &[(&str, &str)]) -> String {
         MessageTemplate::PassageTutor => include_str!("prompts/messages/passage_tutor.md"),
         MessageTemplate::AttemptTutor => include_str!("prompts/messages/attempt_tutor.md"),
         MessageTemplate::DayTutor => include_str!("prompts/messages/day_tutor.md"),
+        MessageTemplate::SessionTutor => include_str!("prompts/messages/session_tutor.md"),
+        MessageTemplate::ExamTutor => include_str!("prompts/messages/exam_tutor.md"),
         MessageTemplate::ClipGuide => include_str!("prompts/messages/clip_guide.md"),
         MessageTemplate::VocabSuggest => include_str!("prompts/messages/vocab_topic_suggest.md"),
         MessageTemplate::PassageSceneSuggest => {

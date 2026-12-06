@@ -1016,3 +1016,12 @@
 - **问题**：照原卷录入把「答案是文章里的一个词或一句话」的问答题归为填空（`fill`），填空只做规范化后的完全一致比较；学生用完整句子或自己的话回答几乎拿不到分。
 - **决定**：`exam::grade::fill_needs_judgment`——没有词库、没限 3 个词以内，且参考答案有 3 个词以上或空位紧跟在问句后面的空，和参考答案一字不差仍直接满分，空着 / 超字数 0 分，其余返回 None 交给交卷后的评分任务（`exam_grade`，与写作 / 口语同一个任务）。评分时用一个维度「答案」（满分 2：意思一致 2、方向对但缺关键信息或有影响理解的错误 1、不对 0），给模型看这一空所在的那句 / 那一段、参考答案、字数上限和学生的回答；`exam_grade.md` 加「按意思判」的规则。选词填空、限词数的精确填空、短答案的普通填空仍照参考答案判。
 - **依据**：`exam::tests::fill_questions_and_long_answers_go_to_judgment_when_not_exact`、`exam_grading::tests::fill_question_shows_the_blank_in_its_paragraph`。未做：真实模型评测。
+
+## D102 · 2026-12-06 · 练习后的 AI 老师点评统一：每种练习的结果卡片都有，交互相同
+- **问题**：练习后的点评各模块不一致——题组练习（D67）与今天的学习总结（D80）有「AI 老师点评」，单词拼读结果页与模拟考试成绩报告没有，对话练习是老师写的小结。
+- **决定**（用户确认）：
+  1. 结果卡片（`PracticeResultCard`）底部工具的第一个按钮都是「AI 老师点评」，打开同一个面板（`AiTeacherPanel review`）：打开先点评这一次，下面是推荐追问，可以接着问；点评不落库。规则写进 `ui-interaction-patterns.md`「反馈与状态」。
+  2. 模拟考试：`ask_word_tutor` 加 `examAttemptId`（`WordTutorService::ask_exam`），成绩出了才能点评（评分中拒绝）；消息 `messages/exam_tutor.md`（`agent::exam_tasks::exam_tutor_message`）：成绩与参考分、用时、各部分得分、材料（每篇 3000 字、合计 12000 字以内）、逐题的题目 / 学生的答案 / 正确答案 / 得分 / 各维度分 / 转写 / 评语 / 解析，题号与成绩报告一致；超过 24000 字只列没拿满分的题。`word_tutor.md` 加「点评一次模拟考试」：整体 → 各部分 → 错题按原因归类 → 接下来练什么，600 字以内。
+  3. 单词拼读：`ask_word_tutor` 加 `sessionId`（`ask_session`），消息 `messages/session_tutor.md`，每个词的检查点与今天的点评共用 `tasks::practice_word_lines`；`word_tutor.md` 加「点评单词拼读」：讲写错的词错在哪、怎么记。
+  4. 对话练习保持老师自己写的小结，不另加点评面板。
+- **依据**：`exam_attempt::tests::exam_review_message_lists_scores_and_each_answer`；prompts 渲染测试。未做：真实模型点评的质量评测。
